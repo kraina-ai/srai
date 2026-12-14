@@ -69,7 +69,9 @@ def test_lookup_tables_construction(
         excluded_df_locs = dataset._excluded_from_negatives[i]
         excluded_df_indices = set(regions_data_df.index[list(excluded_df_locs)])
         excluded_correct.append(
-            neighbourhood.get_neighbours_up_to_distance(index, negative_sample_k_distance)
+            neighbourhood.get_neighbours_up_to_distance(
+                index, negative_sample_k_distance, include_center=True
+            )
             == excluded_df_indices
         )
 
@@ -84,3 +86,20 @@ def test_dataset_length(regions_data_df: pd.DataFrame) -> None:
     )
     dataset = NeighbourDataset(regions_data_df, neighbourhood)
     assert len(dataset) == expected_length
+
+
+def test_anchor_is_never_its_own_negative(regions_data_df: pd.DataFrame) -> None:
+    """Each anchor is in its own exclusion zone, as in the original hex2vec."""
+    dataset: NeighbourDataset[str] = NeighbourDataset(regions_data_df, H3Neighbourhood())
+    for anchor_loc, excluded in dataset._excluded_from_negatives.items():
+        assert anchor_loc in excluded
+
+
+def test_raises_without_negative_candidates() -> None:
+    """Sampling negatives would never end when every region is within the exclusion zone."""
+    root_region = "891e205194bffff"
+    neighbourhood = H3Neighbourhood()
+    regions = [root_region, *neighbourhood.get_neighbours(root_region)]
+    data_df = pd.DataFrame(1, index=regions, columns=["data"])
+    with pytest.raises(ValueError, match="no negative candidates"):
+        NeighbourDataset(data_df, neighbourhood, negative_sample_k_distance=2)

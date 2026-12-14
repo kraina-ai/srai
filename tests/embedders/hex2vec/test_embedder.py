@@ -1,11 +1,13 @@
 """Hex2VecEmbedder tests."""
 
+import json
 import os
 from contextlib import nullcontext as does_not_raise
 from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 import torch
@@ -153,3 +155,126 @@ def test_embedder_save_load() -> None:
         (tmp_models_dir / "test_model" / "config.json").unlink()
         os.rmdir(tmp_models_dir / "test_model")
         os.rmdir(tmp_models_dir)
+
+
+def test_save_load_keeps_count_subcategories(tmp_path: Path) -> None:
+    """A reloaded embedder counts features the same way as the saved one."""
+    embedder = Hex2VecEmbedder(encoder_sizes=[4], count_subcategories=False)
+    embedder._model = Hex2VecModel(layer_sizes=[3, 4])
+    embedder._is_fitted = True
+    embedder.save(tmp_path / "model")
+    assert Hex2VecEmbedder.load(tmp_path / "model").count_subcategories is False
+
+
+def test_log1p_counts(tmp_path: Path) -> None:
+    """Counts go through log1p by default, the flag survives save/load, old configs mean raw."""
+    test_files_path = Path(__file__).parent / "test_files"
+    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+    raw = Hex2VecEmbedder(log1p_counts=False)._get_counts(regions_gdf, features_gdf, joint_gdf)
+
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    embedder._model = Hex2VecModel(layer_sizes=[raw.shape[1], 4])
+    embedder._is_fitted = True
+    expected = embedder._model(torch.from_numpy(np.log1p(raw.to_numpy()))).detach().numpy()
+    result = embedder.transform(regions_gdf, features_gdf, joint_gdf)
+    np.testing.assert_allclose(result.to_numpy(), expected, atol=1e-6)
+
+    embedder.save(tmp_path / "model")
+    assert Hex2VecEmbedder.load(tmp_path / "model")._log1p_counts is True
+    config_path = tmp_path / "model" / "config.json"
+    config = json.loads(config_path.read_text())
+    del config["embedder_config"]["log1p_counts"]
+    config_path.write_text(json.dumps(config))
+    assert Hex2VecEmbedder.load(tmp_path / "model")._log1p_counts is False
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "kwargs,weight_decay,final_lr",
+    [({}, 0.1, 0.01 * 0.001), ({"weight_decay": 0.0, "cosine_lr": False}, 0.0, 0.001)],
+)
+def test_optimizer(kwargs: dict[str, Any], weight_decay: float, final_lr: float) -> None:
+    """AdamW 0.1 with the rate down to 1% by the end; weight_decay=0, cosine_lr=False = paper."""
+    test_files_path = Path(__file__).parent / "test_files"
+    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+    embedder = Hex2VecEmbedder(encoder_sizes=ENCODER_SIZES)
+    embedder.fit(
+        regions_gdf,
+        features_gdf,
+        joint_gdf,
+        H3Neighbourhood(regions_gdf),
+        trainer_kwargs={**TRAINER_KWARGS, "max_epochs": 2},
+        **kwargs,
+    )
+    group = embedder._model.trainer.optimizers[0].param_groups[0]  # type: ignore[union-attr]
+    assert group["weight_decay"] == weight_decay
+    assert group["lr"] == pytest.approx(final_lr)
+
+
+def test_cosine_lr_needs_finite_training() -> None:
+    """Without max_epochs or max_steps the cosine schedule has no end, which is an error."""
+    test_files_path = Path(__file__).parent / "test_files"
+    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+    with pytest.raises(ValueError, match="cosine_lr=False"):
+        Hex2VecEmbedder(encoder_sizes=ENCODER_SIZES).fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            trainer_kwargs={**TRAINER_KWARGS, "max_epochs": -1},
+        )
+
+
+def test_negative_sample_groups() -> None:
+    """A region goes to the first area it intersects, regions outside all areas to one more."""
+    from shapely.geometry import Point, box
+
+    from srai.embedders.hex2vec.embedder import _negative_sample_groups
+
+    regions = gpd.GeoDataFrame(
+        geometry=[Point(0.5, 0.5), Point(1.5, 0.5), Point(5, 5)], index=["a", "b", "c"], crs=4326
+    )
+    groups = _negative_sample_groups(regions, [box(0, 0, 2, 1), box(1, 0, 2, 1)])
+    assert groups.tolist() == [0, 0, 2]
+    areas = gpd.GeoSeries([box(1, 0, 2, 1), box(0, 0, 1, 1)], crs=4326).to_crs(3857)
+    assert _negative_sample_groups(regions, areas).tolist() == [1, 0, 2]
+
+
+@pytest.mark.parametrize("split", [False, True])  # type: ignore
+def test_negatives_within_areas(split: bool, mocker: Any) -> None:
+    """With areas every pair dataset holds the regions of one area; without, one dataset."""
+    from shapely.geometry import box
+    from torch.utils.data import ConcatDataset
+
+    test_files_path = Path(__file__).parent / "test_files"
+    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+    minx, miny, maxx, maxy = regions_gdf.total_bounds
+    west = box(minx, miny, (minx + maxx) / 2, maxy)
+    fit = mocker.patch("pytorch_lightning.Trainer.fit")
+
+    Hex2VecEmbedder(encoder_sizes=[4]).fit(
+        regions_gdf,
+        features_gdf,
+        joint_gdf,
+        H3Neighbourhood(regions_gdf),
+        trainer_kwargs={"max_epochs": 1},
+        negative_sample_areas=[west] if split else None,
+    )
+    dataset = fit.call_args.args[1].dataset
+    assert isinstance(dataset, ConcatDataset) == split
+    if split:
+        in_west = regions_gdf.intersects(west)
+        for part, expected in zip(dataset.datasets, [True, False]):
+            ids = list(part._df_loc_to_region_index.values())
+            assert in_west[ids].eq(expected).all()

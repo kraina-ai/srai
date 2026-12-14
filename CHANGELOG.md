@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
+- `log1p_counts` parameter of `Hex2VecEmbedder` (on by default) and `negative_sample_areas` in `Hex2VecEmbedder.fit` to sample negatives within given areas (e.g. cities)
 
 ### Changed
 
@@ -18,10 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.8.0`, required `osmfinder` in version `1.3.0` or newer
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- Default `Hex2VecEmbedder` encoder sizes `[256, 128, 64]`, batch size 512, AdamW with weight decay 0.1 and a cosine learning-rate schedule (`weight_decay=0, cosine_lr=False` reproduces the paper)
 
 ### Removed
 
 - Support for Python 3.9
+
+### Fixed
+
+- Hex2Vec: anchor sampled as its own negative, training on empty regions, endless negative sampling without candidates, `count_subcategories` not saved
 
 ## [0.10.2] - 2025-11-04
 

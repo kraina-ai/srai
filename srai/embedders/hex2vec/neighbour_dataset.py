@@ -104,21 +104,33 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
         for region_df_loc, region_index in tqdm(
             enumerate(data.index), total=len(data), disable=FORCE_TERMINAL
         ):
-            region_direct_neighbours = neighbourhood.get_neighbours(region_index)
+            # neighbours missing from data (e.g. dropped empty regions) are skipped
+            region_direct_neighbours = neighbourhood.get_neighbours(
+                region_index, include_center=False
+            )
             neighbours_df_locs: set[int] = {
                 self._region_index_to_df_loc[neighbour_index]
                 for neighbour_index in region_direct_neighbours
+                if neighbour_index in self._region_index_to_df_loc
             }
             anchor_df_locs_lookup.extend([region_df_loc] * len(neighbours_df_locs))
             positive_df_locs_lookup.extend(neighbours_df_locs)
 
+            # the anchor itself is never a valid negative
             indices_excluded_from_negatives = neighbourhood.get_neighbours_up_to_distance(
-                region_index, self._negative_sample_k_distance
+                region_index, self._negative_sample_k_distance, include_center=True
             )
-            self._excluded_from_negatives[region_df_loc] = {
+            excluded = {
                 self._region_index_to_df_loc[excluded_index]
                 for excluded_index in indices_excluded_from_negatives
+                if excluded_index in self._region_index_to_df_loc
             }
+            if len(excluded) >= len(data):
+                raise ValueError(
+                    f"Region {region_index} has no negative candidates: all regions are within"
+                    f" {self._negative_sample_k_distance} hops. Use more regions."
+                )
+            self._excluded_from_negatives[region_df_loc] = excluded
 
         self._anchor_df_locs_lookup = np.array(anchor_df_locs_lookup)
         self._positive_df_locs_lookup = np.array(positive_df_locs_lookup)

@@ -275,7 +275,7 @@ plot_numeric_data(regions, "amenity_bicycle_parking", embeddings, map=folium_map
 from srai.embedders import Hex2VecEmbedder
 from srai.joiners import IntersectionJoiner
 from srai.loaders import OSMPbfLoader
-from srai.loaders.osm_loaders.filters import HEX2VEC_FILTER
+from srai.loaders.osm_loaders.filters import GEOFABRIK_LAYERS
 from srai.neighbourhoods.h3_neighbourhood import H3Neighbourhood
 from srai.regionalizers import H3Regionalizer, geocode_to_region_gdf
 from srai.plotting import plot_regions, plot_numeric_data
@@ -285,7 +285,7 @@ regionalizer = H3Regionalizer(resolution=11)
 joiner = IntersectionJoiner()
 
 area = geocode_to_region_gdf("City of London")
-features = loader.load(area, HEX2VEC_FILTER)
+features = loader.load(area, GEOFABRIK_LAYERS)
 regions = regionalizer.transform(area)
 joint = joiner.transform(regions, features)
 
