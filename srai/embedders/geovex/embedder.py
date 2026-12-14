@@ -187,10 +187,8 @@ class GeoVexEmbedder(CountEmbedder):
                 This is where the number of epochs can be set. Defaults to None.
             cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
                 step, to 1% of `learning_rate` at the end of training. Not in the paper, which
-                gives no training schedule. With a constant rate the embedding does not settle:
-                in our 40-epoch runs on four cities the change between the last snapshots was
-                still 2/3 of the change at a third of training; with the cosine curve it fell to
-                under a fifth. Needs a finite `max_epochs` or `max_steps`. Defaults to True.
+                gives no training schedule. With a constant rate the embedding does not settle.
+                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
         """
         import pytorch_lightning as pl
 
@@ -271,10 +269,8 @@ class GeoVexEmbedder(CountEmbedder):
                 number of epochs can be set. Defaults to None.
             cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
                 step, to 1% of `learning_rate` at the end of training. Not in the paper, which
-                gives no training schedule. With a constant rate the embedding does not settle:
-                in our 40-epoch runs on four cities the change between the last snapshots was
-                still 2/3 of the change at a third of training; with the cosine curve it fell to
-                under a fifth. Needs a finite `max_epochs` or `max_steps`. Defaults to True.
+                gives no training schedule. With a constant rate the embedding does not settle.
+                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
         """
         self.fit(
             regions_gdf=regions_gdf,
