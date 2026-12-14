@@ -65,6 +65,31 @@ class Model(LightningModule):  # type: ignore
         return model
 
 
+def cosine_lr_schedule(
+    optimizer: Any, trainer: Any, learning_rate: float, final_fraction: float = 0.01
+) -> dict[str, Any]:
+    """
+    Per-step cosine decay of the learning rate to `final_fraction` x `learning_rate` at the end.
+
+    With a constant rate the embedding keeps moving by about as much per epoch at the end of a long
+    run as early on; with the rate going down it settles, however many epochs are set.
+    """
+    import math
+
+    import torch
+
+    total_steps = trainer.estimated_stepping_batches
+    if not math.isfinite(total_steps):
+        raise ValueError(
+            "The cosine learning rate schedule needs a finite training length: set max_epochs or"
+            " max_steps in trainer_kwargs (hex2vec, GeoVeX: or pass cosine_lr=False)."
+        )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=max(1, int(total_steps)), eta_min=final_fraction * learning_rate
+    )
+    return {"scheduler": scheduler, "interval": "step"}
+
+
 class Embedder(abc.ABC):
     """Abstract class for embedders."""
 

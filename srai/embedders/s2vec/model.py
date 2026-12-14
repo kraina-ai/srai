@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Union
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import Model
+from srai.embedders._base import cosine_lr_schedule
 
 if TYPE_CHECKING:  # pragma: no cover
     import torch
@@ -401,19 +402,9 @@ class S2VecModel(Model):
         # As in the paper (Keras CosineDecay, alpha=0.1): cosine decay per step over the whole run
         # down to 0.1 * lr. A fixed T_max=100 epochs kept the rate near-constant for short runs
         # and made it rise again after 100 epochs.
-        total_steps = self.trainer.estimated_stepping_batches
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            opt,
-            T_max=int(total_steps) if 0 < total_steps < float("inf") else 10_000,
-            eta_min=0.1 * self.lr,
-        )
         return {
             "optimizer": opt,
-            "lr_scheduler": {
-                "scheduler": scheduler,
-                "interval": "step",
-                "frequency": 1,
-            },
+            "lr_scheduler": cosine_lr_schedule(opt, self.trainer, self.lr, final_fraction=0.1),
         }
 
     def get_config(self) -> dict[str, Union[int, float]]:
