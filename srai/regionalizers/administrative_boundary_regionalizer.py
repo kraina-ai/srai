@@ -213,9 +213,11 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
 
         # Index has to be unique, otherwise it's lost during the topology simplification
         osm_ids = boundaries["type"] + "/" + boundaries["id"].astype(str)
-        region_ids = region_ids.mask(
-            region_ids.duplicated(keep=False), region_ids + " (" + osm_ids + ")"
-        )
+        # Repeated until unique, since a suffixed name can equal an unchanged one
+        while not region_ids.is_unique:
+            region_ids = region_ids.mask(
+                region_ids.duplicated(keep=False), region_ids + " (" + osm_ids + ")"
+            )
 
         return gpd.GeoDataFrame(
             {GEOMETRY_COLUMN: boundaries.geometry.to_numpy()},
@@ -242,7 +244,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         FROM read_parquet('{LAYERCAKE_BOUNDARIES_URL}')
         WHERE boundary = 'administrative'
             AND admin_level = '{self.admin_level}'
-            AND (type = 'relation' OR len(name) > 0)
+            AND (type = 'relation' OR len(name) > 0 OR len(map_extract(names, 'en')[1]) > 0)
             AND bbox.xmin <= {xmax + BBOX_TOLERANCE}
             AND bbox.xmax >= {xmin - BBOX_TOLERANCE}
             AND bbox.ymin <= {ymax + BBOX_TOLERANCE}

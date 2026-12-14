@@ -300,6 +300,14 @@ def test_only_ways(boundaries_path: Path) -> None:
     assert _transform(box(0.2, 0.2, 0.8, 0.8)).index.tolist() == ["Way"]
 
 
+def test_way_with_english_name_only(boundaries_path: Path) -> None:
+    """Test if a way named only in English is used."""
+    _save_boundaries(
+        boundaries_path, _boundary(1, box(0, 0, 1, 1), names={"en": ["Island"]}, type="way")
+    )
+    assert _transform(box(0.2, 0.2, 0.8, 0.8)).index.tolist() == ["Island"]
+
+
 @pytest.mark.parametrize(  # type: ignore
     "name,names,prioritize_english_name,expected_region_id",
     [
@@ -337,6 +345,21 @@ def test_duplicated_names(boundaries_path: Path) -> None:
         "Other",
         "Same (relation/1)",
         "Same (way/1)",
+    ]
+
+
+def test_suffixed_name_equal_to_other_name(boundaries_path: Path) -> None:
+    """Test if names stay unique when a suffixed name equals another name."""
+    _save_boundaries(
+        boundaries_path,
+        _boundary(1, box(0, 0, 1, 1), name=["Same"]),
+        _boundary(2, box(1, 0, 2, 1), name=["Same"]),
+        _boundary(3, box(2, 0, 3, 1), name=["Same (relation/1)"]),
+    )
+    assert sorted(_transform(box(0, 0, 3, 1)).index) == [
+        "Same (relation/1) (relation/1)",
+        "Same (relation/1) (relation/3)",
+        "Same (relation/2)",
     ]
 
 
