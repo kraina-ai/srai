@@ -62,7 +62,12 @@ class GeoVexEmbedder(CountEmbedder):
                 as in the paper (Fig. 4: 16x16 -> 8x8 -> 4x4).
             neighbourhood_radius (int, optional): Radius of the neighbourhood. Defaults to 7,
                 as in the paper (a 16x16 input grid). Radius and number of layers must fit
-                together (e.g. 7 and 3, or 4 and 2); other pairs raise a ValueError.
+                together (e.g. 7 and 3, or 4 and 2); other pairs raise a ValueError. Only
+                regions whose whole neighbourhood of this radius is in the data get embeddings,
+                so a band of `neighbourhood_radius` rings along the edge of the data is left out.
+                To embed a whole area, extend the regions first, e.g. with
+                `srai.h3.ring_buffer_h3_regions_gdf(regions_gdf, neighbourhood_radius)`, and
+                load features for the extended area.
             embedding_size (int, optional): Size of the embedding. Defaults to 32.
             convolutional_layer_size (int, optional): Size of the first convolutional layer.
         """
