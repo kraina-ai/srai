@@ -208,7 +208,7 @@ def test_optimizer(kwargs: dict[str, Any], weight_decay: float, final_lr: float)
         features_gdf,
         joint_gdf,
         H3Neighbourhood(regions_gdf),
-        trainer_kwargs={**TRAINER_KWARGS, "max_epochs": 2},
+        trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 2},
         **kwargs,
     )
     group = embedder._model.trainer.optimizers[0].param_groups[0]  # type: ignore[union-attr]
@@ -229,7 +229,7 @@ def test_cosine_lr_needs_finite_training() -> None:
             features_gdf,
             joint_gdf,
             H3Neighbourhood(regions_gdf),
-            trainer_kwargs={**TRAINER_KWARGS, "max_epochs": -1},
+            trainer_kwargs=TRAINER_KWARGS | {"max_epochs": -1},
         )
 
 
