@@ -46,6 +46,27 @@ def test_wrong_region_level() -> None:
         embedder.fit(parent, gpd.GeoDataFrame(geometry=[]))
 
 
+def test_levels() -> None:
+    """One level given: the other is 4 away; none: img_res from the regions given to fit."""
+    features = ["amenity_bar"]
+    assert S2VecEmbedder(features, img_res=11).img_size == 16
+    assert S2VecEmbedder(features, patch_res=15)._img_res == 11
+    with pytest.raises(ValueError):
+        S2VecEmbedder(features, img_res=12, patch_res=11)
+
+    test_case = PREDEFINED_TEST_CASES[0]
+    name = test_case["test_case_name"]
+    test_files_path = Path(__file__).parent / "test_files"
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    embedder = S2VecEmbedder(test_case["tags"])  # type: ignore
+    embedder._prepare_dataset(regions_gdf, features_gdf, 10)
+    assert (embedder._img_res, embedder._patch_res) == (
+        test_case["img_res"],
+        test_case["img_res"] + 4,  # type: ignore
+    )
+
+
 def test_embedder() -> None:
     """
     Test S2VecEmbedder invariants on predefined test cases.

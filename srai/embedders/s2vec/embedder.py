@@ -44,8 +44,8 @@ class S2VecEmbedder(CountEmbedder):
         target_features: Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter],
         count_subcategories: bool = True,
         batch_size: Optional[int] = 256,
-        img_res: int = 8,
-        patch_res: int = 12,
+        img_res: Optional[int] = None,
+        patch_res: Optional[int] = None,
         num_heads: int = 8,
         encoder_layers: int = 6,
         decoder_layers: int = 2,
@@ -73,8 +73,13 @@ class S2VecEmbedder(CountEmbedder):
                 gradient of 4 x 64 = 256 images, the same as one batch of 256 (the model has no
                 batch normalisation and every image has the same number of masked patches), only
                 slower.
-            img_res (int, optional): Image resolution. Defaults to 8.
-            patch_res (int, optional): Patch resolution. Defaults to 12.
+            img_res (Optional[int], optional): S2 level of the images, the regions passed to
+                `fit` and `transform` (e.g. from `S2Regionalizer`). Defaults to None: the level
+                of the regions given to `fit`, or `patch_res - 4` if `patch_res` is set.
+            patch_res (Optional[int], optional): S2 level of the patches, the cells that get
+                embeddings. Defaults to None: `img_res + 4`, i.e. images of 16 x 16 patches as
+                in the paper (levels 8 and 12 there, images of about 1300 km²; for a single city
+                that gives only a few images, so finer levels suit it better).
             num_heads (int, optional): Number of heads in the transformer. Defaults to 8.
             encoder_layers (int, optional): Number of encoder layers in the transformer.
                 Defaults to 6.
@@ -117,9 +122,14 @@ class S2VecEmbedder(CountEmbedder):
 
         self._model: Optional[S2VecModel] = None
         self._is_fitted = False
+        if img_res is None and patch_res is not None:
+            img_res = patch_res - 4
+        if patch_res is None and img_res is not None:
+            patch_res = img_res + 4
+        if img_res is not None and patch_res is not None and not 0 <= img_res <= patch_res <= 30:
+            raise ValueError(f"Need 0 <= img_res <= patch_res <= 30, got {img_res}, {patch_res}.")
         self._img_res = img_res
         self._patch_res = patch_res
-        self.img_size = 2 ** (patch_res - img_res)
         self._num_heads = num_heads
         self._encoder_layers = encoder_layers
         self._decoder_layers = decoder_layers
@@ -261,6 +271,11 @@ class S2VecEmbedder(CountEmbedder):
             in_order = DataLoader(dataset, batch_size=self._batch_size, shuffle=False)
             self._position_means = self._encode(in_order).mean(axis=0)
 
+    @property
+    def img_size(self) -> int:
+        """Image side in patches, 2 ** (patch_res - img_res)."""
+        return int(2 ** (cast("int", self._patch_res) - cast("int", self._img_res)))
+
     def _prepare_model(self, counts_df: pd.DataFrame, learning_rate: float) -> None:
         if self._model is None:
             self._model = S2VecModel(
@@ -286,13 +301,16 @@ class S2VecEmbedder(CountEmbedder):
         is_fitting: bool = True,
     ) -> tuple[pd.DataFrame, DataLoader, S2VecDataset[T]]:
         levels = sorted({CellId.from_token(str(token)).level() for token in regions_gdf.index})
+        if self._img_res is None and len(levels) == 1 and levels[0] <= 26:
+            self._img_res, self._patch_res = levels[0], levels[0] + 4  # images of 16 x 16 patches
         if levels != [self._img_res]:
+            expected = "one level" if self._img_res is None else f"level img_res={self._img_res}"
             raise ValueError(
-                f"Regions must be S2 cells of level img_res={self._img_res} (S2 tokens as the"
-                f" index, e.g. from S2Regionalizer(resolution={self._img_res})); got {levels}."
+                f"Regions must be S2 cells of {expected} (S2 tokens as the index, e.g. from"
+                f" S2Regionalizer); got levels {levels}."
             )
         patches_gdf, img_patch_joint_gdf = get_patches_from_img_gdf(
-            img_gdf=regions_gdf, target_level=self._patch_res
+            img_gdf=regions_gdf, target_level=cast("int", self._patch_res)
         )
         joiner = IntersectionJoiner()
         patch_feature_joint_gdf = joiner.transform(patches_gdf, features_gdf)
