@@ -46,6 +46,14 @@ def test_checking_encoder_sizes(
         )
 
 
+def test_too_few_features_message_suggests_a_size() -> None:
+    """The error names a convolutional_layer_size that the same features accept."""
+    features = [f"tag_{i}" for i in range(28)]
+    with pytest.raises(ValueError, match="convolutional_layer_size=16"):
+        GeoVexEmbedder(target_features=features, convolutional_layer_size=256)
+    GeoVexEmbedder(target_features=features, convolutional_layer_size=16)
+
+
 def test_embedder_not_fitted() -> None:
     """Test that GeoVexEmbedder raises ModelNotFitException if not fitted."""
     embedder = GeoVexEmbedder(
@@ -113,6 +121,13 @@ def test_embedder() -> None:
         print(result_df.head())
         print(expected.head())
         assert_frame_equal(result_df, expected, atol=1e-1)
+        assert cast("GeoVexModel", embedder._model).trainer.lr_scheduler_configs  # cosine_lr
+
+        # BatchNorm runs on training statistics in transform, so batches do not affect results
+        embedder._batch_size = 3
+        rebatched_df = embedder.transform(regions_gdf, features_gdf, joint_gdf)
+        rebatched_df.columns = rebatched_df.columns.astype(str)
+        assert_frame_equal(rebatched_df, result_df, atol=1e-5)
 
 
 def test_embedder_save_load() -> None:

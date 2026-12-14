@@ -18,10 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.8.0`, required `osmfinder` in version `1.3.0` or newer
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- `GeoVeXEmbedder` defaults: neighbourhood radius 7 and 3 convolutional layers (paper, Fig. 4), learning rate 1e-4, gradient clipping 1.0 and a cosine learning-rate schedule
 
 ### Removed
 
 - Support for Python 3.9
+
+### Fixed
+
+- GeoVeX: convolution weights not trained, ZIP head mixing cells and channels, `transform` in training mode, first convolution stride, wrong gradients on Apple GPUs (MPS), unbounded rates in the loss
 
 ## [0.10.2] - 2025-11-04
 

@@ -12,7 +12,12 @@ import torch
 from pytorch_lightning import seed_everything
 
 from srai.embedders.geovex.embedder import GeoVexEmbedder
-from srai.embedders.geovex.model import GeoVexModel
+from srai.embedders.geovex.model import (
+    GeoVexModel,
+    GeoVeXZIP,
+    HexagonalConv2d,
+    HexagonalConvTranspose2d,
+)
 from srai.neighbourhoods.h3_neighbourhood import H3Neighbourhood
 from tests.embedders.geovex.constants import EMBEDDING_SIZE, PREDEFINED_TEST_CASES
 
@@ -32,6 +37,18 @@ def test_model_raises_with_incorrect_layer_sizes(radius: int, expectation: Any) 
             k_dim=256,
             radius=radius,
         )
+
+
+@pytest.mark.parametrize("radius,conv_layers,fits", [(7, 3, True), (5, 3, True), (6, 3, False)])  # type: ignore
+def test_model_checks_grid_fits_conv_layers(radius: int, conv_layers: int, fits: bool) -> None:
+    """Test that the reconstruction has the input grid size, or the model refuses to build."""
+    if not fits:
+        with pytest.raises(ValueError):
+            GeoVexModel(k_dim=256, radius=radius, conv_layers=conv_layers)
+        return
+    model = GeoVexModel(k_dim=256, radius=radius, conv_layers=conv_layers)
+    pi, lambda_ = model(torch.rand(2, 256, model.M, model.M))
+    assert pi.shape == lambda_.shape == (2, 256, model.M, model.M)
 
 
 @pytest.mark.parametrize(  # type: ignore
@@ -118,3 +135,49 @@ def test_model_tensors() -> None:
             expected_loss_tensor = torch.load(test_files_path / f"{name}_loss_{i}.pt")
             loss_tensor = cast("GeoVexModel", embedder._model).training_step(batch, i)
             torch.testing.assert_close(loss_tensor, expected_loss_tensor)
+
+
+def test_hexagonal_conv_weights_are_trained() -> None:
+    """Masked conv weights must stay registered in the optimizer and change after a step."""
+    for conv in (
+        HexagonalConv2d(4, 8, padding=1),
+        HexagonalConvTranspose2d(4, 8, padding=1, output_padding=1),
+    ):
+        optimizer = torch.optim.SGD(conv.parameters(), lr=0.1)
+        before = conv.conv.weight.detach().clone()
+        conv(torch.rand(2, 4, 6, 6)).sum().backward()
+        optimizer.step()
+
+        assert any(p is conv.conv.weight for g in optimizer.param_groups for p in g["params"])
+        mask = conv.hexagonal_mask
+        assert not torch.equal(before * mask, conv.conv.weight.detach() * mask)
+
+
+def test_zip_layer_keeps_cells_separate() -> None:
+    """Each output cell of the ZIP layer must depend only on the same input cell."""
+    zip_layer = GeoVeXZIP(in_dim=4, m=3, out_dim=2)
+    x = torch.zeros(1, 4, 3, 3)
+    x[0, :, 1, 2] = torch.rand(4) + 1
+
+    _, lambda_ = zip_layer(x)
+
+    empty_cell = lambda_[0, :, 0, 0, None, None]
+    changed_cells = (lambda_[0] != empty_cell).any(dim=0)
+    assert changed_cells.nonzero().tolist() == [[1, 2]]
+
+
+@pytest.mark.skipif(  # type: ignore
+    not torch.backends.mps.is_available(), reason="needs an Apple GPU (MPS)"
+)
+def test_zip_layer_gradients_match_on_mps() -> None:
+    """ZIP layer gradients on MPS equal CPU ones (torch 2.2 MPS: sigmoid backward on permuted)."""
+    torch.manual_seed(0)
+    x = torch.randn(4, 8, 10, 10)
+    grads = {}
+    for device in ("cpu", "mps"):
+        torch.manual_seed(0)
+        layer = GeoVeXZIP(in_dim=8, m=10, out_dim=20).to(device)
+        pi, lambda_ = layer(x.to(device))
+        (pi.log().sum() + lambda_.sum()).backward()
+        grads[device] = torch.cat([p.grad.flatten().cpu() for p in layer.parameters()])
+    assert torch.allclose(grads["cpu"], grads["mps"], rtol=1e-3, atol=1e-3)
