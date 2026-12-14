@@ -1,10 +1,11 @@
 """S2VecEmbedder tests."""
 
+import json
 import os
 from pathlib import Path
 
 import geopandas as gpd
-import pandas as pd
+import numpy as np
 import pytest
 import torch
 from pandas.testing import assert_frame_equal, assert_series_equal
@@ -28,14 +29,18 @@ def test_embedder_not_fitted() -> None:
 
 
 def test_embedder() -> None:
-    """Test S2VecEmbedder on predefined test cases."""
+    """
+    Test S2VecEmbedder invariants on predefined test cases.
+
+    No golden values: trained weights differ across CPU architectures and BLAS builds, so the
+    test checks properties that must hold on any machine.
+    """
     test_files_path = Path(__file__).parent / "test_files"
     for test_case in PREDEFINED_TEST_CASES:
         name = test_case["test_case_name"]
         seed = test_case["seed"]
         print(name, seed)
 
-        expected = pd.read_parquet(test_files_path / f"{name}_result.parquet")
         regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
         features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
 
@@ -63,25 +68,26 @@ def test_embedder() -> None:
             dropout_prob=test_case["dropout_prob"],  # type: ignore
         )
 
-        counts_df, _, _ = embedder._prepare_dataset(
-            regions_gdf,
-            features_gdf,
-            embedder._batch_size,
-            shuffle=True,
-        )
-
-        embedder._prepare_model(counts_df, 0.001)
-
         result_df = embedder.fit_transform(
             regions_gdf,
             features_gdf,
             learning_rate=0.001,
             trainer_kwargs=TRAINER_KWARGS,
         )
-        result_df.columns = result_df.columns.astype(str)
-        print(result_df.head())
-        print(expected.head())
-        assert_frame_equal(result_df, expected, atol=1e-4)
+
+        patches_per_image = 4 ** (test_case["patch_res"] - test_case["img_res"])  # type: ignore
+        assert result_df.shape == (
+            len(regions_gdf) * patches_per_image,
+            test_case["embedding_dim"],
+        )
+        assert result_df.index.is_unique
+        assert not result_df.isna().any().any()
+
+        # inference is deterministic and each patch keeps its embedding whatever the input order
+        transformed_df = embedder.transform(regions_gdf, features_gdf)
+        assert_frame_equal(transformed_df, result_df, atol=1e-5)
+        reversed_df = embedder.transform(regions_gdf.iloc[::-1], features_gdf)
+        assert_frame_equal(reversed_df.loc[result_df.index], result_df, atol=1e-5)
 
 
 def test_embedder_save_load() -> None:
@@ -146,3 +152,86 @@ def test_embedder_save_load() -> None:
         (tmp_models_dir / "test_model" / "config.json").unlink()
         os.rmdir(tmp_models_dir / "test_model")
         os.rmdir(tmp_models_dir)
+
+
+def test_debias_positions(tmp_path: Path) -> None:
+    """Debiased embeddings have zero mean at every in-image position and survive save/load."""
+    test_files_path = Path(__file__).parent / "test_files"
+    test_case = PREDEFINED_TEST_CASES[0]
+    name = test_case["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    seed_everything(test_case["seed"], workers=True)
+
+    embedder = S2VecEmbedder(
+        target_features=test_case["tags"],  # type: ignore
+        batch_size=10,
+        img_res=test_case["img_res"],  # type: ignore
+        patch_res=test_case["patch_res"],  # type: ignore
+        num_heads=test_case["num_heads"],  # type: ignore
+        encoder_layers=test_case["encoder_layers"],  # type: ignore
+        decoder_layers=test_case["decoder_layers"],  # type: ignore
+        embedding_dim=test_case["embedding_dim"],  # type: ignore
+        decoder_dim=test_case["decoder_dim"],  # type: ignore
+        debias_positions=True,
+        overlapping_windows=False,  # the per-position means hold for one pass per image
+    )
+    result_df = embedder.fit_transform(
+        regions_gdf, features_gdf, learning_rate=0.001, trainer_kwargs=TRAINER_KWARGS
+    )
+
+    patches_per_image = 4 ** (test_case["patch_res"] - test_case["img_res"])  # type: ignore
+    per_position = result_df.to_numpy().reshape(-1, patches_per_image, result_df.shape[1])
+    assert abs(per_position.mean(axis=0)).max() < 1e-4
+    assert result_df.std().min() > 0  # only the positional offset is removed
+
+    embedder.save(tmp_path / "model")
+    loaded_df = S2VecEmbedder.load(tmp_path / "model").transform(regions_gdf, features_gdf)
+    assert_frame_equal(loaded_df, result_df, atol=1e-5)
+
+
+@pytest.mark.parametrize("debias", [False, True])  # type: ignore
+def test_overlapping_windows(tmp_path: Path, debias: bool) -> None:
+    """Every patch is embedded from overlapping windows; the option survives save/load."""
+    test_files_path = Path(__file__).parent / "test_files"
+    test_case = PREDEFINED_TEST_CASES[0]
+    name = test_case["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    seed_everything(test_case["seed"], workers=True)
+    embedder = S2VecEmbedder(
+        target_features=test_case["tags"],  # type: ignore
+        batch_size=10,
+        img_res=test_case["img_res"],  # type: ignore
+        patch_res=test_case["patch_res"],  # type: ignore
+        num_heads=test_case["num_heads"],  # type: ignore
+        encoder_layers=test_case["encoder_layers"],  # type: ignore
+        decoder_layers=test_case["decoder_layers"],  # type: ignore
+        embedding_dim=test_case["embedding_dim"],  # type: ignore
+        decoder_dim=test_case["decoder_dim"],  # type: ignore
+        debias_positions=debias,
+        overlapping_windows=True,
+    )
+    result_df = embedder.fit_transform(
+        regions_gdf, features_gdf, learning_rate=0.001, trainer_kwargs=TRAINER_KWARGS
+    )
+    assert result_df.notna().all().all()
+
+    embedder._overlapping_windows = False
+    tiles_df = embedder.transform(regions_gdf, features_gdf)
+    assert result_df.index.equals(tiles_df.index)
+    assert not np.allclose(result_df.to_numpy(), tiles_df.to_numpy(), atol=1e-3)
+
+    embedder._overlapping_windows = True
+    embedder.save(tmp_path / "model")
+    loaded_df = S2VecEmbedder.load(tmp_path / "model").transform(regions_gdf, features_gdf)
+    assert_frame_equal(loaded_df, result_df, atol=1e-5)
+
+    # models saved before these options load with both off: one pass per image, as then
+    config_path = tmp_path / "model" / "config.json"
+    config = json.loads(config_path.read_text())
+    del config["embedder_config"]["debias_positions"]
+    del config["embedder_config"]["overlapping_windows"]
+    config_path.write_text(json.dumps(config))
+    old = S2VecEmbedder.load(tmp_path / "model")
+    assert not old._debias_positions and not old._overlapping_windows

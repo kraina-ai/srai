@@ -63,12 +63,13 @@ class S2VecDataset(Dataset["torch.Tensor"], Generic[T]):  # type: ignore
         # store the data as a torch tensor
         self._data_torch = torch.Tensor(data.to_numpy(dtype=np.float32))
 
-        self.patch_s2_ids = data.index.tolist()
-
         self._input_ids = [
             [data.index.get_loc(index) for index in group.index.get_level_values(1)]
             for _, group in tqdm(img_patch_joint_gdf.groupby(level=0), disable=FORCE_TERMINAL)
         ]
+        # patch ids in the order embeddings come out of the model: image by image (groupby sorts
+        # image ids, which need not match the order of `data`), patch by patch
+        self.patch_s2_ids = [data.index[i] for ids in self._input_ids for i in ids]
 
     def __len__(self) -> int:
         """

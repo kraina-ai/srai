@@ -3,12 +3,10 @@
 from contextlib import nullcontext as does_not_raise
 from typing import Any
 
-import geopandas as gpd
+import numpy as np
 import pytest
-from s2sphere import CellId
-from shapely.geometry import Polygon
+from s2sphere import CellId, LatLng
 
-from srai.constants import WGS84_CRS
 from srai.embedders.s2vec import s2_utils
 
 
@@ -41,23 +39,40 @@ def test_get_children_from_token() -> None:
         assert child_level == target_level
 
 
-def test_sort_patches() -> None:
-    """Test that patches are properly sorted from left to right and top to bottom."""
-    polys = [
-        Polygon([(1, 1), (1, 2), (2, 2), (2, 1)]),  # top-right
-        Polygon([(0, 0), (0, 1), (1, 1), (1, 0)]),  # bottom-left
-        Polygon([(1, 0), (1, 1), (2, 1), (2, 0)]),  # bottom-right
-        Polygon([(0, 1), (0, 2), (1, 2), (1, 1)]),  # top-left
-    ]
-    gdf = gpd.GeoDataFrame({"geometry": polys}, crs=WGS84_CRS)
-    gdf = gdf.sample(frac=1, random_state=42).reset_index(drop=True)
+@pytest.mark.parametrize(  # type: ignore
+    "lat,lon",
+    [
+        (51.5074, -0.1278),  # London: S2 grid aligned with lat/lon
+        (52.23, 21.01),  # Warsaw: S2 grid rotated against lat/lon
+        (40.71, -74.0),  # New York: different S2 face
+    ],
+)
+def test_sort_patches(lat: float, lon: float) -> None:
+    """Test that sorted patches form a grid where grid neighbours are S2 edge neighbours."""
+    parent = CellId.from_lat_lng(LatLng.from_degrees(lat, lon)).parent(11)
+    gdf = s2_utils.get_children_from_token(parent.to_token(), target_level=14)
+    shuffled = gdf.sample(frac=1, random_state=42)
 
-    sorted_gdf = s2_utils.sort_patches(gdf)
-    expected_order = [
-        Polygon([(0, 1), (0, 2), (1, 2), (1, 1)]),  # top-left
-        Polygon([(1, 1), (1, 2), (2, 2), (2, 1)]),  # top-right
-        Polygon([(0, 0), (0, 1), (1, 1), (1, 0)]),  # bottom-left
-        Polygon([(1, 0), (1, 1), (2, 1), (2, 0)]),  # bottom-right
-    ]
-    for sorted_poly, expected_poly in zip(sorted_gdf.geometry, expected_order):
-        assert sorted_poly.equals(expected_poly)
+    cells = [CellId.from_token(token) for token in s2_utils.sort_patches(shuffled).index]
+    n = 8
+    for position, cell in enumerate(cells):
+        row, col = divmod(position, n)
+        neighbours = {neighbour.id() for neighbour in cell.get_edge_neighbors()}
+        if col + 1 < n:
+            assert cells[position + 1].id() in neighbours
+        if row + 1 < n:
+            assert cells[position + n].id() in neighbours
+
+
+def test_get_window_rows() -> None:
+    """Stride img_size gives the images; at half of it every patch lies in exactly four windows."""
+    first = CellId.from_lat_lng(LatLng.from_degrees(52.23, 21.01)).parent(11)
+    images = [first, first.get_edge_neighbors()[0]]
+    ids = [t for c in images for t in s2_utils.get_children_from_token(c.to_token(), 13).index]
+    n = 4
+
+    tiles = s2_utils.get_window_rows(ids, n, n)
+    assert sorted(map(tuple, tiles.tolist())) == [tuple(range(k, k + n * n)) for k in (0, n * n)]
+
+    half = s2_utils.get_window_rows(ids, n, n // 2)
+    assert np.bincount(half[half >= 0], minlength=len(ids)).tolist() == [4] * len(ids)

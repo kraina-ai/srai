@@ -143,7 +143,7 @@ class S2VecModel(Model):
         decoder_layers: int = 2,
         embed_dim: int = 256,
         decoder_dim: int = 128,
-        mask_ratio: float = 0.75,
+        mask_ratio: float = 0.5,
         dropout_prob: float = 0.2,
         lr: float = 5e-4,
         weight_decay: float = 1e-3,
@@ -160,7 +160,7 @@ class S2VecModel(Model):
             decoder_layers (int): The number of decoder layers. Defaults to 2.
             embed_dim (int): The dimension of the encoder. Defaults to 256.
             decoder_dim (int): The dimension of the decoder. Defaults to 128.
-            mask_ratio (float): The ratio of masked patches. Defaults to 0.75.
+            mask_ratio (float): The ratio of masked patches. Defaults to 0.5, as in the paper.
             dropout_prob (float): The dropout probability. Defaults to 0.2.
             lr (float): The learning rate. Defaults to 5e-4.
             weight_decay (float): The weight decay. Defaults to 1e-3.
@@ -214,15 +214,13 @@ class S2VecModel(Model):
         self.decoder = MAEDecoder(decoder_dim, patch_dim, decoder_layers, num_heads, dropout_prob)
         self.mask_token = nn.Parameter(torch.zeros(1, 1, decoder_dim))
         self.mask_ratio = mask_ratio
+        # Positional embeddings are learned, as in the paper (Sec. 3.3-3.4). The paper does not
+        # say how they are initialised: here from 2D sin-cos, as the fixed embeddings of MAE.
         pos_embed = get_2d_sincos_pos_embed(embed_dim, self.grid_size, cls_token=True)
-        self.pos_embed = nn.Parameter(
-            torch.zeros(1, num_patches + 1, embed_dim), requires_grad=False
-        )
+        self.pos_embed = nn.Parameter(torch.zeros(1, num_patches + 1, embed_dim))
         self.pos_embed.data.copy_(pos_embed.float())
         decoder_pos_embed = get_2d_sincos_pos_embed(decoder_dim, self.grid_size, cls_token=True)
-        self.decoder_pos_embed = nn.Parameter(
-            torch.zeros(1, num_patches + 1, decoder_dim), requires_grad=False
-        )
+        self.decoder_pos_embed = nn.Parameter(torch.zeros(1, num_patches + 1, decoder_dim))
         self.decoder_pos_embed.data.copy_(decoder_pos_embed.float())
         self.patch_dim = patch_dim
         self.lr = lr
@@ -400,12 +398,20 @@ class S2VecModel(Model):
             betas=(0.9, 0.95),
         )
 
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=100)
+        # As in the paper (Keras CosineDecay, alpha=0.1): cosine decay per step over the whole run
+        # down to 0.1 * lr. A fixed T_max=100 epochs kept the rate near-constant for short runs
+        # and made it rise again after 100 epochs.
+        total_steps = self.trainer.estimated_stepping_batches
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            opt,
+            T_max=int(total_steps) if 0 < total_steps < float("inf") else 10_000,
+            eta_min=0.1 * self.lr,
+        )
         return {
             "optimizer": opt,
             "lr_scheduler": {
                 "scheduler": scheduler,
-                "interval": "epoch",
+                "interval": "step",
                 "frequency": 1,
             },
         }

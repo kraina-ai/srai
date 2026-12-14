@@ -1,7 +1,10 @@
 """Utility functions for S2 cells."""
 
+from collections.abc import Sequence
+
 import geopandas as gpd
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from s2.s2 import s2_to_geo_boundary
 from s2sphere import CellId
@@ -59,17 +62,63 @@ def get_children_from_token(token: str, target_level: int) -> gpd.GeoDataFrame:
 
 def sort_patches(patches_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """
-    Sort patches from top-left to bottom-right based on their bounding box coordinates.
+    Sort patches into a row-major grid using their integer S2 (i, j) face coordinates.
+
+    Rows follow decreasing i and columns increasing j, so all images on one S2 face share the
+    same orientation. Sorting by lat/lon bounding boxes is wrong wherever the S2 grid is rotated
+    against lat/lon and depends on floating point rounding.
 
     Parameters:
-        patches_gdf (gpd.GeoDataFrame): GeoDataFrame containing patches with a 'geometry' column.
+        patches_gdf (gpd.GeoDataFrame): GeoDataFrame of S2 cells indexed by S2 tokens.
 
     Returns:
         gpd.GeoDataFrame: Sorted GeoDataFrame.
     """
-    bounds = patches_gdf.geometry.bounds
-    sorted_indices = np.lexsort((bounds["minx"].values, -bounds["maxy"].values))
-    return patches_gdf.iloc[sorted_indices]
+    _, i_arr, j_arr = np.array([_face_ij(token) for token in patches_gdf.index]).T
+    return patches_gdf.iloc[np.lexsort((j_arr, -i_arr))]
+
+
+def _face_ij(token: str) -> tuple[int, int, int]:
+    """Face and integer (i, j) coordinates of an S2 cell on its face, at the cell's own level."""
+    cell = CellId.from_token(token)
+    face, i, j, _ = cell.to_face_ij_orientation()
+    # (i, j) of a non-leaf cell is a leaf next to its centre: shift to the cell's own level
+    shift = CellId.MAX_LEVEL - cell.level()
+    return face, i >> shift, j >> shift
+
+
+def get_window_rows(patch_ids: Sequence[str], img_size: int, stride: int) -> npt.NDArray[np.int64]:
+    """
+    Positions in `patch_ids` of the patches in every img_size x img_size window of the patch grid.
+
+    Windows start every `stride` patches on each S2 face; with stride equal to img_size they are the
+    S2 cells the images are made of. Patches in a window are ordered as in an image (see
+    `sort_patches`); -1 marks a place with no patch in `patch_ids`. Windows without any patch are
+    left out.
+
+    Args:
+        patch_ids (Sequence[str]): S2 tokens of patches, all on one level.
+        img_size (int): Window side in patches.
+        stride (int): Step between windows in patches, a divisor of img_size.
+
+    Returns:
+        npt.NDArray[np.int64]: Array of shape (windows, img_size * img_size).
+    """
+    position = {_face_ij(token): k for k, token in enumerate(patch_ids)}
+    windows = []
+    for face in sorted({f for f, _, _ in position}):
+        ij = np.array([(i, j) for f, i, j in position if f == face])
+        start = (ij.min(axis=0) - img_size + 1) // stride * stride
+        for i_lo in range(start[0], ij[:, 0].max() + 1, stride):
+            for j_lo in range(start[1], ij[:, 1].max() + 1, stride):
+                rows = [
+                    position.get((face, i_lo + img_size - 1 - r, j_lo + c), -1)
+                    for r in range(img_size)
+                    for c in range(img_size)
+                ]
+                if max(rows) >= 0:
+                    windows.append(rows)
+    return np.array(windows, dtype=np.int64).reshape(-1, img_size * img_size)
 
 
 def get_patches_from_img_gdf(

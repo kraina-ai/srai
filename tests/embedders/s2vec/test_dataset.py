@@ -48,3 +48,16 @@ def test_dataset_get_item_shape(data_and_joint_dfs: tuple[pd.DataFrame, gpd.GeoD
 
     assert isinstance(item_0, torch.Tensor)
     assert item_0.shape == torch.Size([4 ** (TARGET_LEVEL - PARENT_LEVEL), 1])
+
+
+def test_patch_ids_follow_output_order() -> None:
+    """Patch ids must be listed in the order the dataset returns patches."""
+    data = pd.DataFrame({"f": [10.0, 11.0, 12.0, 13.0]}, index=["b1", "b2", "a1", "a2"])
+    # images given unsorted: "b" before "a"
+    joint = gpd.GeoDataFrame(
+        index=pd.MultiIndex.from_tuples([("b", "b1"), ("b", "b2"), ("a", "a1"), ("a", "a2")])
+    )
+    dataset: S2VecDataset[str] = S2VecDataset(data, joint)
+
+    returned = torch.cat([dataset[i] for i in range(len(dataset))])[:, 0].tolist()
+    assert returned == data.loc[dataset.patch_s2_ids, "f"].tolist()
