@@ -79,7 +79,10 @@ class S2VecEmbedder(CountEmbedder):
             patch_res (Optional[int], optional): S2 level of the patches, the cells that get
                 embeddings. Defaults to None: `img_res + 4`, i.e. images of 16 x 16 patches as
                 in the paper (levels 8 and 12 there, images of about 1300 km²; for a single city
-                that gives only a few images, so finer levels suit it better).
+                that gives only a few images, so finer levels suit it better). Each image is
+                `img_size` x `img_size` patches, `img_size = 2 ** (patch_res - img_res)`: one S2
+                level splits a cell into 2 x 2, so a difference of 4 gives 16 x 16 patches and
+                `img_size ** 2` embeddings per region.
             num_heads (int, optional): Number of heads in the transformer. Defaults to 8.
             encoder_layers (int, optional): Number of encoder layers in the transformer.
                 Defaults to 6.
@@ -273,7 +276,7 @@ class S2VecEmbedder(CountEmbedder):
 
     @property
     def img_size(self) -> int:
-        """Image side in patches, 2 ** (patch_res - img_res)."""
+        """Image side in patches, 2 ** (patch_res - img_res); an image has img_size ** 2 patches."""
         return int(2 ** (cast("int", self._patch_res) - cast("int", self._img_res)))
 
     def _prepare_model(self, counts_df: pd.DataFrame, learning_rate: float) -> None:
