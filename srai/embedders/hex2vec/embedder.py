@@ -49,8 +49,7 @@ def _negative_sample_groups(regions_gdf: gpd.GeoDataFrame, areas: NegativeSample
 class Hex2VecEmbedder(CountEmbedder):
     """Hex2Vec Embedder."""
 
-    # Not the paper's [150, 75, 50]: in our sweeps (London, Paris; 3 seeds) three layers ending in
-    # 64 dimensions were better on 3 of 4 Airbnb probe targets; a single layer was clearly worse.
+    # Not the paper's [150, 75, 50]: a larger encoder ending in 64 dimensions improves the model.
     DEFAULT_ENCODER_SIZES = [256, 128, 64]
 
     def __init__(
@@ -69,25 +68,20 @@ class Hex2VecEmbedder(CountEmbedder):
             encoder_sizes (List[int], optional): Sizes of the encoder layers.
                 The input layer size shouldn't be included - it's inferred from the data.
                 The last element is the embedding size. Defaults to [256, 128, 64]; the paper and
-                the original implementation use [150, 75, 50]. For 32 dimensions [128, 64, 32]
-                worked best in our checks.
+                the original implementation use [150, 75, 50].
             expected_output_features
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
                 List of expected output features. Defaults to None. The paper uses the tags of
-                `HEX2VEC_FILTER` (725 key=value pairs). In our four-city checks features loaded
-                with `GEOFABRIK_LAYERS` (about 350 pairs) gave the same linear-probe quality.
+                `HEX2VEC_FILTER` (725 key=value pairs).
             count_subcategories (bool, optional): Whether to count all subcategories individually
                 or count features only on the highest level based on features column name.
-                Keep it on: with top-level keys only (15-28 columns) the probe of Airbnb prices
-                in Paris dropped from about 0.35 to 0.05-0.17. Defaults to True.
+                Keep it on: top-level keys alone make the model clearly worse. Defaults to True.
             log1p_counts (bool, optional): Whether to pass the counts through log(1 + x) before
                 the encoder. Not in the paper, which feeds raw counts. Raw counts have a heavy
                 tail (a few tags such as building=yes make up most objects, single regions reach
                 thousands of one tag), so dense regions get large-norm embeddings and pairs are
-                told apart by how much is in a region more than by what is in it. In our checks
-                (London and Paris, 9 encoder sizes, one seed) log1p gave a better linear probe of
-                Airbnb prices in 17 of 18 configurations and a lower validation loss.
-                Set to False to reproduce the paper. Defaults to True.
+                told apart by how much is in a region more than by what is in it; log1p
+                improves the model. Set to False to reproduce the paper. Defaults to True.
         """
         super().__init__(
             expected_output_features=expected_output_features,
@@ -165,23 +159,18 @@ class Hex2VecEmbedder(CountEmbedder):
             learning_rate (float, optional): Learning rate. Defaults to 0.001.
             trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. Defaults to None.
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
-                which uses Adam (weight_decay=0). Without it long runs overfit: in our four-city
-                runs of 300 epochs the validation loss rose from 0.446 to 0.494 and the linear
-                probe of Airbnb listings fell in every city; with 0.1 the validation loss did not
-                rise. At 30 epochs 0.1 did not lower the probe. Defaults to 0.1.
+                which uses Adam (weight_decay=0); it keeps long runs from overfitting.
+                Defaults to 0.1.
             cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
                 step, to 1% of `learning_rate` at the end of training. Not in the paper, which
-                keeps it constant: then the embedding does not settle however long it runs (in
-                our 300-epoch runs it changed as much between the last snapshots as in the first
-                tenth of training). Needs a finite `max_epochs` or `max_steps`. Defaults to True.
+                keeps it constant: then the embedding does not settle however long it runs.
+                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
             negative_sample_areas (Optional[NegativeSampleAreas], optional): Areas (a GeoSeries,
                 GeoDataFrame or list of shapely geometries) to sample negatives within: a region
                 gets negatives only from regions of its own group, the first area it intersects
                 (regions intersecting none form one more group). Not in the paper, which samples
                 from all regions: with several cities in one dataset most negatives then come
-                from another city and the model mostly learns which city a region is in (in our
-                four-city runs a linear classifier told the city from the embedding at 0.95
-                accuracy, and the Airbnb price probe in Paris fell from 0.41 to 0.03 R²). Pass
+                from another city and the model mostly learns which city a region is in. Pass
                 the cities' boundaries to avoid that. Positive pairs are not affected. Defaults
                 to None (all regions, as in the paper).
 
@@ -269,23 +258,18 @@ class Hex2VecEmbedder(CountEmbedder):
             learning_rate (float, optional): Learning rate. Defaults to 0.001.
             trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. Defaults to None.
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
-                which uses Adam (weight_decay=0). Without it long runs overfit: in our four-city
-                runs of 300 epochs the validation loss rose from 0.446 to 0.494 and the linear
-                probe of Airbnb listings fell in every city; with 0.1 the validation loss did not
-                rise. At 30 epochs 0.1 did not lower the probe. Defaults to 0.1.
+                which uses Adam (weight_decay=0); it keeps long runs from overfitting.
+                Defaults to 0.1.
             cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
                 step, to 1% of `learning_rate` at the end of training. Not in the paper, which
-                keeps it constant: then the embedding does not settle however long it runs (in
-                our 300-epoch runs it changed as much between the last snapshots as in the first
-                tenth of training). Needs a finite `max_epochs` or `max_steps`. Defaults to True.
+                keeps it constant: then the embedding does not settle however long it runs.
+                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
             negative_sample_areas (Optional[NegativeSampleAreas], optional): Areas (a GeoSeries,
                 GeoDataFrame or list of shapely geometries) to sample negatives within: a region
                 gets negatives only from regions of its own group, the first area it intersects
                 (regions intersecting none form one more group). Not in the paper, which samples
                 from all regions: with several cities in one dataset most negatives then come
-                from another city and the model mostly learns which city a region is in (in our
-                four-city runs a linear classifier told the city from the embedding at 0.95
-                accuracy, and the Airbnb price probe in Paris fell from 0.41 to 0.03 R²). Pass
+                from another city and the model mostly learns which city a region is in. Pass
                 the cities' boundaries to avoid that. Positive pairs are not affected. Defaults
                 to None (all regions, as in the paper).
 
