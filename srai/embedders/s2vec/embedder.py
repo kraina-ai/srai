@@ -65,7 +65,13 @@ class S2VecEmbedder(CountEmbedder):
             count_subcategories (bool, optional): Whether to count all subcategories individually
                 or count features only on the highest level based on features column name.
                 Defaults to True.
-            batch_size (int, optional): Batch size. Defaults to 256, as in the paper.
+            batch_size (int, optional): Batch size. Defaults to 256, as in the paper. If a batch
+                does not fit in memory (with ~350 feature columns a batch of 256 took about 12 GB
+                on an Apple GPU), pass e.g. `batch_size=64` and
+                `trainer_kwargs={"accumulate_grad_batches": 4}`: the optimiser then steps on the
+                gradient of 4 x 64 = 256 images, the same as one batch of 256 (the model has no
+                batch normalisation and every image has the same number of masked patches), only
+                slower.
             img_res (int, optional): Image resolution. Defaults to 8.
             patch_res (int, optional): Patch resolution. Defaults to 12.
             num_heads (int, optional): Number of heads in the transformer. Defaults to 8.
