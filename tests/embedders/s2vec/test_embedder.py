@@ -3,9 +3,11 @@
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 from pandas.testing import assert_frame_equal, assert_series_equal
@@ -67,52 +69,48 @@ def test_levels() -> None:
     )
 
 
-def test_embedder() -> None:
-    """
-    Test S2VecEmbedder invariants on predefined test cases.
+def fit_test_case(
+    test_case: dict[str, Any],
+) -> tuple[S2VecEmbedder, pd.DataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """Train on a predefined test case, seeded; generation.py uses it for the expected result."""
+    test_files_path = Path(__file__).parent / "test_files"
+    name = test_case["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    seed = test_case["seed"]
+    seed_everything(seed, workers=True)
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    torch.use_deterministic_algorithms(True)
 
-    No golden values: trained weights differ across CPU architectures and BLAS builds, so the
-    test checks properties that must hold on any machine.
-    """
+    target_features = [f"{st}_{t}" for st in test_case["tags"] for t in test_case["tags"][st]]
+    embedder = S2VecEmbedder(
+        target_features=target_features,
+        batch_size=10,
+        img_res=test_case["img_res"],
+        patch_res=test_case["patch_res"],
+        num_heads=test_case["num_heads"],
+        encoder_layers=test_case["encoder_layers"],
+        decoder_layers=test_case["decoder_layers"],
+        embedding_dim=test_case["embedding_dim"],
+        decoder_dim=test_case["decoder_dim"],
+        mask_ratio=test_case["mask_ratio"],
+        dropout_prob=test_case["dropout_prob"],
+    )
+    result_df = embedder.fit_transform(
+        regions_gdf, features_gdf, learning_rate=0.001, trainer_kwargs=TRAINER_KWARGS
+    )
+    result_df.columns = result_df.columns.astype(str)
+    return embedder, result_df, regions_gdf, features_gdf
+
+
+def test_embedder() -> None:
+    """Test S2VecEmbedder on predefined test cases: expected result, shape and invariants."""
     test_files_path = Path(__file__).parent / "test_files"
     for test_case in PREDEFINED_TEST_CASES:
         name = test_case["test_case_name"]
-        seed = test_case["seed"]
-        print(name, seed)
-
-        regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
-        features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
-
-        seed_everything(seed, workers=True)
-        os.environ["PYTHONHASHSEED"] = str(seed)
-        torch.use_deterministic_algorithms(True)
-
-        target_features = [
-            f"{st}_{t}"
-            for st in test_case["tags"]  # type: ignore
-            for t in test_case["tags"][st]  # type: ignore
-        ]
-
-        embedder = S2VecEmbedder(
-            target_features=target_features,
-            batch_size=10,
-            img_res=test_case["img_res"],  # type: ignore
-            patch_res=test_case["patch_res"],  # type: ignore
-            num_heads=test_case["num_heads"],  # type: ignore
-            encoder_layers=test_case["encoder_layers"],  # type: ignore
-            decoder_layers=test_case["decoder_layers"],  # type: ignore
-            embedding_dim=test_case["embedding_dim"],  # type: ignore
-            decoder_dim=test_case["decoder_dim"],  # type: ignore
-            mask_ratio=test_case["mask_ratio"],  # type: ignore
-            dropout_prob=test_case["dropout_prob"],  # type: ignore
-        )
-
-        result_df = embedder.fit_transform(
-            regions_gdf,
-            features_gdf,
-            learning_rate=0.001,
-            trainer_kwargs=TRAINER_KWARGS,
-        )
+        embedder, result_df, regions_gdf, features_gdf = fit_test_case(test_case)
+        expected = pd.read_parquet(test_files_path / f"{name}_result.parquet")
+        assert_frame_equal(result_df, expected, atol=1e-4)
 
         patches_per_image = 4 ** (test_case["patch_res"] - test_case["img_res"])  # type: ignore
         assert result_df.shape == (
@@ -124,8 +122,10 @@ def test_embedder() -> None:
 
         # inference is deterministic and each patch keeps its embedding whatever the input order
         transformed_df = embedder.transform(regions_gdf, features_gdf)
+        transformed_df.columns = transformed_df.columns.astype(str)
         assert_frame_equal(transformed_df, result_df, atol=1e-5)
         reversed_df = embedder.transform(regions_gdf.iloc[::-1], features_gdf)
+        reversed_df.columns = reversed_df.columns.astype(str)
         assert_frame_equal(reversed_df.loc[result_df.index], result_df, atol=1e-5)
 
 

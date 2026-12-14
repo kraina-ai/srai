@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import geopandas as gpd
 import torch
@@ -57,8 +57,18 @@ def generate_test_case(
     features_gdf.to_parquet(output_path / f"{files_prefix}_features.parquet", compression="gzip")
 
 
+def generate_expected_result(test_case: dict[str, Any]) -> None:
+    """Write the expected result of a test case as test_embedder gets it."""
+    from tests.embedders.s2vec.test_embedder import fit_test_case
+
+    _, result_df, _, _ = fit_test_case(test_case)
+    output_path = Path(__file__).parent / "test_files"
+    result_df.to_parquet(output_path / f"{test_case['test_case_name']}_result.parquet")
+
+
 if __name__ == "__main__":
     from constants import PREDEFINED_TEST_CASES
 
     for test_case in PREDEFINED_TEST_CASES:
         generate_test_case(**test_case)
+        generate_expected_result(test_case)
