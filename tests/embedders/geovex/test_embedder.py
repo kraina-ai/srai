@@ -120,7 +120,7 @@ def test_embedder() -> None:
         result_df.columns = result_df.columns.astype(str)
         print(result_df.head())
         print(expected.head())
-        assert_frame_equal(result_df, expected, atol=1e-1)
+        assert_frame_equal(result_df, expected, atol=1e-4)
         assert cast("GeoVexModel", embedder._model).trainer.lr_scheduler_configs  # cosine_lr
 
         # BatchNorm runs on training statistics in transform, so batches do not affect results
