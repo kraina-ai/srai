@@ -88,11 +88,17 @@ def _boundary(
     }
 
 
+def _use_boundaries_file(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    monkeypatch.setattr(
+        AdministrativeBoundaryRegionalizer, "_get_source_urls", lambda *_: [str(path)]
+    )
+
+
 @pytest.fixture  # type: ignore
 def boundaries_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Use a local file with the boundaries."""
     path = tmp_path / "boundaries.parquet"
-    monkeypatch.setattr(abr_module, "LAYERCAKE_BOUNDARIES_URL", str(path))
+    _use_boundaries_file(monkeypatch, path)
     return path
 
 
@@ -210,7 +216,7 @@ def test_toposimplify_on_real_data(
     toposimplify: Union[float, bool], boundaries_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test if toposimplify usage covers an entire region."""
-    monkeypatch.setattr(abr_module, "LAYERCAKE_BOUNDARIES_URL", str(MADAGASCAR_BOUNDARIES_PATH))
+    _use_boundaries_file(monkeypatch, MADAGASCAR_BOUNDARIES_PATH)
     madagascar_bbox = box(
         minx=43.2541870461, miny=-25.6014344215, maxx=50.4765368996, maxy=-12.0405567359
     )
@@ -236,7 +242,7 @@ def test_regions_not_found(
     return_empty_region: bool, boundaries_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test if warns when can't find any regions."""
-    monkeypatch.setattr(abr_module, "LAYERCAKE_BOUNDARIES_URL", str(MADAGASCAR_BOUNDARIES_PATH))
+    _use_boundaries_file(monkeypatch, MADAGASCAR_BOUNDARIES_PATH)
     null_island_region = box(minx=0, miny=0, maxx=0.1, maxy=0.1)
     null_island_region_gdf = gpd.GeoDataFrame(
         {GEOMETRY_COLUMN: [null_island_region]}, crs=WGS84_CRS
@@ -386,6 +392,51 @@ def test_distant_points(boundaries_path: Path) -> None:
     )
     result_gdf = _transform(Point(0.5, 0.5), Point(100.5, 0.5))
     assert sorted(result_gdf.index) == ["East", "West"]
+
+
+def test_source_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if files are selected for countries intersecting the area, not their bounding boxes."""
+    layercake_path, inside_path, overseas_path = (
+        tmp_path / f"{name}.parquet" for name in ("layercake", "inside", "overseas")
+    )
+    overseas = box(10, 10, 11, 11).union(box(-10, -10, -9, -9))
+    _save_boundaries(
+        layercake_path,
+        _boundary(1, box(0, 0, 1, 1), admin_level="2"),
+        _boundary(2, overseas, admin_level="2"),
+        _boundary(3, box(5, 5, 6, 6), admin_level="2"),
+        _boundary(4, box(0, 0, 1, 1), admin_level="4"),
+    )
+    _save_boundaries(inside_path, _boundary(1, box(0, 0, 1, 1), admin_level="2"))
+    _save_boundaries(overseas_path, _boundary(2, overseas, admin_level="2"))
+    monkeypatch.setattr(abr_module, "LAYERCAKE_BOUNDARIES_URL", str(layercake_path))
+
+    def get_json(url: str) -> list[dict[str, Any]]:
+        if url.endswith("/ALL/ADM0/"):
+            return [
+                {
+                    "upstreamDatasetID": "relation/1",
+                    "boundaryISO": "AAA",
+                    "sourceDownloadURL": str(inside_path),
+                },
+                {
+                    "upstreamDatasetID": "relation/2",
+                    "boundaryISO": "BBB",
+                    "sourceDownloadURL": str(overseas_path),
+                },
+            ]
+        assert url.endswith("/AAA/ALL/")
+        return [
+            {"osmAdminLevel": "2", "sourceDownloadURL": "aaa-2"},
+            {"osmAdminLevel": "4, 6", "sourceDownloadURL": "aaa-4-6"},
+            {"osmAdminLevel": "unrecorded", "sourceDownloadURL": "aaa-unknown"},
+        ]
+
+    monkeypatch.setattr(abr_module, "_get_json", get_json)
+    area = box(0.2, 0.2, 0.8, 0.8)
+    assert AdministrativeBoundaryRegionalizer(admin_level=4)._get_source_urls(
+        area, area.bounds
+    ) == ["aaa-4-6"]
 
 
 def test_real_data() -> None:

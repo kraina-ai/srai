@@ -5,10 +5,11 @@ This module contains administrative boundary regionalizer implementation.
 """
 
 from collections.abc import Iterable
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 import geopandas as gpd
 import pandas as pd
+import requests
 import topojson as tp
 from shapely import from_wkb
 from shapely.geometry import MultiPolygon, Polygon
@@ -20,6 +21,7 @@ from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
 from srai.regionalizers import Regionalizer
 
 LAYERCAKE_BOUNDARIES_URL = "https://data.openstreetmap.us/layercake/boundaries.parquet"
+GEOBOUNDARIES_API_URL = "https://www.geoboundaries.org/api/current/gbOSM"
 # Bounding boxes are saved as 32-bit floats
 BBOX_TOLERANCE = 1e-4
 
@@ -31,14 +33,17 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
     Administrative boundary regionalizer allows the given geometries to be divided
     into boundaries from OpenStreetMap on a given `admin_level` [1].
 
-    Reads those boundaries from the Layercake [2] GeoParquet file using `duckdb` library.
+    Reads those boundaries from the geoBoundaries OpenStreetMap Standardized (gbOSM) [2]
+    GeoParquet files, extracted from Layercake [3] for each country and level,
+    using `duckdb` library.
 
     Note: offline .pbf loading will be implemented in the future.
     Note: option to download historic data will be implemented in the future.
 
     References:
         1. https://wiki.openstreetmap.org/wiki/Key:admin_level
-        2. https://layercake.openstreetmap.us/layers/boundaries/
+        2. https://www.geoboundaries.org/
+        3. https://layercake.openstreetmap.us/layers/boundaries/
     """
 
     EMPTY_REGION_NAME = "EMPTY"
@@ -106,12 +111,14 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         """
         Regionalize a given GeoDataFrame.
 
-        Will query Layercake [1] GeoParquet file with OpenStreetMap boundaries using `duckdb` [2]
-        library for administrative boundaries on a given admin_level that intersect given
-        geometries. Relations and named closed ways are used, without ways covered by a relation.
+        Will find countries intersecting given geometries using bounding boxes from Layercake [1]
+        and country boundaries from gbOSM [2]. Then will query gbOSM GeoParquet files of these
+        countries using `duckdb` [3] library for administrative boundaries on a given admin_level
+        that intersect given geometries. Relations and named closed ways are used, without ways
+        covered by a relation.
 
-        Geometries are stored in big chunks, so the download can take a while, especially
-        for a big area. Newer `duckdb` versions (2.0+) download less data. Results aren't cached.
+        A whole file of a country is downloaded, so the download can take a while for big
+        countries on detailed levels. Results aren't cached.
 
         If `prioritize_english_name` is set to `True`, method will try to extract the `name:en` tag
         first before resorting to the `name` tag. If boundary doesn't have a `name` tag, an `id`
@@ -138,8 +145,9 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
 
         References:
             1. https://layercake.openstreetmap.us/layers/boundaries/
-            2. https://duckdb.org/
-            3. https://github.com/mattijn/topojson
+            2. https://www.geoboundaries.org/
+            3. https://duckdb.org/
+            4. https://github.com/mattijn/topojson
         """
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
 
@@ -193,12 +201,15 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
 
     def _load_regions(self, gdf_wgs84: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         """Load boundaries intersecting any of the geometries."""
-        boundaries = self._query_boundaries(gdf_wgs84.total_bounds)
-
+        area = gdf_wgs84.geometry.union_all()
+        bounds = gdf_wgs84.total_bounds
+        boundaries = self._query_boundaries(
+            self._get_source_urls(area, bounds), bounds, self.admin_level
+        )
+        # A boundary can be in files of multiple countries
+        boundaries = boundaries.drop_duplicates(subset=["type", "id"])
         boundaries = boundaries.iloc[
-            boundaries.sindex.query(
-                gdf_wgs84.geometry.union_all(), predicate="intersects", sort=True
-            )
+            boundaries.sindex.query(area, predicate="intersects", sort=True)
         ]
 
         # Closed ways can be a part of a relation with the same boundary
@@ -226,12 +237,59 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             crs=WGS84_CRS,
         )
 
-    def _query_boundaries(self, bounds: Iterable[float]) -> gpd.GeoDataFrame:
+    def _get_source_urls(self, area: BaseGeometry, bounds: Iterable[float]) -> list[str]:
+        """Find gbOSM files of the admin_level in countries intersecting the area."""
+        import duckdb
+
+        xmin, ymin, xmax, ymax = map(float, bounds)
+        # Only bounding boxes are read, without big geometries
+        query = f"""
+        SELECT 'relation/' || id
+        FROM read_parquet('{LAYERCAKE_BOUNDARIES_URL}')
+        WHERE boundary = 'administrative'
+            AND admin_level = '2'
+            AND type = 'relation'
+            AND bbox.xmin <= {xmax + BBOX_TOLERANCE}
+            AND bbox.xmax >= {xmin - BBOX_TOLERANCE}
+            AND bbox.ymin <= {ymax + BBOX_TOLERANCE}
+            AND bbox.ymax >= {ymin - BBOX_TOLERANCE}
+        """
+        with duckdb.connect() as connection:
+            candidate_ids = {row[0] for row in connection.execute(query).fetchall()}
+
+        # Bounding boxes of countries with overseas territories cover most of the world
+        countries = {
+            country["upstreamDatasetID"]: country
+            for country in _get_json(f"{GEOBOUNDARIES_API_URL}/ALL/ADM0/")
+            if country["upstreamDatasetID"] in candidate_ids
+        }
+        if not countries:
+            return []
+        country_boundaries = self._query_boundaries(
+            [country["sourceDownloadURL"] for country in countries.values()], bounds, 2
+        )
+        country_boundaries = country_boundaries.iloc[
+            country_boundaries.sindex.query(area, predicate="intersects")
+        ]
+
+        level = str(self.admin_level)
+        return [
+            layer["sourceDownloadURL"]
+            for osm_id in sorted(
+                set(country_boundaries["type"] + "/" + country_boundaries["id"].astype(str))
+            )
+            for layer in _get_json(
+                f"{GEOBOUNDARIES_API_URL}/{countries[osm_id]['boundaryISO']}/ALL/"
+            )
+            if level in layer["osmAdminLevel"].split(", ")
+        ]
+
+    def _query_boundaries(
+        self, urls: list[str], bounds: Iterable[float], admin_level: int
+    ) -> gpd.GeoDataFrame:
         """Download boundaries with bounding boxes intersecting given bounds."""
         import duckdb
 
-        # ponytail: single bounding box, so distant areas also read everything between them.
-        # Query each cluster of areas separately, if it's too slow.
         xmin, ymin, xmax, ymax = map(float, bounds)
         # Unnamed ways are mostly parts of other boundaries
         query = f"""
@@ -241,9 +299,9 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             nullif(array_to_string(name, ';'), '') AS name,
             nullif(array_to_string(map_extract(names, 'en')[1], ';'), '') AS name_en,
             geometry
-        FROM read_parquet('{LAYERCAKE_BOUNDARIES_URL}')
+        FROM read_parquet($urls)
         WHERE boundary = 'administrative'
-            AND admin_level = '{self.admin_level}'
+            AND admin_level = '{admin_level}'
             AND (type = 'relation' OR len(name) > 0 OR len(map_extract(names, 'en')[1]) > 0)
             AND bbox.xmin <= {xmax + BBOX_TOLERANCE}
             AND bbox.xmax >= {xmin - BBOX_TOLERANCE}
@@ -251,10 +309,12 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             AND bbox.ymax >= {ymin - BBOX_TOLERANCE}
         ORDER BY type, id
         """
-        with duckdb.connect() as connection:
-            # Keep geometries as WKB
-            connection.execute("SET enable_geoparquet_conversion = false")
-            rows = connection.execute(query).fetchall()
+        rows = []
+        if urls:
+            with duckdb.connect() as connection:
+                # Keep geometries as WKB
+                connection.execute("SET enable_geoparquet_conversion = false")
+                rows = connection.execute(query, {"urls": urls}).fetchall()
 
         boundaries = pd.DataFrame(rows, columns=["type", "id", "name", "name_en", GEOMETRY_COLUMN])
         return gpd.GeoDataFrame(
@@ -331,3 +391,10 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         full_area = float(region_geometry.area)
         clip_area = float(region_geometry.intersection(clipping_polygon_area).area)
         return clip_area / full_area
+
+
+def _get_json(url: str) -> list[dict[str, Any]]:
+    response = requests.get(url, timeout=60)
+    response.raise_for_status()
+    result: list[dict[str, Any]] = response.json()
+    return result
