@@ -10,6 +10,7 @@ import pytest
 import torch
 from pandas.testing import assert_frame_equal, assert_series_equal
 from pytorch_lightning import seed_everything
+from s2sphere import CellId
 
 from srai.embedders.s2vec.embedder import S2VecEmbedder
 from srai.embedders.s2vec.model import S2VecModel
@@ -26,6 +27,23 @@ def test_embedder_not_fitted() -> None:
     )
     with pytest.raises(ModelNotFitException):
         embedder.transform(gpd.GeoDataFrame(geometry=[]), gpd.GeoDataFrame())
+
+
+def test_wrong_region_level() -> None:
+    """Regions that are not S2 cells of level img_res are rejected before any work."""
+    test_case = PREDEFINED_TEST_CASES[0]
+    name = test_case["test_case_name"]
+    regions_gdf = gpd.read_parquet(Path(__file__).parent / "test_files" / f"{name}_regions.parquet")
+    parent = regions_gdf.set_axis(
+        [CellId.from_token(t).parent().to_token() for t in regions_gdf.index]
+    )
+    embedder = S2VecEmbedder(
+        target_features=test_case["tags"],  # type: ignore
+        img_res=test_case["img_res"],  # type: ignore
+        patch_res=test_case["patch_res"],  # type: ignore
+    )
+    with pytest.raises(ValueError, match="img_res"):
+        embedder.fit(parent, gpd.GeoDataFrame(geometry=[]))
 
 
 def test_embedder() -> None:

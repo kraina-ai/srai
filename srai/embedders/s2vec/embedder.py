@@ -15,6 +15,7 @@ import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from s2sphere import CellId
 
 from srai._optional import import_optional_dependencies
 from srai.constants import REGIONS_INDEX
@@ -90,21 +91,17 @@ class S2VecEmbedder(CountEmbedder):
                 every image, so maps of the embeddings show the image grid as seams. If True,
                 the mean embedding of each in-image position over the training images is
                 computed at the end of `fit`, saved with the model and subtracted in `transform`.
-                On four cities this removed the positional share of the variance (0.44 -> 0.004)
-                and left linear probes unchanged. Defaults to True (the paper: False).
+                Defaults to True (the paper: False).
             overlapping_windows (bool, optional): Not in the paper. In `transform`, embed every
                 patch in the windows of `img_size` x `img_size` patches shifted by half an image
                 that contain it (four per patch) and average them, instead of one pass per S2
                 image. Every patch then has context on all sides and the image grid shows much
-                less. On four cities (600 epochs) the share of the variance explained by the
-                in-image position fell from 0.40-0.51 to 0.17-0.22 and the probe of Airbnb
-                listings changed by +0.002 to +0.018. About four times slower than one pass per
-                image. With `debias_positions` the positional offsets are removed from every
-                window before averaging. Places next to the given images that are not in them
-                count as having no features. Works for any `patch_res - img_res` (images of
-                2 ** (patch_res - img_res) patches per side, windows shifted by half of that);
-                with `patch_res == img_res` an image is one patch and nothing changes. Defaults
-                to True (the paper: False).
+                less. About four times slower than one pass per image. With `debias_positions`
+                the positional offsets are removed from every window before averaging. Places
+                next to the given images that are not in them count as having no features.
+                Works for any `patch_res - img_res` (images of 2 ** (patch_res - img_res)
+                patches per side, windows shifted by half of that); with `patch_res == img_res`
+                an image is one patch and nothing changes. Defaults to True (the paper: False).
         """
         import_optional_dependencies(
             dependency_group="torch", modules=["torch", "pytorch_lightning", "timm"]
@@ -151,7 +148,8 @@ class S2VecEmbedder(CountEmbedder):
             features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
 
         Returns:
-            pd.DataFrame: Region embeddings.
+            pd.DataFrame: Embeddings of the patches (S2 cells of level `patch_res`) inside the
+                regions, indexed by patch token, not by the regions' index.
         """
         self._check_is_fitted()
 
@@ -287,6 +285,12 @@ class S2VecEmbedder(CountEmbedder):
         shuffle: bool = True,
         is_fitting: bool = True,
     ) -> tuple[pd.DataFrame, DataLoader, S2VecDataset[T]]:
+        levels = sorted({CellId.from_token(str(token)).level() for token in regions_gdf.index})
+        if levels != [self._img_res]:
+            raise ValueError(
+                f"Regions must be S2 cells of level img_res={self._img_res} (S2 tokens as the"
+                f" index, e.g. from S2Regionalizer(resolution={self._img_res})); got {levels}."
+            )
         patches_gdf, img_patch_joint_gdf = get_patches_from_img_gdf(
             img_gdf=regions_gdf, target_level=self._patch_res
         )
