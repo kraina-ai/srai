@@ -64,15 +64,19 @@ def test_sort_patches(lat: float, lon: float) -> None:
             assert cells[position + n].id() in neighbours
 
 
-def test_get_window_rows() -> None:
+@pytest.mark.parametrize("level_difference", [0, 1, 2, 3])  # type: ignore
+def test_get_window_rows(level_difference: int) -> None:
     """Stride img_size gives the images; at half of it every patch lies in exactly four windows."""
     first = CellId.from_lat_lng(LatLng.from_degrees(52.23, 21.01)).parent(11)
     images = [first, first.get_edge_neighbors()[0]]
-    ids = [t for c in images for t in s2_utils.get_children_from_token(c.to_token(), 13).index]
-    n = 4
+    level = 11 + level_difference
+    ids = [t for c in images for t in s2_utils.get_children_from_token(c.to_token(), level).index]
+    n = 2**level_difference  # image side in patches, as S2VecEmbedder.img_size
 
     tiles = s2_utils.get_window_rows(ids, n, n)
     assert sorted(map(tuple, tiles.tolist())) == [tuple(range(k, k + n * n)) for k in (0, n * n)]
 
-    half = s2_utils.get_window_rows(ids, n, n // 2)
-    assert np.bincount(half[half >= 0], minlength=len(ids)).tolist() == [4] * len(ids)
+    # the stride S2VecEmbedder uses; equal patch and image levels leave one window per patch
+    half = s2_utils.get_window_rows(ids, n, max(1, n // 2))
+    hits = 4 if n > 1 else 1
+    assert np.bincount(half[half >= 0], minlength=len(ids)).tolist() == [hits] * len(ids)

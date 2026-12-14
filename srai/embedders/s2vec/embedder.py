@@ -101,7 +101,10 @@ class S2VecEmbedder(CountEmbedder):
                 listings changed by +0.002 to +0.018. About four times slower than one pass per
                 image. With `debias_positions` the positional offsets are removed from every
                 window before averaging. Places next to the given images that are not in them
-                count as having no features. Defaults to True (the paper: False).
+                count as having no features. Works for any `patch_res - img_res` (images of
+                2 ** (patch_res - img_res) patches per side, windows shifted by half of that);
+                with `patch_res == img_res` an image is one patch and nothing changes. Defaults
+                to True (the paper: False).
         """
         import_optional_dependencies(
             dependency_group="torch", modules=["torch", "pytorch_lightning", "timm"]
