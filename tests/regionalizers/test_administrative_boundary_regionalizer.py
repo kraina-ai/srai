@@ -1,7 +1,9 @@
 """Administrative boundary regionalizer tests."""
 
+import os
 from contextlib import nullcontext as does_not_raise
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional, Union
 
 import geopandas as gpd
@@ -396,20 +398,35 @@ def test_distant_points(boundaries_path: Path) -> None:
     assert sorted(result_gdf.index) == ["East", "West"]
 
 
-def test_source_urls(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test if files of all countries with the admin_level are selected."""
-    monkeypatch.setattr(
-        abr_module,
-        "_get_json",
-        lambda _: [
-            {"osmAdminLevel": "2", "sourceDownloadURL": "aaa-2"},
+def test_source_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if files of all countries with the admin_level are selected from a saved list."""
+    downloads = []
+
+    def get(url: str) -> Any:
+        downloads.append(url)
+        files = [
+            {"osmAdminLevel": "2", "sourceDownloadURL": "aaa-2", "other": "x"},
             {"osmAdminLevel": "4, 6", "sourceDownloadURL": "aaa-4-6"},
             {"osmAdminLevel": "4", "sourceDownloadURL": "bbb-4"},
             {"osmAdminLevel": "14", "sourceDownloadURL": "bbb-14"},
             {"osmAdminLevel": "unrecorded", "sourceDownloadURL": "bbb-unknown"},
-        ],
-    )
-    assert AdministrativeBoundaryRegionalizer(4)._get_source_urls() == ["aaa-4-6", "bbb-4"]
+        ]
+        return SimpleNamespace(json=lambda: files)
+
+    monkeypatch.setattr(abr_module, "_get", get)
+    regionalizer = AdministrativeBoundaryRegionalizer(4, download_directory=tmp_path)
+    assert regionalizer._get_source_urls() == ["aaa-4-6", "bbb-4"]
+    assert AdministrativeBoundaryRegionalizer(
+        2, download_directory=tmp_path
+    )._get_source_urls() == ["aaa-2"]
+    assert len(downloads) == 1
+
+    # An old list is downloaded again
+    path = tmp_path / "geoboundaries" / "gbOSM_files.json"
+    old_time = path.stat().st_mtime - abr_module.INDEX_MAX_AGE_SECONDS - 1
+    os.utime(path, (old_time, old_time))
+    assert regionalizer._get_source_urls() == ["aaa-4-6", "bbb-4"]
+    assert len(downloads) == 2
 
 
 def test_boundary_in_multiple_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

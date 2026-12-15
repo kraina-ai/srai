@@ -4,9 +4,11 @@ Administrative Boundary Regionalizer.
 This module contains administrative boundary regionalizer implementation.
 """
 
+import json
+import time
 from collections.abc import Iterable
-from functools import cache
-from typing import Any, Optional, Union
+from pathlib import Path
+from typing import Optional, Union
 
 import geopandas as gpd
 import pandas as pd
@@ -25,6 +27,8 @@ from srai.regionalizers import Regionalizer
 GEOBOUNDARIES_API_URL = "https://www.geoboundaries.org/api/current/gbOSM"
 # Bounding boxes are saved as 32-bit floats
 BBOX_TOLERANCE = 1e-4
+# Saved list of files is downloaded again after a week
+INDEX_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 _session = requests.Session()
 _session.mount(
@@ -65,6 +69,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         prioritize_english_name: bool = True,
         toposimplify: Union[bool, float] = True,
         remove_artefact_regions: bool = True,
+        download_directory: Union[str, Path] = "files",
     ) -> None:
         """
         Init AdministrativeBoundaryRegionalizer.
@@ -89,6 +94,8 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
                 than 1% of total self. Takes into consideration if provided query GeoDataFrame
                 contains points and then skips calculating area when intersects any point.
                 Defaults to True.
+            download_directory (Union[str, Path], optional): Directory where the list of gbOSM
+                files is saved. Defaults to "files".
 
         Raises:
             ValueError: If admin_level is outside available range (1-11). See [2] for list of
@@ -108,6 +115,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         self.clip_regions = clip_regions
         self.return_empty_region = return_empty_region
         self.remove_artefact_regions = remove_artefact_regions
+        self.download_directory = Path(download_directory)
 
         if isinstance(toposimplify, (int, float)) and toposimplify > 0:
             self.toposimplify = toposimplify
@@ -245,13 +253,25 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
 
     def _get_source_urls(self) -> list[str]:
         """Find files with boundaries of the admin_level in all countries."""
+        path = self.download_directory / "geoboundaries" / "gbOSM_files.json"
+        if not path.exists() or time.time() - path.stat().st_mtime > INDEX_MAX_AGE_SECONDS:
+            # Only needed fields are saved, the whole list has 9 MB
+            files = [
+                [layer["osmAdminLevel"], layer["sourceDownloadURL"]]
+                for layer in _get(f"{GEOBOUNDARIES_API_URL}/ALL/ALL/").json()
+            ]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = path.with_name(f"{path.name}.tmp")
+            tmp_path.write_text(json.dumps(files))
+            tmp_path.replace(path)
+
         level = str(self.admin_level)
         # Files are pruned by bounding boxes in their statistics, geometries are read only from
         # files with matching rows.
         return [
-            layer["sourceDownloadURL"]
-            for layer in _get_json(f"{GEOBOUNDARIES_API_URL}/ALL/ALL/")
-            if level in layer["osmAdminLevel"].split(", ")
+            url
+            for admin_levels, url in json.loads(path.read_text())
+            if level in admin_levels.split(", ")
         ]
 
     def _query_boundaries(self, urls: list[str], bounds: Iterable[float]) -> gpd.GeoDataFrame:
@@ -365,10 +385,3 @@ def _get(url: str) -> requests.Response:
     response = _session.get(url, timeout=60)
     response.raise_for_status()
     return response
-
-
-# The list of files is downloaded once per process
-@cache
-def _get_json(url: str) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = _get(url).json()
-    return result
