@@ -520,7 +520,7 @@ class Loc2VecEmbedder(Embedder):
     def _features_file(self, features_gdf: gpd.GeoDataFrame) -> Iterator[Path]:
         """Write geometries and channels of features to a temporary GeoParquet file."""
         columns = [channel for channel in self.channel_geometry if channel in features_gdf.columns]
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             path = Path(directory) / "features.parquet"
             features_gdf[[GEOMETRY_COLUMN, *columns]].to_parquet(path)
             yield path
@@ -531,7 +531,8 @@ class Loc2VecEmbedder(Embedder):
             Path(tile_store_path).mkdir(parents=True, exist_ok=True)
             yield Path(tile_store_path)
         else:
-            with tempfile.TemporaryDirectory() as directory:
+            # Windows does not delete files that are still memory-mapped: they are left to it.
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 yield Path(directory)
 
     def _check_is_fitted(self) -> None:

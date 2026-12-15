@@ -358,7 +358,7 @@ def render_tiles(
             for number, chunk in enumerate(chunks):
                 tiles[chunk] = _run(_render(*task(number)))
                 progress.update(len(chunk))
-            return tiles
+            return _flush(tiles)
 
         def collect(futures: set["Future[tuple[np.ndarray, np.ndarray]]"]) -> None:
             for future in futures:
@@ -374,6 +374,13 @@ def render_tiles(
                     collect(done)
                 pending.add(pool.submit(_render_chunk, chunk, *task(number)))
             collect(pending)
+    return _flush(tiles)
+
+
+def _flush(tiles: np.ndarray) -> np.ndarray:
+    """Write tiles of a memory-mapped file to disk."""
+    if isinstance(tiles, np.memmap):
+        tiles.flush()
     return tiles
 
 
