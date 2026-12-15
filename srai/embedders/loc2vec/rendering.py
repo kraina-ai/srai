@@ -352,6 +352,40 @@ def render_tiles(
     return out
 
 
+def positive_views(
+    centers: np.ndarray,
+    count: int = 20,
+    max_shift_meters: float = 80.0,
+    seed: Optional[int] = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Draw views of positives of locations: each shifted and rotated at random.
+
+    Loc2Vec samples the offset "uniformly between 0 and 80 meters in both horizontal and vertical
+    directions" and rotates the map before it is rasterized. Implementation decisions, as the post
+    gives neither: the direction of the offset is random (each of the east and north offsets is
+    uniform between -80 and 80 m) and the bearing is uniform between 0 and 360 degrees.
+
+    Args:
+        centers (np.ndarray): Longitudes and latitudes of N locations, of shape (N, 2).
+        count (int, optional): Number of positives of a location. Defaults to 20.
+        max_shift_meters (float, optional): The largest offset on an axis. Defaults to 80.
+        seed (Optional[int], optional): Seed of the random generator. Defaults to None.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: Centers of shape (N * count, 2) and bearings of shape
+            (N * count,), positives of a location one after another.
+    """
+    generator = np.random.default_rng(seed)
+    centers = np.repeat(np.asarray(centers, dtype=np.float64).reshape(-1, 2), count, axis=0)
+    east, north = generator.uniform(-max_shift_meters, max_shift_meters, size=(2, len(centers)))
+    # Meters of Web Mercator's sphere at the latitude of the location, as those of tiles.
+    radius = _HALF_WORLD / np.pi
+    longitudes = centers[:, 0] + np.degrees(east / (radius * np.cos(np.radians(centers[:, 1]))))
+    latitudes = centers[:, 1] + np.degrees(north / radius)
+    return np.column_stack([longitudes, latitudes]), generator.uniform(0, 360, len(centers))
+
+
 def _styles(
     channel_geometry: dict[str, str],
     line_widths: Optional[dict[str, float]],
