@@ -507,8 +507,8 @@ def _antimeridian_crossing_latitude(
     )
     distance_east, distance_west = 180 - lon_east, lon_west + 180
     if distance_east + distance_west == 0:
-        return float(lat_east)
-    return float(lat_east + (lat_west - lat_east) * distance_east / (distance_east + distance_west))
+        return lat_east
+    return lat_east + (lat_west - lat_east) * distance_east / (distance_east + distance_west)
 
 
 def _polygonal_parts(geometry: BaseGeometry) -> list[Polygon]:

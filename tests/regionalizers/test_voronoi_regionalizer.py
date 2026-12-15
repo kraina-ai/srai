@@ -24,7 +24,7 @@ from srai.regionalizers._spherical_voronoi import (
 
 def _to_points(sphere_points: Any) -> list[Point]:
     lons, lats = _xyz_to_lonlat(sphere_points)
-    return [Point(lon, lat) for lon, lat in zip(lons, lats)]
+    return list(map(Point, lons, lats))
 
 
 def get_random_points(number_of_points: int, seed: int) -> list[Point]:
