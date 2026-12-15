@@ -6,18 +6,19 @@ This module implements rendering map tiles of OpenStreetMap data from MapLibre s
 
 import asyncio
 import json
-from collections.abc import Coroutine, Iterable
-from concurrent.futures import ThreadPoolExecutor
+import math
+import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional, TypeVar, Union
+from typing import Any, Literal, Optional, Union
 from urllib.parse import urlparse
 
 import geopandas as gpd
 from shapely.geometry.base import BaseGeometry
 
-from srai import __version__
 from srai._optional import import_optional_dependencies
 from srai.loaders._base import prepare_area_gdf_for_loader
+from srai.loaders.vector_tiles import VectorTiles, _client, _request, _run
 from srai.regionalizers.slippy_map_regionalizer import SlippyMapRegionalizer
 
 from .osm_tile_data_collector import (
@@ -26,11 +27,6 @@ from .osm_tile_data_collector import (
     InMemoryDataCollector,
     get_collector,
 )
-
-if TYPE_CHECKING:  # pragma: no cover
-    import httpx
-
-T = TypeVar("T")
 
 Symbols = Literal["all", "icons", "none"]
 
@@ -50,12 +46,11 @@ TILE_STYLES: dict[str, str] = {
 """
 Named MapLibre styles of public servers whose terms allow rendering tiles of small areas.
 
-The limits of their terms are kept by `OSMTileLoader`, see its documentation.
+The limits of their terms are kept by `OSMTileLoader`, see its documentation. The vector tiles of
+VersaTiles' styles are downloaded from their download service, for areas of any size.
 """
 
-DEFAULT_TILE_STYLE = "OpenFreeMap.Liberty"
-
-USER_AGENT = f"srai/{__version__} (+https://github.com/kraina-ai/srai)"
+DEFAULT_TILE_STYLE = "VersaTiles.Colorful"
 
 # Terms of the servers of TILE_STYLES. OpenFreeMap allows a download of at most 3000 tiles and
 # 50 MB, with at most 4 parallel requests and a User-Agent of the app (https://openfreemap.org/tos/).
@@ -65,7 +60,10 @@ _PUBLIC_SERVERS = ("tiles.openfreemap.org", "tiles.versatiles.org")
 _MAX_REQUESTS = 3000
 _MAX_BYTES = 50 * 1024**2
 _PARALLEL_REQUESTS = 4
-_RETRIES = 3
+# Vector sources of tiles.versatiles.org, read from the containers of download.versatiles.org.
+_VERSATILES_TILES = re.compile(r"https://tiles\.versatiles\.org/tiles/([\w-]+)/\{z\}/\{x\}/\{y\}$")
+# Pseudo URL of the tiles of a source read from VectorTiles: {_VECTOR_TILES}{source}/{z}/{x}/{y}.
+_VECTOR_TILES = "srai-vector-tiles://"
 
 
 class OSMTileLoader:
@@ -76,13 +74,18 @@ class OSMTileLoader:
     ml2drender [3]: vector tiles are downloaded and drawn locally, so tiles of higher zooms than
     the vector tiles (14 in `TILE_STYLES`) cost no more downloads.
 
-    The named styles of `TILE_STYLES` come from public servers, whose terms allow downloading
-    small areas only. Requests to them are limited per call of `load` or `get_tile_by_x_y`, as
-    OpenFreeMap's terms require: at most 3000 requests and 50 MB, 4 at a time, with srai's
-    User-Agent, and HTTP 429 answers are waited out. A larger area raises an error: load it in
-    parts, or render a style of your own tile server (OpenFreeMap and VersaTiles publish their
-    tiles for download). Credit the data: "© OpenStreetMap contributors", and for OpenFreeMap's
-    styles "OpenFreeMap © OpenMapTiles".
+    The vector tiles of VersaTiles' styles (the default, "VersaTiles.Colorful") are downloaded
+    with `VectorTiles` from VersaTiles' download service, meant for downloading areas of any size,
+    and kept on disk. Those of other sources can be read from local archives with `vector_tiles`.
+
+    Other files of the styles of `TILE_STYLES` (styles, sprites, fonts, and the vector tiles of
+    OpenFreeMap's styles) come from public servers, whose terms allow downloading small areas only.
+    Requests to them are limited per call of `load` or `get_tile_by_x_y`, as OpenFreeMap's terms
+    require: at most 3000 requests and 50 MB, 4 at a time, with srai's User-Agent, and HTTP 429
+    answers are waited out. A larger area of OpenFreeMap's styles raises an error: load it in parts,
+    or read its vector tiles from OpenFreeMap's planet file (https://btrfs.openfreemap.com).
+    Credit the data: "© OpenStreetMap contributors", and for OpenFreeMap's styles "OpenFreeMap ©
+    OpenMapTiles".
 
     Styles of other servers (tile.openstreetmap.org, vector.openstreetmap.org and CARTO's forbid
     bulk downloads) are rendered without these limits, under their own terms.
@@ -105,6 +108,7 @@ class OSMTileLoader:
         resource_type: str = "png",
         data_collector: Optional[Union[str, DataCollector]] = None,
         storage_path: Optional[Union[str, Path]] = None,
+        vector_tiles: Optional[dict[str, VectorTiles]] = None,
     ) -> None:
         """
         Initialize OSMTileLoader.
@@ -113,7 +117,7 @@ class OSMTileLoader:
             zoom (int): zoom level of the tiles [1].
             style (Union[str, dict[str, Any]], optional): MapLibre style: a name of `TILE_STYLES`,
                 an URL of a style JSON, the style as a dict, or an URL template of raster tiles
-                (with `{z}`, `{x}` and `{y}`). Defaults to "OpenFreeMap.Liberty".
+                (with `{z}`, `{x}` and `{y}`). Defaults to "VersaTiles.Colorful".
             symbols (Literal["all", "icons", "none"], optional): symbol layers of the style to
                 draw: all (labels and icons), icons without labels, or none. With "icons", the
                 layers of icons with text placed along lines (road shields) are left out, and icons
@@ -130,6 +134,11 @@ class OSMTileLoader:
                 If `save` uses  SavingDataCollector.
             storage_path (Union[str, Path], optional): path to save data,
                 used with SavingDataCollector. Defaults to None.
+            vector_tiles (dict[str, VectorTiles], optional): archives of vector tiles to read
+                the vector sources of the style from, by name of source, for example
+                `{"openmaptiles": VectorTiles("planet.pmtiles")}` for OpenFreeMap's styles.
+                Sources of tiles.versatiles.org are read from VersaTiles' download service
+                without it. Defaults to None.
 
         References:
             1. https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames
@@ -150,6 +159,8 @@ class OSMTileLoader:
             else InMemoryDataCollector()
         )
         self.regionalizer = SlippyMapRegionalizer(zoom=self.zoom)
+        self.vector_tiles = dict(vector_tiles or {})
+        self._versatiles: dict[str, VectorTiles] = {}
 
     def _get_collector(
         self, storage_strategy: Union[str, DataCollectorType, DataCollector]
@@ -193,24 +204,27 @@ class OSMTileLoader:
         return _run(self._render([(x, y, idx)]))[0]
 
     async def _render(self, tiles: list[tuple[int, int, Any]]) -> list[Any]:
-        import httpx
         from ml2drender import Renderer, View
         from PIL import Image
 
         semaphore = asyncio.Semaphore(_PARALLEL_REQUESTS)
         counts = {"requests": 0, "bytes": 0}
-        async with httpx.AsyncClient(
-            headers={"User-Agent": USER_AGENT}, follow_redirects=True, timeout=60
-        ) as client:
+        async with _client() as client:
+            stores: dict[str, tuple[VectorTiles, Any]] = {}
 
             async def load(url: str) -> Optional[bytes]:
+                if url.startswith(_VECTOR_TILES):
+                    name, z, x, y = url[len(_VECTOR_TILES) :].rsplit("/", 3)
+                    store, read = stores[name]
+                    xy = (int(x), int(y))
+                    return (await store._get_tiles(int(z), {xy}, read)).get(xy)
                 public = urlparse(url).hostname in _PUBLIC_SERVERS
                 if public:
                     counts["requests"] += 1
                     if counts["requests"] > _MAX_REQUESTS:
                         raise _limit_error(f"{_MAX_REQUESTS} requests")
                 async with semaphore:
-                    data = await _get(client, url)
+                    data = await _request(client, url)
                 if public:
                     counts["bytes"] += len(data or b"")
                     if counts["bytes"] > _MAX_BYTES:
@@ -223,6 +237,9 @@ class OSMTileLoader:
                 if data is None:
                     raise ValueError(f"Style not found: {style}")
                 style = json.loads(data)
+            for name, store in self._stores(style).items():
+                stores[name] = (store, store._read(client))
+                style = await self._read_from(style, name, *stores[name], tiles)
             # ponytail: one renderer keeps every decoded tile of a call, load huge areas in parts.
             renderer = Renderer(_with_symbols(style, self.symbols), load)
             stored = []
@@ -235,6 +252,48 @@ class OSMTileLoader:
                 image = Image.frombytes("RGBA", size, rgba).convert("RGB")
                 stored.append(self.data_collector.store(idx, image))
         return stored
+
+    def _stores(self, style: dict[str, Any]) -> dict[str, VectorTiles]:
+        """Return the VectorTiles of the vector sources of `style`: given, or VersaTiles'."""
+        sources = style.get("sources", {})
+        unknown = self.vector_tiles.keys() - sources.keys()
+        if unknown:
+            raise ValueError(f"The style has no sources {sorted(unknown)}, only {sorted(sources)}")
+        stores = dict(self.vector_tiles)
+        for name, source in sources.items():
+            matches = [m for url in source.get("tiles", []) if (m := _VERSATILES_TILES.match(url))]
+            if name not in stores and source.get("type") == "vector" and matches:
+                tileset = matches[0][1]
+                if tileset not in self._versatiles:
+                    url = f"https://download.versatiles.org/{tileset}/{tileset}.versatiles"
+                    self._versatiles[tileset] = VectorTiles(url, verbose=self.verbose)
+                stores[name] = self._versatiles[tileset]
+        return stores
+
+    async def _read_from(
+        self,
+        style: dict[str, Any],
+        name: str,
+        store: VectorTiles,
+        read: Any,
+        tiles: list[tuple[int, int, Any]],
+    ) -> dict[str, Any]:
+        """Return `style` with the source `name` read from `store`, downloading it for `tiles`."""
+        tilejson = await store._tilejson(read)
+        # Styles are drawn at the zoom of 512 pixel tiles, with vector tiles of its integer part.
+        zoom = math.floor(self.zoom + math.log2(self.tile_size / 512))
+        zoom = min(max(zoom, tilejson["minzoom"]), tilejson["maxzoom"])
+        shift = self.zoom - zoom
+        if shift >= 0:
+            await store._fetch(zoom, {(x >> shift, y >> shift) for x, y, _ in tiles}, read)
+        source = {
+            "type": "vector",
+            "tiles": [f"{_VECTOR_TILES}{name}/{{z}}/{{x}}/{{y}}"],
+            "minzoom": tilejson["minzoom"],
+            "maxzoom": tilejson["maxzoom"],
+            "attribution": tilejson.get("attribution", ""),
+        }
+        return {**style, "sources": {**style["sources"], name: source}}
 
 
 def _resolve_style(style: Union[str, dict[str, Any]]) -> Union[str, dict[str, Any]]:
@@ -277,40 +336,6 @@ def _with_symbols(style: dict[str, Any], symbols: Symbols) -> dict[str, Any]:
 def _limit_error(limit: str) -> ValueError:
     return ValueError(
         f"Rendering this area needs more than {limit} from the public tile servers, more than"
-        " their terms allow in one download. Load a smaller area, or a style of your own tile"
-        " server."
+        " their terms allow in one download. Load a smaller area, use a style of VersaTiles, or"
+        " read the vector tiles of the style from an archive with `vector_tiles`."
     )
-
-
-async def _get(client: "httpx.AsyncClient", url: str) -> Optional[bytes]:
-    """Return the resource at `url`, None if missing; retries errors of the server and HTTP 429."""
-    import httpx
-
-    for attempt in range(_RETRIES + 1):
-        last = attempt == _RETRIES
-        try:
-            response = await client.get(url)
-        except httpx.TransportError:
-            if last:
-                raise
-            await asyncio.sleep(2**attempt)
-            continue
-        if last or (response.status_code != 429 and response.status_code < 500):
-            break
-        retry_after = response.headers.get("Retry-After", "")
-        await asyncio.sleep(float(retry_after) if retry_after.isdigit() else 2**attempt)
-    if response.status_code == 404:
-        return None
-    response.raise_for_status()
-    content: bytes = response.content
-    return content
-
-
-def _run(coroutine: Coroutine[Any, Any, T]) -> T:
-    """Run `coroutine`, in a thread of its own if an event loop runs here (Jupyter)."""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coroutine)
-    with ThreadPoolExecutor(1) as pool:
-        return pool.submit(asyncio.run, coroutine).result()

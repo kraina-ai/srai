@@ -5,7 +5,7 @@ import json
 import tempfile
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import geopandas as gpd
 import pytest
@@ -14,15 +14,17 @@ from PIL import Image
 from shapely.geometry import Polygon
 
 from srai.constants import WGS84_CRS
+from srai.loaders import VectorTiles
 from srai.loaders.osm_loaders import OSMTileLoader
 from srai.loaders.osm_loaders import osm_tile_loader as module
+from srai.loaders.vector_tiles import _MBTiles
 
 pytest.importorskip("ml2drender")
 
 RESOURCE_TYPE = "png"
 ZOOM = 10
 RED = (255, 0, 0)
-BACKGROUND = {
+BACKGROUND: dict[str, Any] = {
     "version": 8,
     "sources": {},
     "layers": [{"id": "bg", "type": "background", "paint": {"background-color": "#ff0000"}}],
@@ -106,7 +108,7 @@ def test_raster_template(monkeypatch: pytest.MonkeyPatch) -> None:
         urls.append(url)
         return blue.getvalue()
 
-    monkeypatch.setattr(module, "_get", get)
+    monkeypatch.setattr(module, "_request", get)
     loader = OSMTileLoader(zoom=ZOOM, style="https://raster.test/{z}/{x}/{y}.png")
     image = loader.get_tile_by_x_y(560, 341)
 
@@ -128,7 +130,7 @@ def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataF
     async def get(client: Any, url: str) -> Optional[bytes]:
         return json.dumps(style).encode() if url.endswith("/style") else None
 
-    monkeypatch.setattr(module, "_get", get)
+    monkeypatch.setattr(module, "_request", get)
     monkeypatch.setattr(module, "_MAX_REQUESTS", 2)
     loader = OSMTileLoader(zoom=ZOOM, style="https://tiles.openfreemap.org/style")
     with pytest.raises(ValueError, match="2 requests"):
@@ -170,6 +172,79 @@ def test_symbols() -> None:
     icons = module._with_symbols(style, "icons")["layers"]
     assert [layer["id"] for layer in icons] == ["background", "arrow", "poi"]
     assert icons[2]["layout"] == {"icon-image": "bus"}
+
+
+def _varint(value: int) -> bytes:
+    out = bytearray()
+    while value > 0x7F:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    return bytes(out + bytes([value]))
+
+
+def _field(number: int, value: Union[int, bytes]) -> bytes:
+    if isinstance(value, int):
+        return _varint(number << 3) + _varint(value)
+    return _varint(number << 3 | 2) + _varint(len(value)) + value
+
+
+def square_tile(layer: str) -> bytes:
+    """Return a Mapbox vector tile with a polygon of the whole tile in `layer`."""
+    # MoveTo(0, 0), LineTo(+4096, 0), (0, +4096), (-4096, 0), ClosePath, zigzag encoded
+    geometry = b"".join(map(_varint, [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15]))
+    feature = _field(3, 3) + _field(4, geometry)
+    return _field(
+        3, _field(15, 2) + _field(1, layer.encode()) + _field(2, feature) + _field(5, 4096)
+    )
+
+
+def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Test if the vector tiles of a source are read from VectorTiles, without requests."""
+
+    async def no_request(client: Any, url: str) -> Optional[bytes]:
+        raise AssertionError(f"requested {url}")
+
+    monkeypatch.setattr(module, "_request", no_request)
+    mbtiles = _MBTiles(tmp_path / "water.mbtiles", {"minzoom": 0, "maxzoom": 14})
+    mbtiles.put(ZOOM - 1, {(280, 170): square_tile("water")})
+    style = {
+        **BACKGROUND,
+        "sources": {"osm": {"type": "vector", "tiles": ["https://tiles.test/{z}/{x}/{y}"]}},
+        "layers": [
+            *BACKGROUND["layers"],
+            {
+                "id": "water",
+                "type": "fill",
+                "source": "osm",
+                "source-layer": "water",
+                "paint": {"fill-color": "#0000ff"},
+            },
+        ],
+    }
+    loader = OSMTileLoader(zoom=ZOOM, style=style, vector_tiles={"osm": VectorTiles(mbtiles.path)})
+
+    assert _colors(loader.get_tile_by_x_y(560, 341)) == {(0, 0, 255)}
+    with pytest.raises(ValueError, match="no sources"):
+        OSMTileLoader(
+            zoom=ZOOM, style=style, vector_tiles={"water": VectorTiles(mbtiles.path)}
+        ).get_tile_by_x_y(560, 341)
+
+
+def test_versatiles_sources() -> None:
+    """Test if sources of tiles.versatiles.org are read from VersaTiles' download service."""
+    sources = {
+        "shortbread": {
+            "type": "vector",
+            "tiles": ["https://tiles.versatiles.org/tiles/osm-vector/{z}/{x}/{y}"],
+        },
+        "other": {"type": "vector", "tiles": ["https://tiles.test/{z}/{x}/{y}"]},
+    }
+    stores = OSMTileLoader(zoom=ZOOM)._stores({"sources": sources})
+
+    assert list(stores) == ["shortbread"]
+    assert stores["shortbread"].source == (
+        "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
+    )
 
 
 def test_should_throw_with_save_and_not_path() -> None:

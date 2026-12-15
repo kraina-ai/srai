@@ -21,6 +21,9 @@ def optional_packages() -> list[str]:
         "quackosm",
         "overturemaestro",
         "ml2drender",
+        "brotli",
+        "pmtiles",
+        "httpx",
         "duckdb",
         "beautifulsoup4",
         "pymap3d",
@@ -117,13 +120,21 @@ def _get_test_torch_embedder_fn(
 
 
 def _test_osm() -> None:
-    from srai.loaders import OSMOnlineLoader, OSMPbfLoader, OSMTileLoader, OSMWayLoader
+    from srai.loaders import (
+        OSMOnlineLoader,
+        OSMPbfLoader,
+        OSMTileLoader,
+        OSMWayLoader,
+        VectorTiles,
+    )
     from srai.regionalizers import AdministrativeBoundaryRegionalizer
 
     AdministrativeBoundaryRegionalizer(2)
     OSMPbfLoader()
     OSMOnlineLoader()
     OSMWayLoader("drive")
+    VectorTiles()
+    VectorTiles("planet.pmtiles")
     if sys.version_info >= (3, 11):  # ml2drender requires Python 3.11
         OSMTileLoader(9)
 
