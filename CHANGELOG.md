@@ -12,18 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `log1p_counts` parameter of `Hex2VecEmbedder` (on by default) and `negative_sample_areas` in `Hex2VecEmbedder.fit` to sample negatives within given areas (e.g. cities)
+- `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 
 ### Changed
 
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.8.0`, required `osmfinder` in version `1.3.0` or newer
+- Replaced Overpass and Nominatim with the geoBoundaries OpenStreetMap Standardized (gbOSM) GeoParquet files, extracted from Layercake, as a source of boundaries in the `AdministrativeBoundaryRegionalizer`
+- Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
+- Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
 - Default `Hex2VecEmbedder` encoder sizes `[256, 128, 64]`, batch size 512, AdamW with weight decay 0.1 and a cosine learning-rate schedule (`weight_decay=0, cosine_lr=False` reproduces the paper)
 
 ### Removed
 
 - Support for Python 3.9
+- `overpass` dependency
+
+### Fixed
+
+- Installation of image libraries in the documentation workflows on new GitHub runners
 
 ### Fixed
 
