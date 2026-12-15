@@ -38,6 +38,8 @@ SCIPY_THRESHOLD = 1e-12
 VERTEX_MERGE_THRESHOLD = 1e-10
 # Points closer than that to the Earth's axis lie on a pole, where longitude is undefined.
 POLE_THRESHOLD = 1e-12
+# Limit of halving segments close to seeds (each halving cuts their drift about 4 times).
+MAX_REFINEMENTS = 64
 POLES = (np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0]))
 
 
@@ -57,9 +59,8 @@ def generate_voronoi_regions(
             Otherwise, a GeoDataFrame will be transformed into WGS84.
         max_meters_between_points (int, optional): Maximal distance in meters between two
             consecutive points on an edge of a resulting polygon. Higher number results in lower
-            resolution of a polygon. Points are connected with straight lines in WGS84
-            coordinates, so seeds closer to each other than a few meters might need a lower value
-            to always lie inside their own region. Defaults to 10_000 (10 kilometers).
+            resolution of a polygon. Edges close to seeds get more points where needed, so that
+            every seed lies inside its own region. Defaults to 10_000 (10 kilometers).
 
     Returns:
         List[Union[Polygon, MultiPolygon]]: Regions in the order of seeds. Regions crossing
@@ -83,7 +84,8 @@ def generate_voronoi_regions(
     sphere_points = _validate_seeds(seeds, region_ids)
     sv = _calculate_spherical_voronoi(sphere_points)
 
-    vertices, regions = _merge_duplicated_vertices(sv.vertices, sv.regions)
+    vertices = _recompute_vertices(sv, *shapely.get_coordinates(seeds).T)
+    vertices, regions = _merge_duplicated_vertices(vertices, sv.regions)
     vertices, regions = _split_edges_at_poles(vertices, regions)
     if min(len(region) for region in regions) < 3:
         raise RuntimeError("Spherical Voronoi produced a region with less than 3 vertices.")
@@ -95,8 +97,17 @@ def generate_voronoi_regions(
     edge_keys = np.minimum(starts, ends) * len(vertices) + np.maximum(starts, ends)
     unique_edge_keys, edge_of_directed = np.unique(edge_keys, return_inverse=True)
     edge_starts, edge_ends = np.divmod(unique_edge_keys, len(vertices))
+    # seeds of the two regions separated by each edge
+    directed_region = np.repeat(np.arange(len(regions)), region_sizes)
+    first_directed = np.unique(edge_of_directed, return_index=True)[1]
+    last_directed = len(starts) - 1 - np.unique(edge_of_directed[::-1], return_index=True)[1]
+    edge_seeds = sv.points[directed_region[np.column_stack([first_directed, last_directed])]]
     lon, lat, offsets, segments = _densify_edges(
-        vertices, edge_starts, edge_ends, max_meters_between_points / EARTH_RADIUS_METERS
+        vertices,
+        edge_starts,
+        edge_ends,
+        edge_seeds,
+        max_meters_between_points / EARTH_RADIUS_METERS,
     )
 
     # ring of every region: points of its edges in order, without the last point of each edge
@@ -197,6 +208,54 @@ def _calculate_spherical_voronoi(sphere_points: FloatArray) -> SphericalVoronoi:
     return sv
 
 
+def _recompute_vertices(sv: SphericalVoronoi, lon: FloatArray, lat: FloatArray) -> FloatArray:
+    """
+    Compute Voronoi vertices again from differences between seeds.
+
+    scipy gets every vertex from seeds rounded to unit vectors. That rounding (~1e-16) tilts the
+    bisector of two seeds a few centimetres apart enough to move it by centimetres, so a seed can
+    end up outside its own region. Differences computed from angles keep full relative precision,
+    which puts each vertex exactly on the bisectors of its three seeds.
+    """
+    vertex_ids = np.concatenate(sv.regions)
+    if not np.all(np.bincount(vertex_ids, minlength=len(sv.vertices)) == 3):
+        return np.asarray(sv.vertices)
+
+    # scipy creates one vertex per Delaunay triangle, so every vertex belongs to three regions
+    region_of = np.repeat(np.arange(len(sv.regions)), [len(region) for region in sv.regions])
+    i, j, k = region_of[np.argsort(vertex_ids, kind="stable")].reshape(-1, 3).T
+    vertices = np.cross(_seed_differences(lon, lat, j, i), _seed_differences(lon, lat, k, i))
+    norms = np.linalg.norm(vertices, axis=1, keepdims=True)
+    vertices /= np.where(norms > 0, norms, 1)
+    # scipy picks the right one of the two antipodal points and covers degenerate triangles
+    vertices *= np.sign(np.einsum("ij,ij->i", vertices, sv.vertices))[:, None]
+    is_degenerate = (norms[:, 0] == 0) | (np.einsum("ij,ij->i", vertices, sv.vertices) < 0.5)
+    vertices[is_degenerate] = sv.vertices[is_degenerate]
+    return vertices
+
+
+def _seed_differences(lon: FloatArray, lat: FloatArray, a: IntArray, b: IntArray) -> FloatArray:
+    """Differences between seeds `a` and `b` on a unit sphere, precise however close they are."""
+    d_lon = lon[a] - lon[b]
+    d_lon = np.radians(d_lon - 360 * np.round(d_lon / 360))
+    lon_a, lon_b, lat_a, lat_b = map(np.radians, (lon[a], lon[b], lat[a], lat[b]))
+    mean_lon, half_d_lon = lon_b + d_lon / 2, d_lon / 2
+    mean_lat, half_d_lat = (lat_a + lat_b) / 2, (lat_a - lat_b) / 2
+    # differences of sines and cosines as products, without cancellation
+    d_cos_lat = -2 * np.sin(mean_lat) * np.sin(half_d_lat)
+    d_cos_lon = -2 * np.sin(mean_lon) * np.sin(half_d_lon)
+    d_sin_lon = 2 * np.cos(mean_lon) * np.sin(half_d_lon)
+    sum_cos_lat = np.cos(lat_a) + np.cos(lat_b)
+    # a1 * b1 - a2 * b2 = ((a1 - a2) * (b1 + b2) + (a1 + a2) * (b1 - b2)) / 2
+    return np.column_stack(
+        [
+            (d_cos_lat * (np.cos(lon_a) + np.cos(lon_b)) + sum_cos_lat * d_cos_lon) / 2,
+            (d_cos_lat * (np.sin(lon_a) + np.sin(lon_b)) + sum_cos_lat * d_sin_lon) / 2,
+            2 * np.cos(mean_lat) * np.sin(half_d_lat),
+        ]
+    )
+
+
 def _merge_duplicated_vertices(
     vertices: FloatArray, regions: list[list[int]]
 ) -> tuple[FloatArray, list[IntArray]]:
@@ -257,16 +316,23 @@ def _split_edges_at_poles(
 
 
 def _densify_edges(
-    vertices: FloatArray, edge_starts: IntArray, edge_ends: IntArray, max_angle: float
+    vertices: FloatArray,
+    edge_starts: IntArray,
+    edge_ends: IntArray,
+    edge_seeds: FloatArray,
+    max_angle: float,
 ) -> tuple[FloatArray, FloatArray, IntArray, IntArray]:
     """
     Interpolate edges along great circles.
+
+    Points are placed at most `max_angle` apart and added where needed to keep seeds inside their
+    own regions (see `_refine_near_seeds`).
 
     Returns longitudes and latitudes of all points and, per edge, the offset of its first point and
     the number of its segments (an edge has `segments + 1` points).
     """
     a, b = vertices[edge_starts], vertices[edge_ends]
-    angles = np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), np.einsum("ij,ij->i", a, b))
+    angles = _angle(a, b)
     segments = np.maximum(np.ceil(angles / max_angle), 1).astype(np.int64)
     counts = segments + 1
     offsets = np.cumsum(counts) - counts
@@ -281,7 +347,11 @@ def _densify_edges(
     weight_b = np.where(is_short, t, np.sin(t * theta) / sin_theta)
     points = a[point_edge] * weight_a[:, None] + b[point_edge] * weight_b[:, None]
     points /= np.linalg.norm(points, axis=1, keepdims=True)
-    lon, lat = _xyz_to_lonlat(points)
+
+    lon, lat, point_edge = _refine_near_seeds(points, point_edge, edge_seeds)
+    counts = np.bincount(point_edge, minlength=len(segments))
+    segments = counts - 1
+    offsets = np.cumsum(counts) - counts
 
     # every edge ending at a vertex uses the same coordinates of it
     vertex_lon, vertex_lat = _xyz_to_lonlat(vertices)
@@ -289,6 +359,77 @@ def _densify_edges(
     lon[offsets + segments], lat[offsets + segments] = vertex_lon[edge_ends], vertex_lat[edge_ends]
 
     return lon, lat, offsets, segments
+
+
+def _refine_near_seeds(
+    points: FloatArray, point_edge: IntArray, edge_seeds: FloatArray
+) -> tuple[FloatArray, FloatArray, IntArray]:
+    """
+    Split segments that drift too far from their great circle in WGS84 coordinates.
+
+    Consecutive points are joined with straight lines in longitude and latitude, which bend away
+    from the great circle of an edge. A segment is halved until that drift (measured at its middle)
+    is under a quarter of its distance to the seeds separated by the edge. Every other seed is at
+    least as far from the edge, so all seeds stay inside their own regions, however close they are
+    to each other. Long edges far from seeds keep their original resolution.
+
+    Args:
+        points (FloatArray): Points on a unit sphere, grouped by edge and ordered along it.
+        point_edge (IntArray): Edge of each point.
+        edge_seeds (FloatArray): The two seeds separated by each edge, shape (edges, 2, 3).
+
+    Returns:
+        Tuple[FloatArray, FloatArray, IntArray]: Longitudes, latitudes and edges of the points,
+            with the added ones.
+    """
+    # the distance between an edge and its seeds, in degrees also a lower bound of their distance
+    # in WGS84 coordinates; its first bound is half of the distance between the seeds
+    half_seed_distance = np.degrees(_angle(edge_seeds[:, 0], edge_seeds[:, 1])) / 2
+    lon, lat = _xyz_to_lonlat(points)
+    to_check = np.flatnonzero(point_edge[:-1] == point_edge[1:])
+    for _ in range(MAX_REFINEMENTS):
+        start, end = to_check, to_check + 1
+        edge = point_edge[start]
+        middle = points[start] + points[end]
+        middle /= np.linalg.norm(middle, axis=1, keepdims=True)
+        middle_lon, middle_lat = _xyz_to_lonlat(middle)
+
+        lon_step = (lon[end] - lon[start] + 180) % 360 - 180
+        drift_lon = (middle_lon - lon[start] - lon_step / 2 + 180) % 360 - 180
+        drift = np.hypot(drift_lon, middle_lat - (lat[start] + lat[end]) / 2)
+        # a segment ending on a pole runs along a meridian: straight in WGS84 coordinates
+        on_pole = (np.abs(lat[start]) == 90) | (np.abs(lat[end]) == 90)
+        too_far = (drift > half_seed_distance[edge] / 4) & ~on_pole
+        # closer bound where the first one isn't enough: the distance to the middle of a segment
+        # minus half of its length
+        close = np.flatnonzero(too_far)
+        seed_distance = np.degrees(
+            _angle(middle[close], edge_seeds[edge[close], 0])
+            - _angle(points[start[close]], points[end[close]]) / 2
+        )
+        too_far[close] = (
+            drift[close] > np.maximum(seed_distance, half_seed_distance[edge[close]]) / 4
+        )
+        if not too_far.any():
+            break
+
+        # split segments start at the same points, moved by the points inserted before them
+        split_start = start[too_far] + np.arange(too_far.sum())
+        points = np.insert(points, end[too_far], middle[too_far], axis=0)
+        lon = np.insert(lon, end[too_far], middle_lon[too_far])
+        lat = np.insert(lat, end[too_far], middle_lat[too_far])
+        point_edge = np.insert(point_edge, end[too_far], edge[too_far])
+        to_check = np.column_stack([split_start, split_start + 1]).ravel()
+
+    return lon, lat, point_edge
+
+
+def _angle(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Angles between unit vectors, row by row."""
+    angles: FloatArray = np.arctan2(
+        np.linalg.norm(np.cross(a, b), axis=-1), np.einsum("...i,...i->...", a, b)
+    )
+    return angles
 
 
 def _special_ring_to_geometry(

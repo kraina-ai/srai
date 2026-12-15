@@ -14,33 +14,38 @@ from srai.geometry import merge_disjointed_gdf_geometries
 from srai.neighbourhoods import AdjacencyNeighbourhood
 from srai.regionalizers import VoronoiRegionalizer
 from srai.regionalizers._spherical_voronoi import (
+    EARTH_RADIUS_METERS,
     _lonlat_to_xyz,
     _xyz_to_lonlat,
     generate_voronoi_regions,
 )
 
 
+def _to_points(sphere_points: Any) -> list[Point]:
+    lons, lats = _xyz_to_lonlat(sphere_points)
+    return [Point(lon, lat) for lon, lat in zip(lons, lats)]
+
+
 def get_random_points(number_of_points: int, seed: int) -> list[Point]:
     """Get random points sampled uniformly on a sphere."""
     vec = np.random.default_rng(seed=seed).standard_normal((number_of_points, 3))
     vec /= np.linalg.norm(vec, axis=1, keepdims=True)
-    lons, lats = _xyz_to_lonlat(vec)
-    return [Point(lon, lat) for lon, lat in zip(lons, lats)]
+    return _to_points(vec)
 
 
 def get_random_points_with_close_pairs(
-    number_of_points: int, seed: int, distance_degrees: float
+    number_of_points: int, seed: int, distance_meters: float
 ) -> list[Point]:
-    """Get random points and 20 more, each very close to one of them."""
-    points = get_random_points(number_of_points, seed)
-    rng = np.random.default_rng(seed=seed + 1)
-    for idx in rng.choice(number_of_points, 20, replace=False):
-        angle = rng.uniform(0, 2 * np.pi)
-        lon = points[idx].x + distance_degrees * np.cos(angle)
-        lat = points[idx].y + distance_degrees * np.sin(angle)
-        if abs(lon) <= 180 and abs(lat) <= 90:
-            points.append(Point(lon, lat))
-    return points
+    """Get random points and 20 more, each `distance_meters` away from one of them."""
+    rng = np.random.default_rng(seed=seed)
+    vec = rng.standard_normal((number_of_points, 3))
+    vec /= np.linalg.norm(vec, axis=1, keepdims=True)
+    paired = vec[rng.choice(number_of_points, 20, replace=False)]
+    direction = rng.standard_normal((20, 3))
+    direction -= np.einsum("ij,ij->i", direction, paired)[:, None] * paired
+    direction /= np.linalg.norm(direction, axis=1, keepdims=True)
+    angle = distance_meters / EARTH_RADIUS_METERS
+    return _to_points(np.vstack([vec, paired * np.cos(angle) + direction * np.sin(angle)]))
 
 
 def get_grid_points(lons: Any, lats: Any) -> list[Point]:
@@ -213,11 +218,34 @@ def test_tight_cluster_of_seeds(span_degrees: float, earth_bbox: Polygon) -> Non
     assert_valid_tessellation(result_gdf, seeds, earth_bbox)
 
 
-@pytest.mark.parametrize("distance_degrees", [1e-4, 1e-5])  # type: ignore
-def test_close_seeds(distance_degrees: float, earth_bbox: Polygon) -> None:
-    """Test checks if seeds a few meters apart are evaluated correctly."""
-    seeds = get_random_points_with_close_pairs(200, 0, distance_degrees)
-    result_gdf = VoronoiRegionalizer(seeds=seeds, max_meters_between_points=1_000).transform()
+@pytest.mark.parametrize(  # type: ignore
+    "distance_meters,seed",
+    [(100, 0), (10, 0), (1, 0), (0.07, 0), *((0.1, seed) for seed in range(1, 6))],
+)
+def test_close_seeds(distance_meters: float, seed: int, earth_bbox: Polygon) -> None:
+    """Test checks if seeds from 100 m to 7 cm apart lie in their own regions."""
+    seeds = get_random_points_with_close_pairs(200, seed, distance_meters)
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+SEVEN_CM_IN_DEGREES = np.degrees(0.07 / EARTH_RADIUS_METERS)
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "close_seeds",
+    [
+        [Point(18.0, 54.0), Point(18.000001, 54.000001)],
+        [Point(180 - SEVEN_CM_IN_DEGREES / 2, 10), Point(-180 + SEVEN_CM_IN_DEGREES / 2, 10)],
+        [Point(10, 90 - SEVEN_CM_IN_DEGREES), Point(130, 90 - SEVEN_CM_IN_DEGREES)],
+        [Point(10, 90), Point(10, 90 - 2 * SEVEN_CM_IN_DEGREES)],
+        [Point(-45, -90 + SEVEN_CM_IN_DEGREES), Point(-45, -90 + 2.2 * SEVEN_CM_IN_DEGREES)],
+    ],
+)
+def test_close_seeds_special_positions(close_seeds: list[Point], earth_bbox: Polygon) -> None:
+    """Test checks close seeds next to very long edges, on the antimeridian and at the poles."""
+    seeds = [*close_seeds, Point(-60, -30), Point(100, -20), Point(160, 70)]
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
     assert_valid_tessellation(result_gdf, seeds, earth_bbox)
 
 

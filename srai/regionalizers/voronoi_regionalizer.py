@@ -52,9 +52,8 @@ class VoronoiRegionalizer(Regionalizer):
                 Empty and missing seeds will be removed.
             max_meters_between_points (int): Maximal distance in meters between two consecutive
                 points on an edge of a resulting polygon. Higher number results in lower
-                resolution of a polygon. Points are connected with straight lines in WGS84
-                coordinates, so seeds closer to each other than a few meters might need a lower
-                value to always lie inside their own region. Defaults to 10_000 (10 kilometers).
+                resolution of a polygon. Edges close to seeds get more points where needed, so
+                that every seed lies inside its own region. Defaults to 10_000 (10 kilometers).
             num_of_multiprocessing_workers (int, optional): Deprecated and ignored,
                 the tessellation runs in a single process. Will be removed in a future release.
             multiprocessing_activation_threshold (int, optional): Deprecated and ignored,

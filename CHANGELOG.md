@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
-- Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take 0.6 s in a single process instead of 22 s on 11 CPU cores
+- Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
 - Regions crossing the antimeridian are returned by the `VoronoiRegionalizer` as a MultiPolygon split at -180 and 180 degrees, other regions as a single Polygon instead of a MultiPolygon split into sphere quadrants
 
 ### Deprecated
@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Invalid `VoronoiRegionalizer` geometries of regions crossing the equator or the prime meridian
 - `VoronoiRegionalizer` errors for seeds closer than a few centimeters, clustered within a kilometer or with a region boundary running through a pole
 - Missing geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error
+- `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
 
 ## [0.10.2] - 2025-11-04
 
