@@ -248,8 +248,6 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         level = str(self.admin_level)
         # Files are pruned by bounding boxes in their statistics, geometries are read only from
         # files with matching rows.
-        # ponytail: territories missing from gbOSM (e.g. Western Sahara) have no boundaries.
-        # Add Layercake for them, if they are needed.
         return [
             layer["sourceDownloadURL"]
             for layer in _get_json(f"{GEOBOUNDARIES_API_URL}/ALL/ALL/")
