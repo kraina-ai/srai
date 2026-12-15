@@ -4,25 +4,39 @@ Administrative Boundary Regionalizer.
 This module contains administrative boundary regionalizer implementation.
 """
 
-import hashlib
 import json
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Optional, Union
 
 import geopandas as gpd
-import numpy as np
+import pandas as pd
+import requests
 import topojson as tp
-from shapely import union
-from shapely.geometry import GeometryCollection, MultiPolygon, Point, Polygon
+from shapely import from_wkb
+from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.validation import make_valid
-from tqdm import tqdm
+from urllib3.util import Retry
 
 from srai._optional import import_optional_dependencies
-from srai.constants import FORCE_TERMINAL, GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
-from srai.geometry import flatten_geometry_series
+from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
 from srai.regionalizers import Regionalizer
+
+GEOBOUNDARIES_API_URL = "https://www.geoboundaries.org/api/current/gbOSM"
+# Bounding boxes are saved as 32-bit floats
+BBOX_TOLERANCE = 1e-4
+# Saved list of files is downloaded again after a week
+INDEX_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+
+_session = requests.Session()
+_session.mount(
+    "https://",
+    requests.adapters.HTTPAdapter(
+        max_retries=Retry(total=5, backoff_factor=1, status_forcelist=(429, 500, 502, 503, 504))
+    ),
+)
 
 
 class AdministrativeBoundaryRegionalizer(Regionalizer):
@@ -32,13 +46,17 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
     Administrative boundary regionalizer allows the given geometries to be divided
     into boundaries from OpenStreetMap on a given `admin_level` [1].
 
-    Downloads those boundaries online using `overpass` and `osmnx` libraries.
+    Reads those boundaries from the geoBoundaries OpenStreetMap Standardized (gbOSM) [2]
+    GeoParquet files, extracted from Layercake [3] for each country and level,
+    using `duckdb` library.
 
     Note: offline .pbf loading will be implemented in the future.
     Note: option to download historic data will be implemented in the future.
 
     References:
         1. https://wiki.openstreetmap.org/wiki/Key:admin_level
+        2. https://www.geoboundaries.org/
+        3. https://layercake.openstreetmap.us/layers/boundaries/
     """
 
     EMPTY_REGION_NAME = "EMPTY"
@@ -51,6 +69,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         prioritize_english_name: bool = True,
         toposimplify: Union[bool, float] = True,
         remove_artefact_regions: bool = True,
+        download_directory: Union[str, Path] = "files",
     ) -> None:
         """
         Init AdministrativeBoundaryRegionalizer.
@@ -75,6 +94,8 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
                 than 1% of total self. Takes into consideration if provided query GeoDataFrame
                 contains points and then skips calculating area when intersects any point.
                 Defaults to True.
+            download_directory (Union[str, Path], optional): Directory where the list of gbOSM
+                files is saved. Defaults to "files".
 
         Raises:
             ValueError: If admin_level is outside available range (1-11). See [2] for list of
@@ -84,11 +105,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             1. https://wiki.openstreetmap.org/wiki/Tag:boundary=administrative#10_admin_level_values_for_specific_countries
             2. https://taginfo.openstreetmap.org/keys/admin_level#values
         """  # noqa: W505, E501
-        import_optional_dependencies(
-            dependency_group="osm",
-            modules=["osmnx", "overpass"],
-        )
-        from overpass import API
+        import_optional_dependencies(dependency_group="osm", modules=["duckdb"])
 
         if admin_level < 1 or admin_level > 11:
             raise ValueError("admin_level outside of available range.")
@@ -98,6 +115,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         self.clip_regions = clip_regions
         self.return_empty_region = return_empty_region
         self.remove_artefact_regions = remove_artefact_regions
+        self.download_directory = Path(download_directory)
 
         if isinstance(toposimplify, (int, float)) and toposimplify > 0:
             self.toposimplify = toposimplify
@@ -106,23 +124,27 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         else:
             self.toposimplify = False
 
-        self.overpass_api = API(timeout=60)
-
     def transform(self, gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         """
         Regionalize a given GeoDataFrame.
 
-        Will query Overpass [1] server using `overpass` [2] library for closed administrative
-        boundaries on a given admin_level and then download geometries for each relation using
-        `osmnx` [3] library.
+        Will query gbOSM [2] GeoParquet files of all countries on a given admin_level, extracted
+        from Layercake [1], using `duckdb` [3] library for administrative boundaries that intersect
+        given geometries. Files are skipped using bounding boxes in their statistics. Relations and
+        named closed ways are used, without ways covered by a relation.
+
+        Geometries of a whole matching file are downloaded, so the download can take a while for
+        big countries on detailed levels. Results aren't cached. Territories missing from gbOSM
+        (e.g. Western Sahara) have no boundaries.
 
         If `prioritize_english_name` is set to `True`, method will try to extract the `name:en` tag
         first before resorting to the `name` tag. If boundary doesn't have a `name` tag, an `id`
-        will be used.
+        will be used. Names repeated in the result have an OpenStreetMap type and id added:
+        `name (relation/id)`.
 
         Before returning downloaded regions, a topology is built and can be simplified to reduce
         size of geometries while keeping neighbouring regions together without introducing gaps.
-        `Topojson` library [4] is used for this operation.
+        `Topojson` library [3] is used for this operation.
 
         Additionally, an empty region with name `EMPTY` can be introduced if returned regions do
         not fully cover a clipping mask.
@@ -139,16 +161,16 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             RuntimeError: If simplification can't preserve a topology.
 
         References:
-            1. https://wiki.openstreetmap.org/wiki/Overpass_API
-            2. https://github.com/mvexel/overpass-api-python-wrapper
-            3. https://github.com/gboeing/osmnx
+            1. https://layercake.openstreetmap.us/layers/boundaries/
+            2. https://www.geoboundaries.org/
+            3. https://duckdb.org/
             4. https://github.com/mattijn/topojson
         """
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
 
-        regions_dicts = self._generate_regions_from_all_geometries(gdf_wgs84)
+        regions_gdf = self._load_regions(gdf_wgs84)
 
-        if not regions_dicts:
+        if regions_gdf.empty:
             import warnings
 
             warnings.warn(
@@ -160,7 +182,6 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
 
             return self._get_empty_geodataframe(gdf_wgs84)
 
-        regions_gdf = gpd.GeoDataFrame(data=regions_dicts, crs=WGS84_CRS).set_index(REGIONS_INDEX)
         regions_gdf = self._toposimplify_gdf(regions_gdf)
 
         if self.remove_artefact_regions:
@@ -195,122 +216,98 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
 
         return regions_gdf
 
-    def _generate_regions_from_all_geometries(
-        self, gdf_wgs84: gpd.GeoDataFrame
-    ) -> list[dict[str, Any]]:
-        """Query and optimize downloading data from Overpass."""
-        elements_ids = set()
-        generated_regions: list[dict[str, Any]] = []
-        unary_geometry = GeometryCollection()
+    def _load_regions(self, gdf_wgs84: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+        """Load boundaries intersecting any of the geometries."""
+        area = gdf_wgs84.geometry.union_all()
+        boundaries = self._query_boundaries(self._get_source_urls(), gdf_wgs84.total_bounds)
+        # A boundary can be in files of multiple countries
+        boundaries = boundaries.drop_duplicates(subset=["type", "id"])
+        boundaries = boundaries.iloc[
+            boundaries.sindex.query(area, predicate="intersects", sort=True)
+        ]
 
-        all_geometries = flatten_geometry_series(gdf_wgs84.geometry)
+        # Closed ways can be a part of a relation with the same boundary
+        is_way = boundaries["type"] == "way"
+        ways, relations = boundaries[is_way], boundaries[~is_way]
+        duplicated_ways, _ = relations.sindex.query(ways.geometry, predicate="covered_by")
+        boundaries = boundaries.drop(index=ways.index[duplicated_ways])
 
-        with tqdm(
-            desc="Loading boundaries: 0", total=len(all_geometries), disable=FORCE_TERMINAL
-        ) as pbar:
-            for geometry in all_geometries:
-                with np.errstate(invalid="ignore"):
-                    is_covered = geometry.covered_by(unary_geometry)
-                if not is_covered:
-                    query = self._generate_query_for_single_geometry(geometry)
-                    boundaries_list = self._query_overpass(query)
-                    for boundary in boundaries_list:
-                        if boundary["id"] not in elements_ids:
-                            elements_ids.add(boundary["id"])
-                            parsed_region = self._parse_overpass_element(boundary)
-                            generated_regions.append(parsed_region)
-                            unary_geometry = union(unary_geometry, parsed_region[GEOMETRY_COLUMN])
-                            pbar.set_description(f"Loading boundaries: {len(generated_regions)}")
-                pbar.update(1)
-
-        return generated_regions
-
-    def _query_overpass(self, query: str) -> list[dict[str, Any]]:
-        """
-        Query Overpass and catch exceptions.
-
-        This method allows for retry after waiting some time, and caches the response.
-
-        Args:
-            query (str): Overpass query.
-
-        Raises:
-            ex: If exception is different than urllib.request.HTTPError or
-                HTTP code is different than 429 or 504.
-
-        Returns:
-            List[Dict[str, Any]]: Query elements result from Overpass.
-        """
-        from overpass import MultipleRequestsError, ServerLoadError
-
-        h = hashlib.new("sha256")
-        h.update(query.encode())
-        query_hash = h.hexdigest()
-        query_file_path = Path("cache").resolve() / f"{query_hash}.json"
-
-        while True:
-            try:
-                if not query_file_path.exists():
-                    query_result = self.overpass_api.get(
-                        query, verbosity="ids tags", responseformat="json"
-                    )
-                    query_file_path.parent.mkdir(parents=True, exist_ok=True)
-                    query_file_path.write_text(json.dumps(query_result))
-                else:
-                    query_result = json.loads(query_file_path.read_text())
-
-                elements: list[dict[str, Any]] = query_result["elements"]
-                return elements
-            except (MultipleRequestsError, ServerLoadError):
-                time.sleep(60)
-
-    def _generate_query_for_single_geometry(self, g: BaseGeometry) -> str:
-        """Generate Overpass query for a geometry."""
-        if isinstance(g, Point):
-            query = (
-                f"is_in({g.y},{g.x});"
-                'area._["boundary"="administrative"]'
-                '["type"~"boundary|multipolygon"]'
-                f'["admin_level"="{self.admin_level}"];'
-                "relation(pivot);"
-            )
-        else:
-            raw_gdf_bounds = g.bounds
-            overpass_bbox = (
-                raw_gdf_bounds[1],
-                raw_gdf_bounds[0],
-                raw_gdf_bounds[3],
-                raw_gdf_bounds[2],
-            )
-            query = (
-                '(relation["boundary"="administrative"]'
-                '["type"~"boundary|multipolygon"]'
-                f'["admin_level"="{self.admin_level}"]'
-                f"({overpass_bbox[0]},{overpass_bbox[1]},{overpass_bbox[2]},{overpass_bbox[3]}););"
-            )
-        return query
-
-    def _parse_overpass_element(self, element: dict[str, Any]) -> dict[str, Any]:
-        """Parse single Overpass Element and return a region."""
-        element_tags = element.get("tags", {})
-        region_id = None
+        region_ids = boundaries["name"].fillna(boundaries["id"].astype(str))
         if self.prioritize_english_name:
-            region_id = element_tags.get("name:en")
-        if not region_id:
-            region_id = element_tags.get("name")
-        if not region_id:
-            region_id = str(element["id"])
+            region_ids = boundaries["name_en"].fillna(region_ids)
 
-        return {
-            GEOMETRY_COLUMN: self._get_boundary_geometry(element["id"]),
-            REGIONS_INDEX: region_id,
-        }
+        # Index has to be unique, otherwise it's lost during the topology simplification
+        osm_ids = boundaries["type"] + "/" + boundaries["id"].astype(str)
+        # Repeated until unique, since a suffixed name can equal an unchanged one
+        while not region_ids.is_unique:
+            region_ids = region_ids.mask(
+                region_ids.duplicated(keep=False), region_ids + " (" + osm_ids + ")"
+            )
 
-    def _get_boundary_geometry(self, relation_id: str) -> BaseGeometry:
-        """Download a geometry of a relation using `osmnx` library."""
-        from osmnx import geocode_to_gdf
+        return gpd.GeoDataFrame(
+            {GEOMETRY_COLUMN: boundaries.geometry.to_numpy()},
+            index=pd.Index(region_ids, name=REGIONS_INDEX, dtype=object),
+            geometry=GEOMETRY_COLUMN,
+            crs=WGS84_CRS,
+        )
 
-        return geocode_to_gdf(query=[f"R{relation_id}"], by_osmid=True).geometry[0]
+    def _get_source_urls(self) -> list[str]:
+        """Find files with boundaries of the admin_level in all countries."""
+        path = self.download_directory / "geoboundaries" / "gbOSM_files.json"
+        if not path.exists() or time.time() - path.stat().st_mtime > INDEX_MAX_AGE_SECONDS:
+            # Only needed fields are saved, the whole list has 9 MB
+            files = [
+                [layer["osmAdminLevel"], layer["sourceDownloadURL"]]
+                for layer in _get(f"{GEOBOUNDARIES_API_URL}/ALL/ALL/").json()
+            ]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = path.with_name(f"{path.name}.tmp")
+            tmp_path.write_text(json.dumps(files))
+            tmp_path.replace(path)
+
+        level = str(self.admin_level)
+        # Files are pruned by bounding boxes in their statistics, geometries are read only from
+        # files with matching rows.
+        return [
+            url
+            for admin_levels, url in json.loads(path.read_text())
+            if level in admin_levels.split(", ")
+        ]
+
+    def _query_boundaries(self, urls: list[str], bounds: Iterable[float]) -> gpd.GeoDataFrame:
+        """Download boundaries with bounding boxes intersecting given bounds."""
+        import duckdb
+
+        xmin, ymin, xmax, ymax = map(float, bounds)
+        # Unnamed ways are mostly parts of other boundaries
+        query = f"""
+        SELECT
+            type,
+            id,
+            nullif(array_to_string(name, ';'), '') AS name,
+            nullif(array_to_string(map_extract(names, 'en')[1], ';'), '') AS name_en,
+            geometry
+        FROM read_parquet($urls)
+        WHERE boundary = 'administrative'
+            AND admin_level = '{self.admin_level}'
+            AND (type = 'relation' OR len(name) > 0 OR len(map_extract(names, 'en')[1]) > 0)
+            AND bbox.xmin <= {xmax + BBOX_TOLERANCE}
+            AND bbox.xmax >= {xmin - BBOX_TOLERANCE}
+            AND bbox.ymin <= {ymax + BBOX_TOLERANCE}
+            AND bbox.ymax >= {ymin - BBOX_TOLERANCE}
+        ORDER BY type, id
+        """
+        rows = []
+        if urls:
+            with duckdb.connect() as connection:
+                # Keep geometries as WKB
+                connection.execute("SET enable_geoparquet_conversion = false")
+                rows = connection.execute(query, {"urls": urls}).fetchall()
+
+        boundaries = pd.DataFrame(rows, columns=["type", "id", "name", "name_en", GEOMETRY_COLUMN])
+        return gpd.GeoDataFrame(
+            boundaries, geometry=from_wkb(boundaries[GEOMETRY_COLUMN]), crs=WGS84_CRS
+        )
 
     def _toposimplify_gdf(self, regions_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         """Create a topology to ensure proper boundaries between regions and simplify it."""
@@ -382,3 +379,9 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         full_area = float(region_geometry.area)
         clip_area = float(region_geometry.intersection(clipping_polygon_area).area)
         return clip_area / full_area
+
+
+def _get(url: str) -> requests.Response:
+    response = _session.get(url, timeout=60)
+    response.raise_for_status()
+    return response
