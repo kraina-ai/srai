@@ -50,7 +50,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install image libraries
-        run: sudo apt-get install libcairo2-dev libfreetype6-dev libffi-dev libjpeg-dev libpng-dev libz-dev pngquant
+        run: sudo apt-get update && sudo apt-get install -y libcairo2-dev libfreetype6-dev libffi-dev libjpeg-dev libpng-dev libz-dev pngquant
       - uses: actions/cache@v3
         with:
           path: ~/.cache/pip
