@@ -207,8 +207,7 @@ def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(module, "_request", no_request)
     mbtiles = _MBTiles(tmp_path / "water.mbtiles", {"minzoom": 0, "maxzoom": 14})
     mbtiles.put(ZOOM - 1, {(280, 170): square_tile("water")})
-    style = {
-        **BACKGROUND,
+    style = BACKGROUND | {
         "sources": {"osm": {"type": "vector", "tiles": ["https://tiles.test/{z}/{x}/{y}"]}},
         "layers": [
             *BACKGROUND["layers"],

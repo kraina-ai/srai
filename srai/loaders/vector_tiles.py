@@ -11,6 +11,7 @@ import contextlib
 import gzip
 import hashlib
 import json
+import operator
 import sqlite3
 import struct
 from collections import defaultdict
@@ -303,7 +304,7 @@ class _PMTiles:
     def _reader(self) -> Iterator[Any]:
         from pmtiles.reader import MmapSource, Reader
 
-        with open(self.path, "rb") as file:
+        with self.path.open("rb") as file:
             yield Reader(MmapSource(file))
 
     async def tiles(self, zoom: int, xy: Iterable[XY], read: Read) -> dict[XY, bytes]:
@@ -394,7 +395,7 @@ class _MBTiles:
 async def _read_ranges(read: Read, ranges: dict[T, tuple[int, int]]) -> dict[T, bytes]:
     """Read byte ranges (offset, length) by key, those close to each other at once."""
     spans: list[tuple[int, int, list[tuple[T, int, int]]]] = []
-    for key, (offset, length) in sorted(ranges.items(), key=lambda item: item[1]):
+    for key, (offset, length) in sorted(ranges.items(), key=operator.itemgetter(1)):
         if spans and offset - spans[-1][1] <= _GAP and offset + length - spans[-1][0] <= _MAX_READ:
             start, end, members = spans[-1]
             spans[-1] = (start, max(end, offset + length), members)

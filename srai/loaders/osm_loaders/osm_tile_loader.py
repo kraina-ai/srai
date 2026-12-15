@@ -259,7 +259,7 @@ class OSMTileLoader:
         unknown = self.vector_tiles.keys() - sources.keys()
         if unknown:
             raise ValueError(f"The style has no sources {sorted(unknown)}, only {sorted(sources)}")
-        stores = dict(self.vector_tiles)
+        stores = self.vector_tiles.copy()
         for name, source in sources.items():
             matches = [m for url in source.get("tiles", []) if (m := _VERSATILES_TILES.match(url))]
             if name not in stores and source.get("type") == "vector" and matches:
@@ -293,7 +293,7 @@ class OSMTileLoader:
             "maxzoom": tilejson["maxzoom"],
             "attribution": tilejson.get("attribution", ""),
         }
-        return {**style, "sources": {**style["sources"], name: source}}
+        return style | {"sources": style["sources"] | {name: source}}
 
 
 def _resolve_style(style: Union[str, dict[str, Any]]) -> Union[str, dict[str, Any]]:
@@ -330,7 +330,7 @@ def _with_symbols(style: dict[str, Any], symbols: Symbols) -> dict[str, Any]:
         ):
             icons = {key: value for key, value in layout.items() if not key.startswith("text-")}
             layers.append({**layer, "layout": icons})
-    return {**style, "layers": layers}
+    return style | {"layers": layers}
 
 
 def _limit_error(limit: str) -> ValueError:

@@ -97,7 +97,7 @@ def test_local_versatiles(tmp_path: Path) -> None:
     path.write_bytes(versatiles(TILES))
     tiles = VectorTiles(path, storage_path=tmp_path / "cache")
 
-    assert tiles.tilejson() == {**METADATA, "minzoom": 2, "maxzoom": 10}
+    assert tiles.tilejson() == METADATA | {"minzoom": 2, "maxzoom": 10}
     assert tiles.get_tiles(10, [(560, 341), (560, 342), (0, 0)]) == {
         (560, 341): TILES[(10, 560, 341)],
         (560, 342): TILES[(10, 560, 342)],
@@ -133,7 +133,7 @@ def test_remote_versatiles(tmp_path: Path, remote: list[str]) -> None:
 def test_local_files(tmp_path: Path, suffix: str) -> None:
     """Test if tiles of local MBTiles and PMTiles files are read."""
     path = tmp_path / f"osm{suffix}"
-    tilejson = {**METADATA, "minzoom": 9, "maxzoom": 10}
+    tilejson = METADATA | {"minzoom": 9, "maxzoom": 10}
     tiles = {key: value for key, value in TILES.items() if key[0] >= 9}
     if suffix == ".mbtiles":
         mbtiles = module._MBTiles(path, tilejson)
@@ -143,7 +143,7 @@ def test_local_files(tmp_path: Path, suffix: str) -> None:
         from pmtiles.tile import Compression, TileType, zxy_to_tileid
         from pmtiles.writer import Writer
 
-        with open(path, "wb") as file:
+        with path.open("wb") as file:
             writer = Writer(file)
             for key in sorted(tiles, key=lambda key: zxy_to_tileid(*key)):
                 writer.write_tile(zxy_to_tileid(*key), gzip.compress(tiles[key]))
