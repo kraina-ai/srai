@@ -6,7 +6,6 @@ This module contains administrative boundary regionalizer implementation.
 
 from collections.abc import Iterable
 from functools import cache
-from pathlib import Path
 from typing import Any, Optional, Union
 
 import geopandas as gpd
@@ -23,7 +22,6 @@ from srai._optional import import_optional_dependencies
 from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
 from srai.regionalizers import Regionalizer
 
-LAYERCAKE_BOUNDARIES_URL = "https://data.openstreetmap.us/layercake/boundaries.parquet"
 GEOBOUNDARIES_API_URL = "https://www.geoboundaries.org/api/current/gbOSM"
 # Bounding boxes are saved as 32-bit floats
 BBOX_TOLERANCE = 1e-4
@@ -67,7 +65,6 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         prioritize_english_name: bool = True,
         toposimplify: Union[bool, float] = True,
         remove_artefact_regions: bool = True,
-        download_directory: Union[str, Path] = "files",
     ) -> None:
         """
         Init AdministrativeBoundaryRegionalizer.
@@ -92,8 +89,6 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
                 than 1% of total self. Takes into consideration if provided query GeoDataFrame
                 contains points and then skips calculating area when intersects any point.
                 Defaults to True.
-            download_directory (Union[str, Path], optional): Directory where boundaries of
-                countries are saved. Defaults to "files".
 
         Raises:
             ValueError: If admin_level is outside available range (1-11). See [2] for list of
@@ -113,7 +108,6 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         self.clip_regions = clip_regions
         self.return_empty_region = return_empty_region
         self.remove_artefact_regions = remove_artefact_regions
-        self.download_directory = Path(download_directory)
 
         if isinstance(toposimplify, (int, float)) and toposimplify > 0:
             self.toposimplify = toposimplify
@@ -126,14 +120,14 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         """
         Regionalize a given GeoDataFrame.
 
-        Will find countries intersecting given geometries using bounding boxes from Layercake [1]
-        and country boundaries from gbOSM [2]. Then will query gbOSM GeoParquet files of these
-        countries using `duckdb` [3] library for administrative boundaries on a given admin_level
-        that intersect given geometries. Relations and named closed ways are used, without ways
-        covered by a relation.
+        Will query gbOSM [2] GeoParquet files of all countries on a given admin_level, extracted
+        from Layercake [1], using `duckdb` [3] library for administrative boundaries that intersect
+        given geometries. Files are skipped using bounding boxes in their statistics. Relations and
+        named closed ways are used, without ways covered by a relation.
 
-        A whole file of a country is downloaded, so the download can take a while for big
-        countries on detailed levels. Results aren't cached.
+        Geometries of a whole matching file are downloaded, so the download can take a while for
+        big countries on detailed levels. Results aren't cached. Territories missing from gbOSM
+        (e.g. Western Sahara) have no boundaries.
 
         If `prioritize_english_name` is set to `True`, method will try to extract the `name:en` tag
         first before resorting to the `name` tag. If boundary doesn't have a `name` tag, an `id`
@@ -217,10 +211,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
     def _load_regions(self, gdf_wgs84: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         """Load boundaries intersecting any of the geometries."""
         area = gdf_wgs84.geometry.union_all()
-        bounds = gdf_wgs84.total_bounds
-        boundaries = self._query_boundaries(
-            self._get_source_urls(area, bounds), bounds, self.admin_level
-        )
+        boundaries = self._query_boundaries(self._get_source_urls(), gdf_wgs84.total_bounds)
         # A boundary can be in files of multiple countries
         boundaries = boundaries.drop_duplicates(subset=["type", "id"])
         boundaries = boundaries.iloc[
@@ -252,84 +243,20 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             crs=WGS84_CRS,
         )
 
-    def _get_source_urls(self, area: BaseGeometry, bounds: Iterable[float]) -> list[str]:
-        """Find files with boundaries of the admin_level in countries intersecting the area."""
-        import duckdb
-
-        xmin, ymin, xmax, ymax = map(float, bounds)
-        # Only bounding boxes are read, without big geometries
-        query = f"""
-        SELECT 'relation/' || id, "ISO3166-1:alpha3"
-        FROM read_parquet('{LAYERCAKE_BOUNDARIES_URL}')
-        WHERE boundary = 'administrative'
-            AND admin_level = '2'
-            AND type = 'relation'
-            AND bbox.xmin <= {xmax + BBOX_TOLERANCE}
-            AND bbox.xmax >= {xmin - BBOX_TOLERANCE}
-            AND bbox.ymin <= {ymax + BBOX_TOLERANCE}
-            AND bbox.ymax >= {ymin - BBOX_TOLERANCE}
-        """
-        with duckdb.connect() as connection:
-            candidates = dict(connection.execute(query).fetchall())
-
-        # gbOSM is published later than Layercake, so a country can have a new relation id
-        countries = {
-            country["upstreamDatasetID"]: country
-            for country in _get_json(f"{GEOBOUNDARIES_API_URL}/ALL/ADM0/")
-            if country["upstreamDatasetID"] in candidates
-            or country["boundaryISO"] in candidates.values()
-        }
-        found_isos = {country["boundaryISO"] for country in countries.values()}
-        # ponytail: territories missing from gbOSM (e.g. Western Sahara) are read from Layercake
-        # by bounding box, which is slow. Find them by geometry, if it happens often.
-        urls = (
-            [LAYERCAKE_BOUNDARIES_URL]
-            if any(
-                osm_id not in countries and iso not in found_isos
-                for osm_id, iso in candidates.items()
-            )
-            else []
-        )
-        if not countries:
-            return urls
-
-        country_paths = {
-            country["sourceDownloadURL"]: self._download_country(country["sourceDownloadURL"])
-            for country in countries.values()
-        }
-        # Bounding boxes of countries with overseas territories cover most of the world
-        country_boundaries = self._query_boundaries(list(country_paths.values()), bounds, 2)
-        country_boundaries = country_boundaries.iloc[
-            country_boundaries.sindex.query(area, predicate="intersects")
-        ]
-
+    def _get_source_urls(self) -> list[str]:
+        """Find files with boundaries of the admin_level in all countries."""
         level = str(self.admin_level)
-        # Saved files of countries are reused for admin_level 2
-        return urls + [
-            country_paths.get(layer["sourceDownloadURL"], layer["sourceDownloadURL"])
-            for osm_id in sorted(
-                set(country_boundaries["type"] + "/" + country_boundaries["id"].astype(str))
-            )
-            for layer in _get_json(
-                f"{GEOBOUNDARIES_API_URL}/{countries[osm_id]['boundaryISO']}/ALL/"
-            )
+        # Files are pruned by bounding boxes in their statistics, geometries are read only from
+        # files with matching rows.
+        # ponytail: territories missing from gbOSM (e.g. Western Sahara) have no boundaries.
+        # Add Layercake for them, if they are needed.
+        return [
+            layer["sourceDownloadURL"]
+            for layer in _get_json(f"{GEOBOUNDARIES_API_URL}/ALL/ALL/")
             if level in layer["osmAdminLevel"].split(", ")
         ]
 
-    def _download_country(self, url: str) -> str:
-        """Download a file with a boundary of a country, unless it's already saved."""
-        # Paths contain an id of the snapshot, so files never change
-        path = self.download_directory / "geoboundaries" / url.split("/gbOSM/")[-1]
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = path.with_name(f"{path.name}.tmp")
-            tmp_path.write_bytes(_get(url).content)
-            tmp_path.replace(path)
-        return str(path)
-
-    def _query_boundaries(
-        self, urls: list[str], bounds: Iterable[float], admin_level: int
-    ) -> gpd.GeoDataFrame:
+    def _query_boundaries(self, urls: list[str], bounds: Iterable[float]) -> gpd.GeoDataFrame:
         """Download boundaries with bounding boxes intersecting given bounds."""
         import duckdb
 
@@ -344,7 +271,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             geometry
         FROM read_parquet($urls)
         WHERE boundary = 'administrative'
-            AND admin_level = '{admin_level}'
+            AND admin_level = '{self.admin_level}'
             AND (type = 'relation' OR len(name) > 0 OR len(map_extract(names, 'en')[1]) > 0)
             AND bbox.xmin <= {xmax + BBOX_TOLERANCE}
             AND bbox.xmax >= {xmin - BBOX_TOLERANCE}
@@ -442,7 +369,7 @@ def _get(url: str) -> requests.Response:
     return response
 
 
-# The list of countries is downloaded once per process
+# The list of files is downloaded once per process
 @cache
 def _get_json(url: str) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = _get(url).json()

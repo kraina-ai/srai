@@ -2,7 +2,6 @@
 
 from contextlib import nullcontext as does_not_raise
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Optional, Union
 
 import geopandas as gpd
@@ -75,7 +74,6 @@ def _boundary(
     names: Optional[dict[str, list[str]]] = None,
     boundary: str = "administrative",
     type: str = "relation",
-    iso: Optional[str] = None,
 ) -> dict[str, Any]:
     """Create a row with the schema of the Layercake boundaries."""
     return {
@@ -85,7 +83,7 @@ def _boundary(
         "admin_level": admin_level,
         "name": name,
         "names": list((names or {}).items()),
-        "ISO3166-1:alpha3": iso,
+        "ISO3166-1:alpha3": None,
         "bbox": dict(zip(("xmin", "ymin", "xmax", "ymax"), geometry.bounds)),
         "geometry": geometry.wkb,
     }
@@ -398,80 +396,20 @@ def test_distant_points(boundaries_path: Path) -> None:
     assert sorted(result_gdf.index) == ["East", "West"]
 
 
-@pytest.mark.parametrize(  # type: ignore
-    "inside_countries,uses_layercake",
-    [
-        ([(1, "AAA")], False),
-        # Relation replaced in Layercake after the gbOSM snapshot
-        ([(11, "AAA")], False),
-        # Territory missing from gbOSM
-        ([(1, "AAA"), (9, None)], True),
-    ],
-)
-def test_source_urls(
-    inside_countries: list[tuple[int, Optional[str]]],
-    uses_layercake: bool,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test if files are selected for countries intersecting the area, not their bounding boxes."""
-    layercake_path = tmp_path / "layercake.parquet"
-    overseas = box(10, 10, 11, 11).union(box(-10, -10, -9, -9))
-    _save_boundaries(
-        layercake_path,
-        *(_boundary(id, box(0, 0, 1, 1), admin_level="2", iso=iso) for id, iso in inside_countries),
-        _boundary(2, overseas, admin_level="2", iso="BBB"),
-        _boundary(3, box(5, 5, 6, 6), admin_level="2"),
-        _boundary(4, box(0, 0, 1, 1), admin_level="4"),
-    )
-    monkeypatch.setattr(abr_module, "LAYERCAKE_BOUNDARIES_URL", str(layercake_path))
-
-    countries = {
-        "https://gb/gbOSM/AAA/ADM0/aaa.parquet": _boundary(1, box(0, 0, 1, 1), admin_level="2"),
-        "https://gb/gbOSM/BBB/ADM0/bbb.parquet": _boundary(2, overseas, admin_level="2"),
-    }
-    downloaded = []
-
-    def get(url: str) -> Any:
-        downloaded.append(url)
-        path = tmp_path / "server.parquet"
-        _save_boundaries(path, countries[url])
-        return SimpleNamespace(content=path.read_bytes())
-
-    def get_json(url: str) -> list[dict[str, Any]]:
-        if url.endswith("/ALL/ADM0/"):
-            return [
-                {"upstreamDatasetID": "relation/1", "boundaryISO": "AAA", "sourceDownloadURL": url}
-                if "AAA" in url
-                else {
-                    "upstreamDatasetID": "relation/2",
-                    "boundaryISO": "BBB",
-                    "sourceDownloadURL": url,
-                }
-                for url in countries
-            ]
-        assert url.endswith("/AAA/ALL/")
-        return [
-            {"osmAdminLevel": "2", "sourceDownloadURL": "https://gb/gbOSM/AAA/ADM0/aaa.parquet"},
+def test_source_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if files of all countries with the admin_level are selected."""
+    monkeypatch.setattr(
+        abr_module,
+        "_get_json",
+        lambda _: [
+            {"osmAdminLevel": "2", "sourceDownloadURL": "aaa-2"},
             {"osmAdminLevel": "4, 6", "sourceDownloadURL": "aaa-4-6"},
-            {"osmAdminLevel": "unrecorded", "sourceDownloadURL": "aaa-unknown"},
-        ]
-
-    monkeypatch.setattr(abr_module, "_get", get)
-    monkeypatch.setattr(abr_module, "_get_json", get_json)
-    area = box(0.2, 0.2, 0.8, 0.8)
-    layercake_urls = [str(layercake_path)] * uses_layercake
-    cache = tmp_path / "cache"
-    assert AdministrativeBoundaryRegionalizer(4, download_directory=cache)._get_source_urls(
-        area, area.bounds
-    ) == [*layercake_urls, "aaa-4-6"]
-    assert len(downloaded) == 2
-
-    # Saved boundaries of countries are reused, also as files of admin_level 2
-    assert AdministrativeBoundaryRegionalizer(2, download_directory=cache)._get_source_urls(
-        area, area.bounds
-    ) == [*layercake_urls, str(cache / "geoboundaries" / "AAA" / "ADM0" / "aaa.parquet")]
-    assert len(downloaded) == 2
+            {"osmAdminLevel": "4", "sourceDownloadURL": "bbb-4"},
+            {"osmAdminLevel": "14", "sourceDownloadURL": "bbb-14"},
+            {"osmAdminLevel": "unrecorded", "sourceDownloadURL": "bbb-unknown"},
+        ],
+    )
+    assert AdministrativeBoundaryRegionalizer(4)._get_source_urls() == ["aaa-4-6", "bbb-4"]
 
 
 def test_boundary_in_multiple_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
