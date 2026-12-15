@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Installation of image libraries in the documentation workflows on new GitHub runners
 - GTFS feeds in the example notebook and README downloaded from the Mobility Database instead of the closed TransitFeeds
-- Retried network errors of Overpass requests in the `OSMOnlineLoader` and `OSMWayLoader` (up to 5 retries with an exponential backoff); error responses are no longer returned as empty data by the `OSMWayLoader`
+- Retried network errors of Overpass and Nominatim requests in the `OSMOnlineLoader`, `OSMWayLoader` and `geocode_to_region_gdf` (up to 5 retries with an exponential backoff); error responses are no longer returned as empty data by the `OSMWayLoader`
 
 ## [0.10.2] - 2025-11-04
 
