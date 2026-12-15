@@ -5,6 +5,7 @@ from typing import Any, Union
 import geopandas as gpd
 
 from srai._optional import import_optional_dependencies
+from srai._osmnx import retry_osmnx_request
 from srai.constants import REGIONS_INDEX
 
 
@@ -15,7 +16,8 @@ def geocode_to_region_gdf(
     Geocode a query to the `regions_gdf` unified format.
 
     This functions is a wrapper around the `ox.geocode_to_gdf`[1] function from the `osmnx` library.
-    For parameters description look into the source documentation.
+    For parameters description look into the source documentation. Network errors are retried
+    with an exponential backoff.
 
     Args:
         query (Union[str, List[str], Dict[str, Any]]): Query string(s) or structured dict(s)
@@ -60,7 +62,9 @@ def geocode_to_region_gdf(
 
     import osmnx as ox
 
-    geocoded_gdf = ox.geocode_to_gdf(query=query, by_osmid=by_osmid, which_result=None)
+    geocoded_gdf = retry_osmnx_request(
+        lambda: ox.geocode_to_gdf(query=query, by_osmid=by_osmid, which_result=None)
+    )
     regions_gdf = (
         geocoded_gdf[["display_name", "geometry"]]
         .rename(columns={"display_name": REGIONS_INDEX})
