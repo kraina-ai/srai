@@ -8,6 +8,7 @@ from ._typing import (
 from .base_osm_groups import BASE_OSM_GROUPS_FILTER
 from .geofabrik import GEOFABRIK_LAYERS
 from .hex2vec import HEX2VEC_FILTER
+from .loc2vec import LOC2VEC_CHANNEL_GEOMETRY, LOC2VEC_CHANNELS
 from .popular import get_popular_tags
 
 __all__ = [
@@ -17,5 +18,7 @@ __all__ = [
     "BASE_OSM_GROUPS_FILTER",
     "GEOFABRIK_LAYERS",
     "HEX2VEC_FILTER",
+    "LOC2VEC_CHANNELS",
+    "LOC2VEC_CHANNEL_GEOMETRY",
     "get_popular_tags",
 ]
