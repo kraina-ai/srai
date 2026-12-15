@@ -10,7 +10,7 @@ library and mapped to WGS84 polygons:
 - a region crossing the antimeridian is split into a MultiPolygon at -180 and 180 degrees.
 """
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Sequence
 from typing import Optional, TypeAlias, Union
 
 import geopandas as gpd
@@ -44,7 +44,7 @@ POLES = (np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0]))
 
 
 def generate_voronoi_regions(
-    seeds: Union[gpd.GeoDataFrame, list[Point]],
+    seeds: list[Point],
     max_meters_between_points: int = 10_000,
 ) -> list[Union[Polygon, MultiPolygon]]:
     """
@@ -54,9 +54,8 @@ def generate_voronoi_regions(
     library.
 
     Args:
-        seeds (Union[gpd.GeoDataFrame, List[Point]]): Seeds used for generating regions.
-            If list, the points are expected to be in WGS84 coordinates (lon, lat).
-            Otherwise, a GeoDataFrame will be transformed into WGS84.
+        seeds (List[Point]): Seeds used for generating regions, in WGS84 coordinates (lon, lat).
+            A GeoDataFrame can be turned into them with `_parse_geodataframe_seeds`.
         max_meters_between_points (int, optional): Maximal distance in meters between two
             consecutive points on an edge of a resulting polygon. Higher number results in lower
             resolution of a polygon. Edges close to seeds get more points where needed, so that
@@ -73,11 +72,7 @@ def generate_voronoi_regions(
         ValueError: If seeds lie on a single great circle or are clustered too tightly.
         ValueError: If max_meters_between_points isn't positive.
     """
-    if isinstance(seeds, gpd.GeoDataFrame):
-        seeds, region_ids = _parse_geodataframe_seeds(seeds)
-    else:
-        region_ids = list(range(len(seeds)))
-
+    region_ids = list(range(len(seeds)))
     if max_meters_between_points <= 0:
         raise ValueError("max_meters_between_points must be positive.")
 
@@ -171,7 +166,7 @@ def _parse_geodataframe_seeds(
     return list(centroids[has_seed]), list(seeds_wgs84.index[has_seed])
 
 
-def _validate_seeds(seeds: list[Point], region_ids: list[Hashable]) -> FloatArray:
+def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> FloatArray:
     """Check seeds and return their positions on a unit sphere."""
     if len(seeds) < 4:
         raise ValueError("Minimum 4 seeds are required.")

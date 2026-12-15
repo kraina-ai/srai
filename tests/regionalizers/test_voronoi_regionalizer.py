@@ -15,6 +15,7 @@ from srai.neighbourhoods import AdjacencyNeighbourhood
 from srai.regionalizers import VoronoiRegionalizer
 from srai.regionalizers._spherical_voronoi import (
     EARTH_RADIUS_METERS,
+    _antimeridian_crossing_latitude,
     _lonlat_to_xyz,
     _xyz_to_lonlat,
     generate_voronoi_regions,
@@ -247,6 +248,24 @@ def test_close_seeds_special_positions(close_seeds: list[Point], earth_bbox: Pol
     seeds = [*close_seeds, Point(-60, -30), Point(100, -20), Point(160, 70)]
     result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
     assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "segment,expected_latitude",
+    [
+        ((179.0, 10.0, -179.0, 20.0), 15.0),
+        ((179.5, -40.0, -178.5, -80.0), -50.0),
+        ((180.0, 10.0, -180.0, 20.0), 10.0),
+    ],
+)
+def test_antimeridian_crossing_latitude(
+    segment: tuple[float, float, float, float], expected_latitude: float
+) -> None:
+    """Test checks if neighbouring regions cut their shared edge at the same latitude."""
+    lon_a, lat_a, lon_b, lat_b = segment
+    forward = _antimeridian_crossing_latitude(lon_a, lat_a, lon_b, lat_b)
+    assert forward == _antimeridian_crossing_latitude(lon_b, lat_b, lon_a, lat_a)
+    assert forward == pytest.approx(expected_latitude)
 
 
 def test_neighbours_share_boundaries() -> None:
