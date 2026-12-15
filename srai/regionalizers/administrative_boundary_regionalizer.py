@@ -238,13 +238,13 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         )
 
     def _get_source_urls(self, area: BaseGeometry, bounds: Iterable[float]) -> list[str]:
-        """Find gbOSM files of the admin_level in countries intersecting the area."""
+        """Find files with boundaries of the admin_level in countries intersecting the area."""
         import duckdb
 
         xmin, ymin, xmax, ymax = map(float, bounds)
         # Only bounding boxes are read, without big geometries
         query = f"""
-        SELECT 'relation/' || id
+        SELECT 'relation/' || id, "ISO3166-1:alpha3"
         FROM read_parquet('{LAYERCAKE_BOUNDARIES_URL}')
         WHERE boundary = 'administrative'
             AND admin_level = '2'
@@ -255,16 +255,30 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             AND bbox.ymax >= {ymin - BBOX_TOLERANCE}
         """
         with duckdb.connect() as connection:
-            candidate_ids = {row[0] for row in connection.execute(query).fetchall()}
+            candidates = dict(connection.execute(query).fetchall())
 
-        # Bounding boxes of countries with overseas territories cover most of the world
+        # gbOSM is published later than Layercake, so a country can have a new relation id
         countries = {
             country["upstreamDatasetID"]: country
             for country in _get_json(f"{GEOBOUNDARIES_API_URL}/ALL/ADM0/")
-            if country["upstreamDatasetID"] in candidate_ids
+            if country["upstreamDatasetID"] in candidates
+            or country["boundaryISO"] in candidates.values()
         }
+        found_isos = {country["boundaryISO"] for country in countries.values()}
+        # ponytail: territories missing from gbOSM (e.g. Western Sahara) are read from Layercake
+        # by bounding box, which is slow. Find them by geometry, if it happens often.
+        urls = (
+            [LAYERCAKE_BOUNDARIES_URL]
+            if any(
+                osm_id not in countries and iso not in found_isos
+                for osm_id, iso in candidates.items()
+            )
+            else []
+        )
         if not countries:
-            return []
+            return urls
+
+        # Bounding boxes of countries with overseas territories cover most of the world
         country_boundaries = self._query_boundaries(
             [country["sourceDownloadURL"] for country in countries.values()], bounds, 2
         )
@@ -273,7 +287,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         ]
 
         level = str(self.admin_level)
-        return [
+        return urls + [
             layer["sourceDownloadURL"]
             for osm_id in sorted(
                 set(country_boundaries["type"] + "/" + country_boundaries["id"].astype(str))

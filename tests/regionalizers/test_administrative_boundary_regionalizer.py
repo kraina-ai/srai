@@ -74,6 +74,7 @@ def _boundary(
     names: Optional[dict[str, list[str]]] = None,
     boundary: str = "administrative",
     type: str = "relation",
+    iso: Optional[str] = None,
 ) -> dict[str, Any]:
     """Create a row with the schema of the Layercake boundaries."""
     return {
@@ -83,6 +84,7 @@ def _boundary(
         "admin_level": admin_level,
         "name": name,
         "names": list((names or {}).items()),
+        "ISO3166-1:alpha3": iso,
         "bbox": dict(zip(("xmin", "ymin", "xmax", "ymax"), geometry.bounds)),
         "geometry": geometry.wkb,
     }
@@ -111,6 +113,7 @@ def _save_boundaries(path: Path, *boundaries: dict[str, Any]) -> None:
             "admin_level": pa.string(),
             "name": pa.list_(pa.string()),
             "names": pa.map_(pa.string(), pa.list_(pa.string())),
+            "ISO3166-1:alpha3": pa.string(),
             "bbox": pa.struct({k: pa.float32() for k in ("xmin", "ymin", "xmax", "ymax")}),
             "geometry": pa.binary(),
         }
@@ -394,7 +397,22 @@ def test_distant_points(boundaries_path: Path) -> None:
     assert sorted(result_gdf.index) == ["East", "West"]
 
 
-def test_source_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(  # type: ignore
+    "inside_countries,uses_layercake",
+    [
+        ([(1, "AAA")], False),
+        # Relation replaced in Layercake after the gbOSM snapshot
+        ([(11, "AAA")], False),
+        # Territory missing from gbOSM
+        ([(1, "AAA"), (9, None)], True),
+    ],
+)
+def test_source_urls(
+    inside_countries: list[tuple[int, Optional[str]]],
+    uses_layercake: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test if files are selected for countries intersecting the area, not their bounding boxes."""
     layercake_path, inside_path, overseas_path = (
         tmp_path / f"{name}.parquet" for name in ("layercake", "inside", "overseas")
@@ -402,8 +420,8 @@ def test_source_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     overseas = box(10, 10, 11, 11).union(box(-10, -10, -9, -9))
     _save_boundaries(
         layercake_path,
-        _boundary(1, box(0, 0, 1, 1), admin_level="2"),
-        _boundary(2, overseas, admin_level="2"),
+        *(_boundary(id, box(0, 0, 1, 1), admin_level="2", iso=iso) for id, iso in inside_countries),
+        _boundary(2, overseas, admin_level="2", iso="BBB"),
         _boundary(3, box(5, 5, 6, 6), admin_level="2"),
         _boundary(4, box(0, 0, 1, 1), admin_level="4"),
     )
@@ -436,7 +454,18 @@ def test_source_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     area = box(0.2, 0.2, 0.8, 0.8)
     assert AdministrativeBoundaryRegionalizer(admin_level=4)._get_source_urls(
         area, area.bounds
-    ) == ["aaa-4-6"]
+    ) == [str(layercake_path)] * uses_layercake + ["aaa-4-6"]
+
+
+def test_boundary_in_multiple_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if a boundary read from multiple files is returned once."""
+    paths = [tmp_path / "a.parquet", tmp_path / "b.parquet"]
+    for path in paths:
+        _save_boundaries(path, _boundary(1, box(0, 0, 1, 1), name=["Same"]))
+    monkeypatch.setattr(
+        AdministrativeBoundaryRegionalizer, "_get_source_urls", lambda *_: list(map(str, paths))
+    )
+    assert _transform(box(0.2, 0.2, 0.8, 0.8)).index.tolist() == ["Same"]
 
 
 def test_real_data() -> None:
