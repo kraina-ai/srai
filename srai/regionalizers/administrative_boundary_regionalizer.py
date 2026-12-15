@@ -5,6 +5,8 @@ This module contains administrative boundary regionalizer implementation.
 """
 
 from collections.abc import Iterable
+from functools import cache
+from pathlib import Path
 from typing import Any, Optional, Union
 
 import geopandas as gpd
@@ -15,6 +17,7 @@ from shapely import from_wkb
 from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.validation import make_valid
+from urllib3.util import Retry
 
 from srai._optional import import_optional_dependencies
 from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
@@ -24,6 +27,14 @@ LAYERCAKE_BOUNDARIES_URL = "https://data.openstreetmap.us/layercake/boundaries.p
 GEOBOUNDARIES_API_URL = "https://www.geoboundaries.org/api/current/gbOSM"
 # Bounding boxes are saved as 32-bit floats
 BBOX_TOLERANCE = 1e-4
+
+_session = requests.Session()
+_session.mount(
+    "https://",
+    requests.adapters.HTTPAdapter(
+        max_retries=Retry(total=5, backoff_factor=1, status_forcelist=(429, 500, 502, 503, 504))
+    ),
+)
 
 
 class AdministrativeBoundaryRegionalizer(Regionalizer):
@@ -56,6 +67,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         prioritize_english_name: bool = True,
         toposimplify: Union[bool, float] = True,
         remove_artefact_regions: bool = True,
+        download_directory: Union[str, Path] = "files",
     ) -> None:
         """
         Init AdministrativeBoundaryRegionalizer.
@@ -80,6 +92,8 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
                 than 1% of total self. Takes into consideration if provided query GeoDataFrame
                 contains points and then skips calculating area when intersects any point.
                 Defaults to True.
+            download_directory (Union[str, Path], optional): Directory where boundaries of
+                countries are saved. Defaults to "files".
 
         Raises:
             ValueError: If admin_level is outside available range (1-11). See [2] for list of
@@ -99,6 +113,7 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         self.clip_regions = clip_regions
         self.return_empty_region = return_empty_region
         self.remove_artefact_regions = remove_artefact_regions
+        self.download_directory = Path(download_directory)
 
         if isinstance(toposimplify, (int, float)) and toposimplify > 0:
             self.toposimplify = toposimplify
@@ -278,17 +293,20 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         if not countries:
             return urls
 
+        country_paths = {
+            country["sourceDownloadURL"]: self._download_country(country["sourceDownloadURL"])
+            for country in countries.values()
+        }
         # Bounding boxes of countries with overseas territories cover most of the world
-        country_boundaries = self._query_boundaries(
-            [country["sourceDownloadURL"] for country in countries.values()], bounds, 2
-        )
+        country_boundaries = self._query_boundaries(list(country_paths.values()), bounds, 2)
         country_boundaries = country_boundaries.iloc[
             country_boundaries.sindex.query(area, predicate="intersects")
         ]
 
         level = str(self.admin_level)
+        # Saved files of countries are reused for admin_level 2
         return urls + [
-            layer["sourceDownloadURL"]
+            country_paths.get(layer["sourceDownloadURL"], layer["sourceDownloadURL"])
             for osm_id in sorted(
                 set(country_boundaries["type"] + "/" + country_boundaries["id"].astype(str))
             )
@@ -297,6 +315,17 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             )
             if level in layer["osmAdminLevel"].split(", ")
         ]
+
+    def _download_country(self, url: str) -> str:
+        """Download a file with a boundary of a country, unless it's already saved."""
+        # Paths contain an id of the snapshot, so files never change
+        path = self.download_directory / "geoboundaries" / url.split("/gbOSM/")[-1]
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = path.with_name(f"{path.name}.tmp")
+            tmp_path.write_bytes(_get(url).content)
+            tmp_path.replace(path)
+        return str(path)
 
     def _query_boundaries(
         self, urls: list[str], bounds: Iterable[float], admin_level: int
@@ -407,8 +436,14 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
         return clip_area / full_area
 
 
-def _get_json(url: str) -> list[dict[str, Any]]:
-    response = requests.get(url, timeout=60)
+def _get(url: str) -> requests.Response:
+    response = _session.get(url, timeout=60)
     response.raise_for_status()
-    result: list[dict[str, Any]] = response.json()
+    return response
+
+
+# The list of countries is downloaded once per process
+@cache
+def _get_json(url: str) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = _get(url).json()
     return result
