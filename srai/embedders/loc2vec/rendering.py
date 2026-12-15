@@ -126,6 +126,11 @@ def build_vector_tiles(
     import_optional_dependencies(dependency_group="osm", modules=["duckdb"])
     import duckdb
 
+    if tuple(map(int, duckdb.__version__.split(".")[:2])) < (1, 4):
+        raise ImportError(
+            "Vector tiles are written with ST_AsMVT of DuckDB's spatial extension, which requires"
+            f" duckdb>=1.4.0 (installed: {duckdb.__version__})."
+        )
     layers = _layers(channel_geometry)
     mbtiles_path = Path(mbtiles_path)
     connection = duckdb.connect()
@@ -227,6 +232,23 @@ def build_vector_tiles(
     return mbtiles_path
 
 
+def view_zooms(latitudes: np.ndarray, meters_per_pixel: Union[float, np.ndarray]) -> np.ndarray:
+    """
+    Calculate zooms of views of a ground resolution, which grow towards the equator.
+
+    Args:
+        latitudes (np.ndarray): Latitudes of centers of views.
+        meters_per_pixel (Union[float, np.ndarray]): Ground resolution of all views or of each.
+
+    Returns:
+        np.ndarray: Zooms of MapLibre, whose world is 512 * 2**zoom pixels wide. Vector tiles of
+            a view must have at most its zoom, rounded down.
+    """
+    circumference = 2 * _HALF_WORLD * np.cos(np.radians(latitudes))
+    zooms: np.ndarray = np.log2(circumference / (512 * np.asarray(meters_per_pixel)))
+    return zooms
+
+
 def render_tiles(
     mbtiles_path: Union[str, Path],
     centers: np.ndarray,
@@ -237,7 +259,7 @@ def render_tiles(
     line_widths: Optional[dict[str, float]] = None,
     dot_radius: float = DOT_RADIUS,
     pixel_encoding: PixelEncoding = "uint8",
-    out: Optional[np.ndarray] = None,
+    out: Union[np.ndarray, str, Path, None] = None,
     processes: Optional[int] = None,
 ) -> np.ndarray:
     """
@@ -270,7 +292,8 @@ def render_tiles(
         pixel_encoding (PixelEncoding, optional): `uint8`: a byte per pixel. `bits`: a bit per
             pixel, set where the byte would be 128 or more, packed along rows as by
             `np.packbits`. Defaults to "uint8".
-        out (Optional[np.ndarray], optional): Array to fill, for example a `np.memmap`.
+        out (Union[np.ndarray, str, Path, None], optional): Array to fill, or path of a `.npy`
+            file to write and return memory-mapped, which keeps tiles out of memory.
             Defaults to None: a new array in memory.
         processes (Optional[int], optional): Number of processes. With 1, tiles are rendered in
             this process. Defaults to None: the number of CPUs, or fewer for few tiles.
@@ -289,20 +312,22 @@ def render_tiles(
     count = len(centers)
     bits = pixel_encoding == "bits"
     shape = (count, len(channel_geometry), tile_size, tile_size // 8 if bits else tile_size)
-    if out is None:
-        out = np.empty(shape, dtype=np.uint8)
-    elif out.shape != shape:
-        raise ValueError(f"out must have shape {shape}, not {out.shape}.")
+    tiles: np.ndarray
+    if isinstance(out, np.ndarray):
+        tiles = out
+    elif out is None or count == 0:  # an empty file cannot be memory-mapped
+        tiles = np.empty(shape, dtype=np.uint8)
+    else:
+        tiles = np.lib.format.open_memmap(out, mode="w+", dtype=np.uint8, shape=shape)
+    if tiles.shape != shape:
+        raise ValueError(f"out must have shape {shape}, not {tiles.shape}.")
     if count == 0:
-        return out
+        return tiles
 
     archive = _MBTiles(Path(mbtiles_path))
     min_zoom, max_zoom = archive.tilejson["minzoom"], archive.tilejson["maxzoom"]
     longitudes, latitudes = centers[:, 0], centers[:, 1]
-    # MapLibre's world is 512 * 2**zoom pixels wide: this zoom keeps meters per pixel fixed.
-    zooms = np.log2(
-        2 * _HALF_WORLD * np.cos(np.radians(latitudes)) / (512 * np.asarray(meters_per_pixel))
-    )
+    zooms = view_zooms(latitudes, meters_per_pixel)
     if zooms.min() < min_zoom:
         raise ValueError(
             f"A tile needs vector tiles of zoom {int(np.floor(zooms.min()))}, the file starts at"
@@ -331,14 +356,14 @@ def render_tiles(
     with tqdm(total=count, desc="Rendering tiles", disable=FORCE_TERMINAL) as progress:
         if processes <= 1:
             for number, chunk in enumerate(chunks):
-                out[chunk] = _run(_render(*task(number)))
+                tiles[chunk] = _run(_render(*task(number)))
                 progress.update(len(chunk))
-            return out
+            return tiles
 
         def collect(futures: set["Future[tuple[np.ndarray, np.ndarray]]"]) -> None:
             for future in futures:
-                chunk, tiles = future.result()
-                out[chunk] = tiles
+                chunk, rendered = future.result()
+                tiles[chunk] = rendered
                 progress.update(len(chunk))
 
         with ProcessPoolExecutor(processes, mp_context=get_context("spawn")) as pool:
@@ -349,7 +374,7 @@ def render_tiles(
                     collect(done)
                 pending.add(pool.submit(_render_chunk, chunk, *task(number)))
             collect(pending)
-    return out
+    return tiles
 
 
 def positive_views(

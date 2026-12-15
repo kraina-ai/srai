@@ -143,7 +143,9 @@ def test_render_training_tiles(mbtiles_path: Path, tmp_path: Path) -> None:
 
     # The files hold what was returned.
     np.testing.assert_array_equal(np.load(tmp_path / "anchors.npy"), anchors)
-    np.testing.assert_array_equal(np.load(tmp_path / "positives.npy"), positives)
+    np.testing.assert_array_equal(
+        np.load(tmp_path / "positives.npy").reshape(positives.shape), positives
+    )
 
     # Positives show the same place from elsewhere: something of it, never the same picture.
     for location in range(2):

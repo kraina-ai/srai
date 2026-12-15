@@ -138,6 +138,10 @@ def test_render_tiles_views(mbtiles_path: Path, features_path: Path, tmp_path: P
     assert render_tiles(mbtiles_path, np.array([CENTER]), out=out) is out
     np.testing.assert_array_equal(out[0], north_up)
 
+    in_file = render_tiles(mbtiles_path, np.array([CENTER]), out=tmp_path / "tiles.npy")
+    assert isinstance(in_file, np.memmap)
+    np.testing.assert_array_equal(np.load(tmp_path / "tiles.npy")[0], north_up)
+
 
 @requires_renderer  # type: ignore
 def test_render_tiles_wrong_input(mbtiles_path: Path, tmp_path: Path) -> None:

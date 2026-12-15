@@ -14,13 +14,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 import numpy as np
 
 from srai._optional import import_optional_dependencies
-from srai.embedders.loc2vec.rendering import (
-    TILE_SIZE,
-    PixelEncoding,
-    positive_views,
-    render_tiles,
-)
-from srai.loaders.osm_loaders.filters import LOC2VEC_CHANNEL_GEOMETRY
+from srai.embedders.loc2vec.rendering import PixelEncoding, positive_views, render_tiles
 
 if TYPE_CHECKING:  # pragma: no cover
     import torch
@@ -86,9 +80,10 @@ def render_training_tiles(
     Render an anchor of every location and positives of training locations into files.
 
     As in Loc2Vec, positives are rendered once, before training: the map is shifted and rotated
-    before it is rasterized. Tiles are written to `anchors.npy` and `positives.npy` and stay on
-    disk: the returned arrays are memory-mapped. A location takes 24 KiB per tile of 12 channels
-    as `bits` (0.5 MB with 20 positives) and 8 times as much as `uint8`.
+    before it is rasterized. Tiles are written to `anchors.npy` and `positives.npy` (positives of
+    all locations in a row) and stay on disk: the returned arrays are memory-mapped. A location
+    takes 24 KiB per tile of 12 channels as `bits` (0.5 MB with 20 positives) and 8 times as much
+    as `uint8`.
 
     Args:
         mbtiles_path (Union[str, Path]): MBTiles file made by `build_vector_tiles`.
@@ -117,51 +112,29 @@ def render_training_tiles(
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     centers = np.asarray(centers, dtype=np.float64).reshape(-1, 2)
-    pixel_encoding = render_arguments.get("pixel_encoding", "uint8")
-    meters_per_pixel = render_arguments.pop("meters_per_pixel", None)
-    resolution = {} if meters_per_pixel is None else {"meters_per_pixel": meters_per_pixel}
-    size = render_arguments.get("tile_size", TILE_SIZE)
-    tile = (
-        len(render_arguments.get("channel_geometry", LOC2VEC_CHANNEL_GEOMETRY)),
-        size,
-        size // 8 if pixel_encoding == "bits" else size,
-    )
+    anchors = render_tiles(mbtiles_path, centers, out=directory / "anchors.npy", **render_arguments)
 
-    anchors = np.lib.format.open_memmap(
-        directory / "anchors.npy", "w+", np.uint8, (len(centers), *tile)
-    )
-    render_tiles(mbtiles_path, centers, out=anchors, **resolution, **render_arguments)
-
-    occupancy = tile_occupancy(anchors, pixel_encoding)
+    occupancy = tile_occupancy(anchors, render_arguments.get("pixel_encoding", "uint8"))
     locations = np.arange(len(centers))
     if min_occupancy is not None:
         locations = locations[occupancy > min_occupancy]
-    if meters_per_pixel is not None and np.ndim(meters_per_pixel):
-        resolution = {
-            "meters_per_pixel": np.repeat(
-                np.asarray(meters_per_pixel)[locations], positives_per_location
-            )
-        }
+    if np.ndim(render_arguments.get("meters_per_pixel", 0)):  # a resolution of each location
+        render_arguments["meters_per_pixel"] = np.repeat(
+            np.asarray(render_arguments["meters_per_pixel"])[locations], positives_per_location
+        )
 
-    positives = np.lib.format.open_memmap(
-        directory / "positives.npy",
-        "w+",
-        np.uint8,
-        (len(locations), positives_per_location, *tile),
-    )
     views, bearings = positive_views(
         centers[locations], positives_per_location, max_shift_meters, seed
     )
-    # A view of the file with positives of all locations in a row.
-    render_tiles(
-        mbtiles_path,
-        views,
-        bearings,
-        out=positives.reshape(-1, *tile),
-        **resolution,
-        **render_arguments,
+    positives = render_tiles(
+        mbtiles_path, views, bearings, out=directory / "positives.npy", **render_arguments
     )
-    return anchors, positives, locations, occupancy
+    return (
+        anchors,
+        positives.reshape(len(locations), positives_per_location, *anchors.shape[1:]),
+        locations,
+        occupancy,
+    )
 
 
 class Loc2VecDataset(Dataset["torch.Tensor"]):  # type: ignore
