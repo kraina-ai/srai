@@ -5,15 +5,16 @@ jobs:
   run-tests:
     name: Run tests 🛠️ on multiple systems 🖥️ and Python 🐍 versions
     runs-on: ${{ matrix.os }}
+    # Fail a hung job instead of blocking for the default 6h
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         include:
-          # Disable macos for now - stuck indefinitely
-          # - os: macos-latest
-          #   python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
           - os: windows-latest
             python-version: "3.13"
     env:
@@ -30,7 +31,6 @@ jobs:
         name: Setup PDM (Python ${{ matrix.python-version }})
         with:
           python-version: ${{ matrix.python-version }}
-          architecture: x64
           enable-pep582: true
           cache: false
       - name: Install dependencies
