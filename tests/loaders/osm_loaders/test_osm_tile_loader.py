@@ -162,6 +162,11 @@ def test_symbols() -> None:
             "type": "symbol",
             "layout": {"icon-image": "road", "text-field": "{ref}", "icon-text-fit": "both"},
         },
+        {
+            "id": "rail",
+            "type": "symbol",
+            "layout": {"icon-image": "rail", "text-field": "{name}", "icon-text-fit": "none"},
+        },
     ]
     style = {"version": 8, "sources": {}, "layers": layers}
 
@@ -170,8 +175,9 @@ def test_symbols() -> None:
         "background"
     ]
     icons = module._with_symbols(style, "icons")["layers"]
-    assert [layer["id"] for layer in icons] == ["background", "arrow", "poi"]
+    assert [layer["id"] for layer in icons] == ["background", "arrow", "poi", "rail"]
     assert icons[2]["layout"] == {"icon-image": "bus"}
+    assert icons[3]["layout"] == {"icon-image": "rail", "icon-text-fit": "none"}
 
 
 def _varint(value: int) -> bytes:
@@ -223,9 +229,15 @@ def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     loader = OSMTileLoader(zoom=ZOOM, style=style, vector_tiles={"osm": VectorTiles(mbtiles.path)})
 
     assert _colors(loader.get_tile_by_x_y(560, 341)) == {(0, 0, 255)}
-    with pytest.raises(ValueError, match="no sources"):
+    with pytest.raises(ValueError, match="no vector sources"):
         OSMTileLoader(
             zoom=ZOOM, style=style, vector_tiles={"water": VectorTiles(mbtiles.path)}
+        ).get_tile_by_x_y(560, 341)
+    with pytest.raises(ValueError, match="no vector sources"):
+        OSMTileLoader(
+            zoom=ZOOM,
+            style="https://tiles.test/{z}/{x}/{y}.png",
+            vector_tiles={"tiles": VectorTiles(mbtiles.path)},
         ).get_tile_by_x_y(560, 341)
 
 

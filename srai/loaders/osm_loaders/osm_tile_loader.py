@@ -256,9 +256,12 @@ class OSMTileLoader:
     def _stores(self, style: dict[str, Any]) -> dict[str, VectorTiles]:
         """Return the VectorTiles of the vector sources of `style`: given, or VersaTiles'."""
         sources = style.get("sources", {})
-        unknown = self.vector_tiles.keys() - sources.keys()
+        vector = {name for name, source in sources.items() if source.get("type") == "vector"}
+        unknown = self.vector_tiles.keys() - vector
         if unknown:
-            raise ValueError(f"The style has no sources {sorted(unknown)}, only {sorted(sources)}")
+            raise ValueError(
+                f"The style has no vector sources {sorted(unknown)}, only {sorted(vector)}"
+            )
         stores = self.vector_tiles.copy()
         for name, source in sources.items():
             matches = [m for url in source.get("tiles", []) if (m := _VERSATILES_TILES.match(url))]
@@ -325,7 +328,7 @@ def _with_symbols(style: dict[str, Any], symbols: Symbols) -> dict[str, Any]:
         elif (
             symbols == "icons"
             and "icon-image" in layout
-            and "icon-text-fit" not in layout
+            and layout.get("icon-text-fit", "none") == "none"
             and layout.get("symbol-placement", "point") == "point"
         ):
             icons = {key: value for key, value in layout.items() if not key.startswith("text-")}

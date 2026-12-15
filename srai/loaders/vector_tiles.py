@@ -8,15 +8,19 @@ HTTP range requests and kept in a local MBTiles file, so each is downloaded once
 
 import asyncio
 import contextlib
+import email.utils
 import gzip
 import hashlib
 import json
 import operator
+import os
 import sqlite3
 import struct
+import tempfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union
 from urllib.parse import urlparse
@@ -131,6 +135,8 @@ class VectorTiles:
 
         async def download(read: Read) -> Path:
             tilejson = await self._tilejson(read)
+            if self._cache is None:  # a local archive, with all of its tiles
+                return Path(self.source)
             top = min(tilejson["maxzoom"] if max_zoom is None else max_zoom, tilejson["maxzoom"])
             bottom = max(tilejson["minzoom"] if min_zoom is None else min_zoom, tilejson["minzoom"])
             tiles = SlippyMapRegionalizer(zoom=top).transform(area_gdf)
@@ -138,7 +144,7 @@ class VectorTiles:
                 shift = top - zoom
                 xy = {(x >> shift, y >> shift) for x, y in zip(tiles["x"], tiles["y"])}
                 await self._fetch(zoom, xy, read)
-            return self._cache.path if self._cache is not None else Path(self.source)
+            return self._cache.path
 
         return self._call(download)
 
@@ -158,33 +164,33 @@ class VectorTiles:
 
     def _call(self, function: Callable[[Read], Awaitable[T]]) -> T:
         async def call() -> T:
+            if not self.remote:
+                return await function(self._read(None))
             async with _client() as client:
                 return await function(self._read(client))
 
         return _run(call())
 
-    def _read(self, client: "httpx.AsyncClient") -> Read:
-        """Return the function reading bytes of the archive, with `client` if it is remote."""
-        if not self.remote:
-
-            async def read_file(offset: int, length: int) -> bytes:
-                with open(self.source, "rb") as file:
-                    file.seek(offset)
-                    return file.read(length)
-
-            return read_file
-
+    def _read(self, client: Optional["httpx.AsyncClient"]) -> Read:
+        """Return the function reading bytes of the archive: of the file, or with `client`."""
         semaphore = asyncio.Semaphore(_PARALLEL_REQUESTS)
 
-        async def read_url(offset: int, length: int) -> bytes:
-            async with semaphore:
-                headers = {"Range": f"bytes={offset}-{offset + length - 1}"}
-                data = await _request(client, self.source, headers)
+        async def read(offset: int, length: int) -> bytes:
+            data: Optional[bytes]
+            if not self.remote:
+                with open(self.source, "rb") as file:
+                    file.seek(offset)
+                    data = file.read(length)
+            else:
+                assert client is not None
+                async with semaphore:
+                    headers = {"Range": f"bytes={offset}-{offset + length - 1}"}
+                    data = await _request(client, self.source, headers)
             if data is None or len(data) != length:
                 raise RuntimeError(f"Could not read {length} bytes at {offset} of {self.source}")
             return data
 
-        return read_url
+        return read
 
     async def _tilejson(self, read: Read) -> dict[str, Any]:
         if self._archive is None:
@@ -225,7 +231,8 @@ class _VersaTiles:
     """A VersaTiles container, version 2 (https://github.com/versatiles-org/versatiles-spec)."""
 
     def __init__(self, header: bytes, tilejson: dict[str, Any], block_index: bytes) -> None:
-        self.key = hashlib.sha1(header).hexdigest()[:12]  # differs between versions
+        # differs between versions: the offsets of all blocks change with any tile
+        self.key = hashlib.sha1(header + block_index).hexdigest()[:12]
         self.precompression = header[15]
         self.tilejson = tilejson
         self.blocks: dict[tuple[int, int, int], list[int]] = {}
@@ -328,16 +335,26 @@ class _MBTiles:
                 "attribution": tilejson.get("attribution", ""),
                 "json": json.dumps({"vector_layers": tilejson.get("vector_layers", [])}),
             }
-            with self._connect() as connection:
-                connection.execute("CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT)")
-                connection.execute(
-                    "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER,"
-                    " tile_row INTEGER, tile_data BLOB,"
-                    " PRIMARY KEY (zoom_level, tile_column, tile_row))"
-                )
-                connection.executemany(
-                    "INSERT INTO metadata VALUES (?, ?)", [(k, str(v)) for k, v in metadata.items()]
-                )
+            # Made aside and linked in when complete, without replacing one made meanwhile.
+            descriptor, name = tempfile.mkstemp(suffix=".mbtiles", dir=path.parent)
+            os.close(descriptor)
+            temporary = Path(name)
+            try:
+                with self._connect(temporary) as connection:
+                    connection.execute("CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT)")
+                    connection.execute(
+                        "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER,"
+                        " tile_row INTEGER, tile_data BLOB,"
+                        " PRIMARY KEY (zoom_level, tile_column, tile_row))"
+                    )
+                    connection.executemany(
+                        "INSERT INTO metadata VALUES (?, ?)",
+                        [(k, str(v)) for k, v in metadata.items()],
+                    )
+                with contextlib.suppress(FileExistsError):
+                    path.hardlink_to(temporary)
+            finally:
+                temporary.unlink()
         if not path.exists():
             raise FileNotFoundError(path)
         with self._connect() as connection:
@@ -350,37 +367,35 @@ class _MBTiles:
         }
 
     @contextlib.contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path)
+    def _connect(self, path: Optional[Path] = None) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(path or self.path)
         try:
             with connection:
                 yield connection
         finally:
             connection.close()
 
-    def _select(self, columns: str, zoom: int, xy: set[XY]) -> list[Any]:
-        """Rows of the tiles of `zoom` in the bounds of `xy`, with rows flipped to y (TMS)."""
-        if not xy:
-            return []
+    def _select(self, column: str, zoom: int, xy: Iterable[XY]) -> dict[XY, Any]:
+        """Return `column` of the tiles of `zoom` at `xy` in the file, by x and y (rows are TMS)."""
         flip = 2**zoom - 1
-        xs, ys = [x for x, _ in xy], [y for _, y in xy]
+        query = (
+            f"SELECT {column} FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?"
+        )
+        found = {}
         with self._connect() as connection:
-            return connection.execute(
-                f"SELECT tile_column, {flip} - tile_row{columns} FROM tiles WHERE zoom_level = ?"
-                " AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?",
-                (zoom, min(xs), max(xs), flip - max(ys), flip - min(ys)),
-            ).fetchall()
+            for x, y in xy:
+                row = connection.execute(query, (zoom, x, flip - y)).fetchone()
+                if row is not None:
+                    found[(x, y)] = row[0]
+        return found
 
     def keys(self, zoom: int, xy: set[XY]) -> set[XY]:
-        return {(x, y) for x, y in self._select("", zoom, xy)} & xy
+        return set(self._select("1", zoom, xy))
 
     async def tiles(self, zoom: int, xy: Iterable[XY], read: Read) -> dict[XY, bytes]:
-        wanted = set(xy)
-        rows = self._select(", tile_data", zoom, wanted)
         return {
-            (x, y): gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
-            for x, y, data in rows
-            if (x, y) in wanted
+            key: gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+            for key, data in self._select("tile_data", zoom, xy).items()
         }
 
     def put(self, zoom: int, tiles: dict[XY, bytes]) -> None:
@@ -454,13 +469,25 @@ async def _request(
                         raise RuntimeError(f"{url} does not answer requests of ranges")
                     content: bytes = await response.aread()
                     return content
-                retry_after = response.headers.get("Retry-After", "")
-                wait = float(retry_after) if retry_after.isdigit() else wait
+                wait = _retry_after(response.headers.get("Retry-After", ""), wait)
         except httpx.TransportError:
             if last:
                 raise
         await asyncio.sleep(wait)
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _retry_after(value: str, default: float) -> float:
+    """Return the seconds to wait by a Retry-After header: its seconds or until its date."""
+    if value.isdigit():
+        return float(value)
+    try:
+        date = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return default
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=timezone.utc)
+    return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
 
 
 def _run(coroutine: Coroutine[Any, Any, T]) -> T:
