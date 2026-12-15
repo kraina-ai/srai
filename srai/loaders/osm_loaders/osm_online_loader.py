@@ -18,6 +18,7 @@ from tqdm import tqdm
 
 from srai._optional import import_optional_dependencies
 from srai.constants import FEATURES_INDEX, FORCE_TERMINAL, GEOMETRY_COLUMN, WGS84_CRS
+from srai.loaders._base import retry_overpass_request
 from srai.loaders.osm_loaders._base import OSMLoader
 from srai.loaders.osm_loaders.filters import (
     GroupedOsmTagsFilter,
@@ -132,7 +133,9 @@ class OSMOnlineLoader(OSMLoader):
         for polygon, (key, value) in pbar:
             pbar.set_description(self._get_pbar_desc(key, value, desc_max_len))
             with suppress(response_error):
-                geometries = osmnx_download_function(polygon, {key: value})
+                geometries = retry_overpass_request(
+                    lambda: osmnx_download_function(polygon, {key: value})  # noqa: B023
+                )
                 if not geometries.empty:
                     results.append(geometries[[GEOMETRY_COLUMN, key]])
 
