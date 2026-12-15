@@ -4,6 +4,7 @@ Voronoi Regionalizer.
 This module contains voronoi regionalizer implementation.
 """
 
+import warnings
 from typing import TYPE_CHECKING, Optional, Union
 
 import geopandas as gpd
@@ -28,14 +29,14 @@ class VoronoiRegionalizer(Regionalizer):
 
     References:
         1. https://en.wikipedia.org/wiki/Voronoi_diagram
-        2. https://docs.scipy.org/doc/scipy-1.9.2/reference/generated/scipy.spatial.SphericalVoronoi.html
-    """  # noqa: W505, E501
+        2. https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.SphericalVoronoi.html
+    """
 
     def __init__(
         self,
         seeds: Union[gpd.GeoDataFrame, list[Point]],
         max_meters_between_points: int = 10_000,
-        num_of_multiprocessing_workers: int = -1,
+        num_of_multiprocessing_workers: Optional[int] = None,
         multiprocessing_activation_threshold: Optional[int] = None,
     ) -> None:
         """
@@ -48,53 +49,48 @@ class VoronoiRegionalizer(Regionalizer):
             seeds (Union[gpd.GeoDataFrame, List[Point]]): List of points or a GeoDataFrame
                 with seeds for creating a tessellation. Every non-point geometry will be mapped
                 to a centroid. Minimum 4 seeds are required. Seeds cannot lie on a single arc.
-                Empty seeds will be removed.
-            max_meters_between_points (int): Maximal distance in meters between two points
-                in a resulting polygon. Higher number results lower resolution of a polygon.
-            num_of_multiprocessing_workers (int): Number of workers used for
-                multiprocessing. Defaults to `-1` which results in a total number of available
-                cpu threads. `0` and `1` values disable multiprocessing.
-                Similar to `n_jobs` parameter from `scikit-learn` library.
-            multiprocessing_activation_threshold (int, optional): Number of seeds required to start
-                processing on multiple processes. Activating multiprocessing for a small
-                amount of points might not be feasible. Defaults to 100.
+                Empty and missing seeds will be removed.
+            max_meters_between_points (int): Maximal distance in meters between two consecutive
+                points on an edge of a resulting polygon. Higher number results in lower
+                resolution of a polygon. Points are connected with straight lines in WGS84
+                coordinates, so seeds closer to each other than a few meters might need a lower
+                value to always lie inside their own region. Defaults to 10_000 (10 kilometers).
+            num_of_multiprocessing_workers (int, optional): Deprecated and ignored,
+                the tessellation runs in a single process. Will be removed in a future release.
+            multiprocessing_activation_threshold (int, optional): Deprecated and ignored,
+                the tessellation runs in a single process. Will be removed in a future release.
 
         Raises:
-            ValueError: If any seed is duplicated.
+            ValueError: If any seed is duplicated (closer than ~6 cm to another one).
             ValueError: If less than 4 seeds are provided.
             ValueError: If provided seeds geodataframe has no crs defined.
             ValueError: If any seed is outside WGS84 coordinates domain.
         """
-        import_optional_dependencies(
-            dependency_group="voronoi",
-            modules=["haversine", "pymap3d", "scipy", "spherical_geometry"],
-        )
-        self.region_ids: list[Hashable] = []
-        self.seeds: list[Point] = []
+        import_optional_dependencies(dependency_group="voronoi", modules=["scipy"])
 
+        if (
+            num_of_multiprocessing_workers is not None
+            or multiprocessing_activation_threshold is not None
+        ):
+            warnings.warn(
+                "`num_of_multiprocessing_workers` and `multiprocessing_activation_threshold`"
+                " parameters are deprecated and ignored, the tessellation runs in a single"
+                " process. They will be removed in a future release.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
+        from ._spherical_voronoi import _parse_geodataframe_seeds, _validate_seeds
+
+        self.region_ids: list[Hashable]
+        self.seeds: list[Point]
         if isinstance(seeds, gpd.GeoDataFrame):
-            from ._spherical_voronoi import _parse_geodataframe_seeds
-
             self.seeds, self.region_ids = _parse_geodataframe_seeds(seeds)
         else:
-            self.seeds = seeds
-            self.region_ids = list(range(len(seeds)))
+            self.seeds, self.region_ids = list(seeds), list(range(len(seeds)))
 
+        _validate_seeds(self.seeds, self.region_ids)
         self.max_meters_between_points = max_meters_between_points
-        self.num_of_multiprocessing_workers = num_of_multiprocessing_workers
-        self.multiprocessing_activation_threshold = multiprocessing_activation_threshold
-
-        if len(self.seeds) < 4:
-            raise ValueError("Minimum 4 seeds are required.")
-
-        from ._spherical_voronoi import _check_if_in_bounds, _get_duplicated_seeds_ids
-
-        duplicated_seeds_ids = _get_duplicated_seeds_ids(self.seeds, self.region_ids)
-        if duplicated_seeds_ids:
-            raise ValueError(f"Duplicate seeds present: {duplicated_seeds_ids}.")
-
-        if not _check_if_in_bounds(self.seeds):
-            raise ValueError("Seeds outside Earth WGS84 bounding box.")
 
     def transform(self, gdf: Optional[gpd.GeoDataFrame] = None) -> gpd.GeoDataFrame:
         """
@@ -115,7 +111,7 @@ class VoronoiRegionalizer(Regionalizer):
 
         Raises:
             ValueError: If provided geodataframe has no crs defined.
-            ValueError: If seeds are laying on a single arc.
+            ValueError: If seeds are laying on a single arc or are clustered too tightly.
         """
         from ._spherical_voronoi import generate_voronoi_regions
 
@@ -126,10 +122,7 @@ class VoronoiRegionalizer(Regionalizer):
 
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
         generated_regions = generate_voronoi_regions(
-            seeds=self.seeds,
-            max_meters_between_points=self.max_meters_between_points,
-            num_of_multiprocessing_workers=self.num_of_multiprocessing_workers,
-            multiprocessing_activation_threshold=self.multiprocessing_activation_threshold,
+            seeds=self.seeds, max_meters_between_points=self.max_meters_between_points
         )
         regions_gdf = gpd.GeoDataFrame(
             data={GEOMETRY_COLUMN: generated_regions}, index=self.region_ids, crs=WGS84_CRS

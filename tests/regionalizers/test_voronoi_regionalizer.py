@@ -1,72 +1,71 @@
 """Voronoi regionalizer tests."""
 
-from multiprocessing import cpu_count
-from typing import Any, cast
+from typing import Any, Union
 
 import geopandas as gpd
 import numpy as np
 import pytest
-from pymap3d import Ellipsoid
+import shapely
+from scipy.spatial import ConvexHull
 from shapely.geometry import Point, Polygon
 
-from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
+from srai.constants import GEOMETRY_COLUMN, WGS84_CRS
 from srai.geometry import merge_disjointed_gdf_geometries
+from srai.neighbourhoods import AdjacencyNeighbourhood
 from srai.regionalizers import VoronoiRegionalizer
 from srai.regionalizers._spherical_voronoi import (
-    _map_from_geocentric,
-    _parse_multiprocessing_activation_threshold,
-    _parse_num_of_multiprocessing_workers,
+    _lonlat_to_xyz,
+    _xyz_to_lonlat,
     generate_voronoi_regions,
 )
 
 
 def get_random_points(number_of_points: int, seed: int) -> list[Point]:
-    """Get random points within WGS84 bounds sampled on a sphere."""
-    vec = np.random.default_rng(seed=seed).standard_normal((3, number_of_points))
-    vec /= np.linalg.norm(vec, axis=0)
-    xi, yi, zi = vec
-
-    unit_sphere_ellipsoid = Ellipsoid(
-        semimajor_axis=1, semiminor_axis=1, name="Unit Sphere", model="Unit"
-    )
-
-    return [
-        Point(_map_from_geocentric(_x, _y, _z, unit_sphere_ellipsoid))
-        for _x, _y, _z in zip(xi, yi, zi)
-    ]
+    """Get random points sampled uniformly on a sphere."""
+    vec = np.random.default_rng(seed=seed).standard_normal((number_of_points, 3))
+    vec /= np.linalg.norm(vec, axis=1, keepdims=True)
+    lons, lats = _xyz_to_lonlat(vec)
+    return [Point(lon, lat) for lon, lat in zip(lons, lats)]
 
 
-def list_to_geodataframe(points: list[Point]) -> gpd.GeoDataFrame:
-    """Wrap points into GeoDataFrame."""
-    return gpd.GeoDataFrame(
-        {GEOMETRY_COLUMN: points},
-        crs=WGS84_CRS,
-    )
+def get_random_points_with_close_pairs(
+    number_of_points: int, seed: int, distance_degrees: float
+) -> list[Point]:
+    """Get random points and 20 more, each very close to one of them."""
+    points = get_random_points(number_of_points, seed)
+    rng = np.random.default_rng(seed=seed + 1)
+    for idx in rng.choice(number_of_points, 20, replace=False):
+        angle = rng.uniform(0, 2 * np.pi)
+        lon = points[idx].x + distance_degrees * np.cos(angle)
+        lat = points[idx].y + distance_degrees * np.sin(angle)
+        if abs(lon) <= 180 and abs(lat) <= 90:
+            points.append(Point(lon, lat))
+    return points
 
 
-def check_if_disjoint(gdf: gpd.GeoDataFrame) -> bool:
-    """Check if provided geometries are disjoint."""
-    duplicated_regions = (
-        gdf.sjoin(gdf, predicate="overlaps").index.value_counts().loc[lambda x: x > 1]
-    )
-    duplicated_seeds_ids = duplicated_regions.index.to_list()
-    return len(duplicated_seeds_ids) == 0
+def get_grid_points(lons: Any, lats: Any) -> list[Point]:
+    """Get points on a regular grid."""
+    return [Point(lon, lat) for lon in lons for lat in lats]
 
 
-def check_if_seeds_match_regions(seeds: gpd.GeoDataFrame, regions: gpd.GeoDataFrame) -> bool:
-    """Check if order of seeds and regions is the same."""
-    seeds_index_column_name = f"{seeds.index.name or 'index'}_seeds"
-    joined_data = regions.reset_index().sjoin(seeds, rsuffix="seeds")
+def assert_valid_tessellation(
+    regions: gpd.GeoDataFrame, seeds: Union[gpd.GeoSeries, list[Point]], area: Polygon
+) -> None:
+    """Check that regions are valid, contain their seeds and cover the area without overlaps."""
+    seeds = gpd.GeoSeries(seeds)
+    assert sorted(regions.index) == sorted(seeds.index)
+    assert regions.is_valid.all(), "Invalid geometries"
+    covered = shapely.covers(regions.geometry.loc[seeds.index].values, seeds.values)
+    assert covered.all(), f"Seeds outside of their regions: {seeds.index[~covered].to_list()}"
+    union = regions.union_all()
+    assert area.difference(union).area < 1e-6, "Result doesn't cover the area"
+    # exactly shared boundaries are checked in test_neighbours_share_boundaries
+    assert abs(shapely.area(regions.geometry.values).sum() - union.area) < 1e-6, "Regions overlap"
 
-    if len(joined_data) != len(regions):
-        return False
 
-    return cast("bool", (joined_data[REGIONS_INDEX] == joined_data[seeds_index_column_name]).all())
-
-
-def test_empty_gdf_attribute_error(gdf_empty: gpd.GeoDataFrame) -> None:
+def test_empty_gdf_value_error(gdf_empty: gpd.GeoDataFrame) -> None:
     """Test checks if empty GeoDataFrames are disallowed."""
-    with pytest.raises(AttributeError):
+    with pytest.raises(ValueError):
         VoronoiRegionalizer(seeds=gdf_empty)
 
 
@@ -79,14 +78,23 @@ def test_no_crs_gdf_value_error(
         vr.transform(gdf=gdf_no_crs)
 
 
-def test_duplicate_seeds_value_error() -> None:
+@pytest.mark.parametrize(  # type: ignore
+    "duplicated_points",
+    [
+        [Point(0, 0), Point(0, 0)],
+        [Point(0, 0), Point(0, 1e-7)],  # ~1 cm apart
+        [Point(180, 10), Point(-180, 10)],  # the same point on the antimeridian
+        [Point(0, 90), Point(45, 90)],  # the same point on the pole
+    ],
+)
+def test_duplicate_seeds_value_error(duplicated_points: list[Point]) -> None:
     """Test checks if duplicate points are disallowed."""
-    with pytest.raises(ValueError):
-        seeds_gdf = gpd.GeoDataFrame(
-            {GEOMETRY_COLUMN: [Point(0, 0), Point(0, 0), Point(-1, -1), Point(2, 2)]},
-            index=[1, 2, 3, 4],
-            crs=WGS84_CRS,
-        )
+    seeds_gdf = gpd.GeoDataFrame(
+        {GEOMETRY_COLUMN: [*duplicated_points, Point(-1, -1), Point(2, 2), Point(30, -50)]},
+        index=[1, 2, 3, 4, 5],
+        crs=WGS84_CRS,
+    )
+    with pytest.raises(ValueError, match=r"Duplicate seeds present: \[1, 2\]"):
         VoronoiRegionalizer(seeds=seeds_gdf)
 
 
@@ -114,46 +122,32 @@ def test_single_seed_algorithm_error() -> None:
         generate_voronoi_regions(seeds=[Point(0, 0)], max_meters_between_points=10_000)
 
 
-@pytest.mark.parametrize(  # type: ignore
-    "num_of_multiprocessing_workers,expected_num_of_multiprocessing_workers",
-    [
-        (-1, cpu_count()),
-        (0, 1),
-        (1, 1),
-        (cpu_count() - 1, cpu_count() - 1),
-        (cpu_count(), cpu_count()),
-    ],
-)
-def test_num_of_multiprocessing_workers(
-    num_of_multiprocessing_workers: int, expected_num_of_multiprocessing_workers: int
-) -> None:
-    """Test checks if number of workers is parsed correctly."""
-    assert (
-        _parse_num_of_multiprocessing_workers(num_of_multiprocessing_workers)
-        == expected_num_of_multiprocessing_workers
-    )
+def test_seeds_on_great_circle_value_error() -> None:
+    """Test checks if seeds lying on a single great circle are disallowed."""
+    with pytest.raises(ValueError, match="single great circle"):
+        generate_voronoi_regions(seeds=[Point(lon, 0) for lon in (0, 10, 20, 30, 40)])
 
 
-@pytest.mark.parametrize(  # type: ignore
-    "multiprocessing_activation_threshold,expected_multiprocessing_activation_threshold",
-    [
-        (None, 100),
-        (0, 100),
-        (1, 1),
-        (100, 100),
-        (1_000, 1_000),
-        (10_000, 10_000),
-    ],
-)
-def test_multiprocessing_activation_threshold(
-    multiprocessing_activation_threshold: int,
-    expected_multiprocessing_activation_threshold: int,
-) -> None:
-    """Test checks if multiprocessing activation threshold is parsed correctly."""
-    assert (
-        _parse_multiprocessing_activation_threshold(multiprocessing_activation_threshold)
-        == expected_multiprocessing_activation_threshold
+def test_non_positive_max_meters_between_points_value_error() -> None:
+    """Test checks if the resolution has to be positive."""
+    with pytest.raises(ValueError):
+        generate_voronoi_regions(seeds=get_random_points(10, 0), max_meters_between_points=0)
+
+
+def test_deprecated_multiprocessing_parameters(gdf_earth_poles: gpd.GeoDataFrame) -> None:
+    """Test checks if multiprocessing parameters are deprecated."""
+    with pytest.warns(FutureWarning):
+        VoronoiRegionalizer(seeds=gdf_earth_poles, num_of_multiprocessing_workers=2)
+
+
+def test_missing_and_empty_seeds_removed(earth_bbox: Polygon) -> None:
+    """Test checks if missing and empty geometries are dropped from seeds."""
+    points = get_random_points(6, 0)
+    seeds_gdf = gpd.GeoDataFrame(
+        {GEOMETRY_COLUMN: [None, *points, Point()]}, index=list("abcdefgh"), crs=WGS84_CRS
     )
+    result_gdf = VoronoiRegionalizer(seeds=seeds_gdf).transform()
+    assert_valid_tessellation(result_gdf, gpd.GeoSeries(points, index=list("bcdefg")), earth_bbox)
 
 
 @pytest.mark.parametrize(  # type: ignore
@@ -167,39 +161,80 @@ def test_regions_edge_resolution(
 ) -> None:
     """Test checks if regions with different resolution are generated correctly."""
     vr = VoronoiRegionalizer(
-        seeds=gdf_earth_poles,
-        max_meters_between_points=max_meters_between_points,
-        multiprocessing_activation_threshold=6,
+        seeds=gdf_earth_poles, max_meters_between_points=max_meters_between_points
     )
     result_gdf = vr.transform()
-    assert len(result_gdf.index) == 6
-    assert check_if_seeds_match_regions(seeds=gdf_earth_poles, regions=result_gdf), (
-        "Seeds don't match generated regions"
-    )
-    assert result_gdf.geometry.union_all().difference(earth_bbox).is_empty, (
-        "Result doesn't cover bounding box"
-    )
-    assert check_if_disjoint(result_gdf), "Result isn't disjoint"
+    assert_valid_tessellation(result_gdf, gdf_earth_poles.geometry, earth_bbox)
 
 
-@pytest.mark.parametrize("random_points", [10, 100, 1_000, 10_000])  # type: ignore
-def test_multiple_seeds_regions(
-    random_points: int,
-    earth_bbox: Polygon,
-) -> None:
-    """Test checks if regions are generated correctly."""
-    seed = np.random.default_rng().integers(100_000_000)
+@pytest.mark.parametrize(  # type: ignore
+    "random_points,seed",
+    [(10, 0), (1_000, 0), (10_000, 0), *((100, seed) for seed in range(10))],
+)
+def test_multiple_seeds_regions(random_points: int, seed: int, earth_bbox: Polygon) -> None:
+    """Test checks if regions are generated correctly, also around the poles."""
     seeds = get_random_points(random_points, seed)
-    vr = VoronoiRegionalizer(seeds=seeds)
-    result_gdf = vr.transform()
-    assert len(result_gdf.index) == random_points
-    assert check_if_seeds_match_regions(
-        seeds=gpd.GeoDataFrame(geometry=seeds, crs=WGS84_CRS), regions=result_gdf
-    ), f"Seeds don't match generated regions (seed: {seed})"
-    assert result_gdf.geometry.union_all().difference(earth_bbox).is_empty, (
-        f"Result doesn't cover bounding box (seed: {seed})"
-    )
-    assert check_if_disjoint(result_gdf), f"Result isn't disjoint (seed: {seed})"
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "seeds",
+    [
+        get_grid_points(np.arange(14, 24.01, 0.5), np.arange(49, 55.01, 0.5)),
+        get_grid_points(np.arange(-3, 3.01, 0.5), np.arange(-3, 3.01, 0.5)),
+        get_grid_points(
+            [*np.arange(177, 180.01, 0.5), *np.arange(-179.5, -176.9, 0.5)],
+            np.arange(-2, 2.01, 0.5),
+        ),
+        get_grid_points(np.arange(-180, 180, 10), np.arange(-80, 80.01, 10)),
+    ],
+    ids=["poland", "null_island", "antimeridian", "global"],
+)
+def test_regular_grid_seeds(seeds: list[Point], earth_bbox: Polygon) -> None:
+    """Test checks if cocircular seeds are evaluated correctly."""
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+def test_edge_through_pole(earth_bbox: Polygon) -> None:
+    """Test checks if a region boundary going exactly through a pole is evaluated correctly."""
+    seeds = [Point(0, 50), Point(180, 50), Point(90, -30), Point(-90, -30)]
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+@pytest.mark.parametrize("span_degrees", [0.1, 0.01, 0.001])  # type: ignore
+def test_tight_cluster_of_seeds(span_degrees: float, earth_bbox: Polygon) -> None:
+    """Test checks if seeds clustered in a small area are evaluated correctly."""
+    offsets = np.random.default_rng(seed=0).uniform(0, span_degrees, (6, 2))
+    seeds = [Point(17 + x, 51 + y) for x, y in offsets]
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+@pytest.mark.parametrize("distance_degrees", [1e-4, 1e-5])  # type: ignore
+def test_close_seeds(distance_degrees: float, earth_bbox: Polygon) -> None:
+    """Test checks if seeds a few meters apart are evaluated correctly."""
+    seeds = get_random_points_with_close_pairs(200, 0, distance_degrees)
+    result_gdf = VoronoiRegionalizer(seeds=seeds, max_meters_between_points=1_000).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+def test_neighbours_share_boundaries() -> None:
+    """Test checks if neighbouring regions touch, as in the Delaunay triangulation of seeds."""
+    seeds = get_random_points(200, 0)
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+
+    sphere_points = _lonlat_to_xyz(*shapely.get_coordinates(seeds).T)
+    expected_neighbours: dict[int, set[int]] = {idx: set() for idx in range(len(seeds))}
+    for simplex in ConvexHull(sphere_points).simplices:
+        for idx in simplex:
+            expected_neighbours[idx].update(simplex[simplex != idx].tolist())
+
+    neighbourhood = AdjacencyNeighbourhood(result_gdf)
+    for idx, neighbours in expected_neighbours.items():
+        assert neighbourhood.get_neighbours(idx) == neighbours, f"Wrong neighbours of {idx}"
 
 
 def test_four_close_seed_region(gdf_earth_bbox: gpd.GeoDataFrame, earth_bbox: Polygon) -> None:
@@ -218,26 +253,14 @@ def test_four_close_seed_region(gdf_earth_bbox: gpd.GeoDataFrame, earth_bbox: Po
     )
     vr = VoronoiRegionalizer(seeds=seeds_gdf)
     result_gdf = vr.transform(gdf=gdf_earth_bbox)
-    assert len(result_gdf.index) == 4
-    assert check_if_seeds_match_regions(seeds=seeds_gdf, regions=result_gdf), (
-        "Seeds don't match generated regions"
-    )
-    assert result_gdf.geometry.union_all().difference(earth_bbox).is_empty, (
-        "Result doesn't cover bounding box"
-    )
-    assert check_if_disjoint(result_gdf), "Result isn't disjoint"
+    assert_valid_tessellation(result_gdf, seeds_gdf.geometry, earth_bbox)
 
 
 def test_default_parameter(gdf_earth_poles: gpd.GeoDataFrame, earth_bbox: Polygon) -> None:
     """Test checks if regions are generated correctly with a default mask."""
     vr = VoronoiRegionalizer(seeds=gdf_earth_poles)
     result_gdf = vr.transform(gdf=None)
-    assert len(result_gdf.index) == 6
-    assert check_if_seeds_match_regions(seeds=gdf_earth_poles, regions=result_gdf), (
-        "Seeds don't match generated regions"
-    )
-    assert result_gdf.union_all().difference(earth_bbox).is_empty
-    assert check_if_disjoint(result_gdf), "Result isn't disjoint"
+    assert_valid_tessellation(result_gdf, gdf_earth_poles.geometry, earth_bbox)
 
 
 @pytest.mark.parametrize(  # type: ignore
