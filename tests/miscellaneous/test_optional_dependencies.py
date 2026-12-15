@@ -20,6 +20,7 @@ def optional_packages() -> list[str]:
     return [
         "quackosm",
         "overturemaestro",
+        "ml2drender",
         "duckdb",
         "beautifulsoup4",
         "pymap3d",
@@ -123,7 +124,8 @@ def _test_osm() -> None:
     OSMPbfLoader()
     OSMOnlineLoader()
     OSMWayLoader("drive")
-    OSMTileLoader("https://tile.openstreetmap.de", 9)
+    if sys.version_info >= (3, 11):  # ml2drender requires Python 3.11
+        OSMTileLoader(9)
 
 
 def _test_overturemaps() -> None:

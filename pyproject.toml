@@ -63,6 +63,7 @@ osm = [
     "beautifulsoup4",
     "quackosm>=0.20.0",
     "osmfinder>=1.3.0", # quackosm allows 1.2, without the bbbike-region source
+    "ml2drender>=0.7.2; python_version >= \"3.11\"",
 ]
 # pdm add -G overturemaps <library>
 overturemaps = ["overturemaestro>=0.8.0"]

@@ -1,48 +1,32 @@
-"""Tests for TileLoader class."""
+"""Tests for OSMTileLoader class."""
 
+import asyncio
+import json
+import tempfile
 from io import BytesIO
-from urllib.parse import urljoin
+from pathlib import Path
+from typing import Any, Optional
 
 import geopandas as gpd
 import pytest
-import requests_mock
 from functional import seq
-from numpy.random import default_rng
 from PIL import Image
 from shapely.geometry import Polygon
 
 from srai.constants import WGS84_CRS
 from srai.loaders.osm_loaders import OSMTileLoader
+from srai.loaders.osm_loaders import osm_tile_loader as module
 
-TEST_DOMAIN = "http://mock_server"
+pytest.importorskip("ml2drender")
+
 RESOURCE_TYPE = "png"
-LOCATION = "Wroclaw, Poland"
-SAVE_TO_DISK_DIR = "123"
 ZOOM = 10
-
-rng = default_rng()
-
-
-def to_bytes(img: Image.Image) -> bytes:
-    """Convert image into bytes."""
-    img_bytes = BytesIO()
-    img.save(img_bytes, RESOURCE_TYPE)
-    return img_bytes.getvalue()
-
-
-@pytest.fixture  # type: ignore
-def loader() -> OSMTileLoader:
-    """Create default TileLoader object."""
-    return OSMTileLoader(TEST_DOMAIN, zoom=ZOOM, verbose=False)
-
-
-@pytest.fixture  # type: ignore
-def images() -> list[bytes]:
-    """Create list of images as bytes."""
-    return [
-        to_bytes(Image.fromarray(rng.integers(low=0, high=256, size=(4, 4, 3), dtype="uint8")))
-        for _ in range(3)
-    ]
+RED = (255, 0, 0)
+BACKGROUND = {
+    "version": 8,
+    "sources": {},
+    "layers": [{"id": "bg", "type": "background", "paint": {"background-color": "#ff0000"}}],
+}
 
 
 @pytest.fixture  # type: ignore
@@ -61,28 +45,34 @@ def gdf() -> gpd.GeoDataFrame:
     return gdf
 
 
-def mock_requests(images: list[bytes], m: requests_mock.Mocker) -> None:
-    """Make mocks for requests."""
-    m.get(urljoin(TEST_DOMAIN, f"10/560/341.{RESOURCE_TYPE}"), content=images[0])
-    m.get(urljoin(TEST_DOMAIN, f"10/559/342.{RESOURCE_TYPE}"), content=images[1])
-    m.get(urljoin(TEST_DOMAIN, f"10/560/342.{RESOURCE_TYPE}"), content=images[2])
+def _colors(image: Image.Image) -> set[Any]:
+    return {color for _, color in image.getcolors()}
 
 
-def test_load_images_properly(
-    images: list[bytes],
-    gdf: gpd.GeoDataFrame,
-    loader: OSMTileLoader,
-) -> None:
-    """Test if load returns proper images list according to location."""
-    with requests_mock.Mocker() as m:
-        mock_requests(images, m)
+@pytest.mark.parametrize(  # type: ignore
+    "data_collector_type",
+    ["save", "return"],
+)
+def test_load_images_properly(data_collector_type: str, gdf: gpd.GeoDataFrame) -> None:
+    """Test if load renders the tiles of the location and stores them by collector."""
+    with tempfile.TemporaryDirectory() as tmp_dir_name:
+        save_path = Path(tmp_dir_name)
+        loader = OSMTileLoader(
+            zoom=ZOOM,
+            style=BACKGROUND,
+            resource_type=RESOURCE_TYPE,
+            data_collector=data_collector_type,
+            storage_path=save_path,
+        )
         tiles = loader.load(gdf)
 
-        assert len(m.request_history) == 3, f"Got {len(m.request_history)} requests."
-
-    assert to_bytes(tiles.loc[f"560_341_{ZOOM}", "tile"]) == images[0]
-    assert to_bytes(tiles.loc[f"559_342_{ZOOM}", "tile"]) == images[1]
-    assert to_bytes(tiles.loc[f"560_342_{ZOOM}", "tile"]) == images[2]
+        assert sorted(tiles.index) == [f"559_342_{ZOOM}", f"560_341_{ZOOM}", f"560_342_{ZOOM}"]
+        for idx, tile in tiles["tile"].items():
+            if data_collector_type == "save":
+                assert tile == save_path / f"{idx}.{RESOURCE_TYPE}"
+            image = Image.open(tile) if data_collector_type == "save" else tile
+            assert image.size == (256, 256)
+            assert _colors(image) == {RED}
 
     xs_by_index = seq(tiles.index).map(lambda x: int(x[:3])).to_list()
     ys_by_index = seq(tiles.index).map(lambda x: int(x[4:7])).to_list()
@@ -93,9 +83,102 @@ def test_load_images_properly(
     assert zs_by_index == tiles["z"].tolist()
 
 
+def test_get_tile_inside_event_loop() -> None:
+    """Test if a tile renders where an event loop runs, as in Jupyter, at 512 pixels."""
+    loader = OSMTileLoader(zoom=2, style=BACKGROUND, tile_size=512)
+
+    async def render() -> Image.Image:
+        tile: Image.Image = loader.get_tile_by_x_y(2, 1)
+        return tile
+
+    image = asyncio.run(render())
+    assert image.size == (512, 512)
+    assert _colors(image) == {RED}
+
+
+def test_raster_template(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if a template of raster tiles is drawn from the tiles of the same zoom."""
+    blue = BytesIO()
+    Image.new("RGB", (256, 256), (0, 0, 255)).save(blue, "png")
+    urls: list[str] = []
+
+    async def get(client: Any, url: str) -> Optional[bytes]:
+        urls.append(url)
+        return blue.getvalue()
+
+    monkeypatch.setattr(module, "_get", get)
+    loader = OSMTileLoader(zoom=ZOOM, style="https://raster.test/{z}/{x}/{y}.png")
+    image = loader.get_tile_by_x_y(560, 341)
+
+    assert _colors(image) == {(0, 0, 255)}
+    assert f"https://raster.test/{ZOOM}/560/341.png" in urls
+    assert all(url.startswith(f"https://raster.test/{ZOOM}/") for url in urls)
+
+
+def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataFrame) -> None:
+    """Test if rendering stops at the limit of requests to the public servers."""
+    style = {
+        "version": 8,
+        "sources": {
+            "osm": {"type": "vector", "tiles": ["https://tiles.openfreemap.org/t/{z}/{x}/{y}"]}
+        },
+        "layers": [{"id": "water", "type": "fill", "source": "osm", "source-layer": "water"}],
+    }
+
+    async def get(client: Any, url: str) -> Optional[bytes]:
+        return json.dumps(style).encode() if url.endswith("/style") else None
+
+    monkeypatch.setattr(module, "_get", get)
+    monkeypatch.setattr(module, "_MAX_REQUESTS", 2)
+    loader = OSMTileLoader(zoom=ZOOM, style="https://tiles.openfreemap.org/style")
+    with pytest.raises(ValueError, match="2 requests"):
+        loader.load(gdf)
+
+
+def test_symbols() -> None:
+    """Test if symbols keeps labels and icons, icons without labels, or neither."""
+    layers = [
+        {"id": "background", "type": "background"},
+        {"id": "label", "type": "symbol", "layout": {"text-field": "{name}"}},
+        {"id": "arrow", "type": "symbol", "layout": {"icon-image": "arrow"}},
+        {
+            "id": "poi",
+            "type": "symbol",
+            "layout": {"icon-image": "bus", "text-field": "{name}", "text-size": 10},
+        },
+        {
+            "id": "shield",
+            "type": "symbol",
+            "layout": {
+                "icon-image": "road",
+                "text-field": "{ref}",
+                "symbol-placement": ["step", ["zoom"], "point", 11, "line"],
+            },
+        },
+        {
+            "id": "fitted_shield",
+            "type": "symbol",
+            "layout": {"icon-image": "road", "text-field": "{ref}", "icon-text-fit": "both"},
+        },
+    ]
+    style = {"version": 8, "sources": {}, "layers": layers}
+
+    assert module._with_symbols(style, "all") == style
+    assert [layer["id"] for layer in module._with_symbols(style, "none")["layers"]] == [
+        "background"
+    ]
+    icons = module._with_symbols(style, "icons")["layers"]
+    assert [layer["id"] for layer in icons] == ["background", "arrow", "poi"]
+    assert icons[2]["layout"] == {"icon-image": "bus"}
+
+
 def test_should_throw_with_save_and_not_path() -> None:
     """Test checking if throws on none path with save strategy."""
     with pytest.raises(ValueError):
-        _ = OSMTileLoader(
-            tile_server_url=TEST_DOMAIN, zoom=ZOOM, data_collector="save", storage_path=None
-        )
+        OSMTileLoader(zoom=ZOOM, data_collector="save", storage_path=None)
+
+
+def test_wrong_symbols() -> None:
+    """Test if an unknown value of symbols raises."""
+    with pytest.raises(ValueError):
+        OSMTileLoader(zoom=ZOOM, symbols="labels")  # type: ignore[arg-type]

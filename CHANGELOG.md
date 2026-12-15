@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
+- `TILE_STYLES` with MapLibre styles of OpenFreeMap and VersaTiles for `OSMTileLoader`, which keeps the limits of their terms of use
+- `symbols` and `tile_size` arguments in `OSMTileLoader`: labels and icons, icons only (default) or neither, and 256 or 512 pixel tiles
+- `ml2drender` library to the `osm` dependencies group (Python 3.11 and newer)
 
 ### Changed
 
@@ -22,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- BREAKING! `OSMTileLoader` renders tiles from a MapLibre `style` (OpenFreeMap Liberty by default) with `ml2drender` instead of downloading them from a raster tile server: `zoom` is its first argument, `tile_server_url` is replaced by `style` (also an URL template of raster tiles) and `auth_token` is removed, tiles are RGB images, and Python 3.11 or newer is required
 
 ### Removed
 
