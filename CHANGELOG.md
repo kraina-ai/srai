@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for Python 3.9
 - `overpass` dependency
 
+### Fixed
+
+- Installation of image libraries in the documentation workflows on new GitHub runners
+
 ## [0.10.2] - 2025-11-04
 
 ### Fixed
