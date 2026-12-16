@@ -117,6 +117,7 @@ def _get_test_torch_embedder_fn(
 
 
 def _test_osm() -> None:
+    from srai.embedders.loc2vec import Loc2VecTileRenderer
     from srai.loaders import (
         OSMOnlineLoader,
         OSMPbfLoader,
@@ -132,6 +133,7 @@ def _test_osm() -> None:
     OSMWayLoader("drive")
     VectorTiles()
     VectorTiles("planet.pmtiles")
+    Loc2VecTileRenderer()
     if sys.version_info >= (3, 11):  # ml2drender requires Python 3.11
         OSMTileLoader(9)
 
@@ -185,6 +187,7 @@ def _get_regions_gdf() -> gpd.GeoDataFrame:
         (_get_test_torch_embedder_fn("Hex2VecEmbedder")),
         (_get_test_torch_embedder_fn("GeoVexEmbedder", dict(target_features=["a"] * 256))),
         (_get_test_torch_embedder_fn("S2VecEmbedder", dict(target_features=["a"] * 256))),
+        (_get_test_torch_embedder_fn("Loc2VecEmbedder")),
     ],
 )
 def test_optional_available(test_fn: Callable[[], None]) -> None:
@@ -207,6 +210,7 @@ def test_optional_available(test_fn: Callable[[], None]) -> None:
         (_get_test_torch_embedder_fn("Hex2VecEmbedder")),
         (_get_test_torch_embedder_fn("GeoVexEmbedder", dict(target_features=["a"] * 256))),
         (_get_test_torch_embedder_fn("S2VecEmbedder", dict(target_features=["a"] * 256))),
+        (_get_test_torch_embedder_fn("Loc2VecEmbedder")),
     ],
 )
 def test_optional_missing(test_fn: Callable[[], None]) -> None:
