@@ -167,15 +167,16 @@ def generate_voronoi_regions(
 
 def _parse_geodataframe_seeds(
     gdf: gpd.GeoDataFrame,
-) -> tuple[list[Point], list[Hashable]]:
+) -> tuple[list[Point], pd.Index]:
     """Transform GeoDataFrame into a list of centroids in WGS84 and their index values."""
     if gdf.empty:
-        return [], []
+        return [], gdf.index
 
     seeds_wgs84 = gdf.to_crs(crs=WGS84_CRS)
     centroids = shapely.centroid(np.asarray(seeds_wgs84.geometry.values))
     has_seed = ~(shapely.is_missing(centroids) | shapely.is_empty(centroids))
-    return list(centroids[has_seed]), list(seeds_wgs84.index[has_seed])
+    # the index itself keeps its labels as they are (a list of labels can be read differently)
+    return list(centroids[has_seed]), seeds_wgs84.index[has_seed]
 
 
 def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> FloatArray:
@@ -188,8 +189,12 @@ def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> Float
         not_points = [region_ids[i] for i in np.flatnonzero(~is_point)]
         raise ValueError(f"Seeds have to be non-empty points: {not_points}.")
 
-    # object dtype keeps the equality of labels (None isn't NaN), as in the index they come from
-    ids = pd.Index(region_ids, dtype=object)
+    # labels compared as in their index, other ones as they are (None isn't NaN, tuples stay flat)
+    ids = (
+        region_ids
+        if isinstance(region_ids, pd.Index)
+        else pd.Index(region_ids, dtype=object, tupleize_cols=False)
+    )
     if ids.has_duplicates:
         repeated_ids = ids[ids.duplicated()].unique().to_list()
         raise ValueError(f"Seeds index has repeated values: {repeated_ids}.")
@@ -413,13 +418,13 @@ def _refine_segments(
     Split segments that drift too far from their great circle in WGS84 coordinates.
 
     Consecutive points are joined with straight lines in longitude and latitude, which bend away
-    from the great circle of an edge. A segment is halved until that drift (measured at its middle)
-    is under an eighth of the distance between the seeds separated by the edge. Every seed is at
-    least half of that distance from the edge, so all seeds stay inside their own regions, however
-    close they are to each other. Regions next to the edge are usually not narrower than that
-    distance either, also far from the seeds, so they don't cross each other (like the long, thin
-    regions at the border of a dense grid of seeds, next to a pole). Edges between distant seeds
-    keep their original resolution.
+    from the great circle of an edge. A segment is halved until that drift (measured at its middle
+    and quarters, as a line can cross the arc at its middle) is under an eighth of the distance
+    between the seeds separated by the edge. Every seed is at least half of that distance from the
+    edge, so all seeds stay inside their own regions, however close they are to each other. Regions
+    next to the edge are usually not narrower than that distance either, also far from the seeds,
+    so they don't cross each other (like the long, thin regions at the border of a dense grid of
+    seeds, next to a pole). Edges between distant seeds keep their original resolution.
 
     Args:
         points (FloatArray): Points on a unit sphere, grouped by edge and ordered along it.
@@ -442,8 +447,20 @@ def _refine_segments(
         middle_lon, middle_lat = _xyz_to_lonlat(middle)
 
         lon_step = (lon[end] - lon[start] + 180) % 360 - 180
-        drift_lon = (middle_lon - lon[start] - lon_step / 2 + 180) % 360 - 180
-        drift = np.hypot(drift_lon, middle_lat - (lat[start] + lat[end]) / 2)
+        lat_step = lat[end] - lat[start]
+        drift = np.zeros(len(start))
+        for fraction, arc_point in (
+            (0.25, points[start] + middle),
+            (0.5, middle),
+            (0.75, middle + points[end]),
+        ):
+            arc_lon, arc_lat = _xyz_to_lonlat(
+                arc_point / np.linalg.norm(arc_point, axis=1)[:, None]
+            )
+            drift_lon = (arc_lon - lon[start] - lon_step * fraction + 180) % 360 - 180
+            drift = np.maximum(
+                drift, np.hypot(drift_lon, arc_lat - lat[start] - lat_step * fraction)
+            )
         # a segment ending on a pole runs along a meridian: straight in WGS84 coordinates
         on_pole = (np.abs(lat[start]) == 90) | (np.abs(lat[end]) == 90)
         too_far = (drift > half_seed_distance[edge] / 4) & ~on_pole

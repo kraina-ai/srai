@@ -209,13 +209,21 @@ def test_repeated_index_value_error(index: list[float], repeated: str) -> None:
         VoronoiRegionalizer(seeds=seeds_gdf)
 
 
-def test_none_and_nan_index_accepted() -> None:
-    """Test checks if None and NaN index labels are different, as in pandas."""
-    index = pd.Index([None, np.nan, 1.0, 2.0, 3.0], dtype=object)
+@pytest.mark.parametrize(  # type: ignore
+    "index",
+    [
+        pd.Index([None, np.nan, 1.0, 2.0, 3.0], dtype=object),
+        pd.Index([(None, "a"), (np.nan, "a"), (1, "b"), (2, "c"), (3, "d")], tupleize_cols=False),
+    ],
+)
+def test_distinct_index_labels_kept(index: pd.Index) -> None:
+    """Test checks if labels distinct in pandas (None and NaN, flat tuples) stay distinct."""
     seeds_gdf = gpd.GeoDataFrame(
         {GEOMETRY_COLUMN: get_random_points(5, 0)}, index=index, crs=WGS84_CRS
     )
-    assert len(VoronoiRegionalizer(seeds=seeds_gdf).transform()) == 5
+    result_gdf = VoronoiRegionalizer(seeds=seeds_gdf).transform()
+    assert result_gdf.index.is_unique
+    assert sorted(map(repr, result_gdf.index)) == sorted(map(repr, index))
 
 
 def test_many_copies_of_a_vertex_merged() -> None:
@@ -302,6 +310,18 @@ def test_dense_projected_grid(step_meters: float, earth_bbox: Polygon) -> None:
     parts = shapely.get_parts(result_gdf.geometry[result_gdf.geom_type == "MultiPolygon"].values)
     bounds = shapely.bounds(parts)
     assert ((np.abs(bounds[:, 0]) == 180) | (np.abs(bounds[:, 2]) == 180)).all()
+
+
+def test_line_crossing_edge_at_its_middle(earth_bbox: Polygon) -> None:
+    """Test checks a segment matching its great circle in the middle, but not between."""
+    seeds = [
+        Point(-22.214652491779, -20.697251623840),
+        Point(-22.200655407427, -20.712370202714),
+        Point(-90, -44.99),
+        Point(157.799344592573, 20.712370202714),
+    ]
+    result_gdf = VoronoiRegionalizer(seeds=seeds, max_meters_between_points=20_000_000).transform()
+    assert_valid_tessellation(result_gdf, seeds, earth_bbox)
 
 
 def test_edge_through_pole(earth_bbox: Polygon) -> None:

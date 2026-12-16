@@ -15,7 +15,7 @@ from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
 from srai.regionalizers import Regionalizer
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Hashable
+    import pandas as pd
 
 
 class VoronoiRegionalizer(Regionalizer):
@@ -85,7 +85,7 @@ class VoronoiRegionalizer(Regionalizer):
 
         from ._spherical_voronoi import _parse_geodataframe_seeds, _validate_seeds
 
-        self.region_ids: list[Hashable]
+        self.region_ids: pd.Index
         self.seeds: list[Point]
         if not isinstance(seeds, gpd.GeoDataFrame):
             seeds = gpd.GeoDataFrame(geometry=list(seeds), crs=WGS84_CRS)
