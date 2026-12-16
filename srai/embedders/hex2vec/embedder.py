@@ -185,6 +185,7 @@ class Hex2VecEmbedder(CountEmbedder):
         from torch.utils.data import DataLoader
 
         trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs)
+        self._is_fitted = False  # a failed refit must not leave an untrained model usable
 
         counts_df = self._get_counts(regions_gdf, features_gdf, joint_gdf)
 
@@ -201,27 +202,13 @@ class Hex2VecEmbedder(CountEmbedder):
         )
         # as in the paper: empty regions would all share one embedding and act as noisy pairs
         non_empty_counts_df = counts_df[counts_df.sum(axis=1) > 0]
-        if negative_sample_areas is None:
-            dataset = NeighbourDataset(
-                non_empty_counts_df, neighbourhood, negative_sample_k_distance
-            )
-        else:
-            from torch.utils.data import ConcatDataset
-
+        groups = None
+        if negative_sample_areas is not None:
             groups = _negative_sample_groups(regions_gdf, negative_sample_areas)
-            groups = groups.reindex(non_empty_counts_df.index)
-            # one dataset per group, so negatives come from the anchor's own group; the loader
-            # still shuffles pairs of all groups into shared batches
-            dataset = ConcatDataset(
-                [
-                    NeighbourDataset(
-                        non_empty_counts_df[(groups == group).to_numpy()],
-                        neighbourhood,
-                        negative_sample_k_distance,
-                    )
-                    for group in sorted(groups.unique())
-                ]
-            )
+            groups = groups.reindex(non_empty_counts_df.index).to_numpy()
+        dataset = NeighbourDataset(
+            non_empty_counts_df, neighbourhood, negative_sample_k_distance, groups
+        )
         dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
 
         trainer = pl.Trainer(**trainer_kwargs)

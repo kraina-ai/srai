@@ -248,11 +248,9 @@ def test_negative_sample_groups() -> None:
     assert _negative_sample_groups(regions, areas).tolist() == [1, 0, 2]
 
 
-@pytest.mark.parametrize("split", [False, True])  # type: ignore
-def test_negatives_within_areas(split: bool, mocker: Any) -> None:
-    """With areas every pair dataset holds the regions of one area; without, one dataset."""
+def test_negatives_within_areas(mocker: Any) -> None:
+    """Areas restrict negatives to the anchor's area and keep all positive pairs."""
     from shapely.geometry import box
-    from torch.utils.data import ConcatDataset
 
     test_files_path = Path(__file__).parent / "test_files"
     name = PREDEFINED_TEST_CASES[0]["test_case_name"]
@@ -263,18 +261,51 @@ def test_negatives_within_areas(split: bool, mocker: Any) -> None:
     west = box(minx, miny, (minx + maxx) / 2, maxy)
     fit = mocker.patch("pytorch_lightning.Trainer.fit")
 
-    Hex2VecEmbedder(encoder_sizes=[4]).fit(
-        regions_gdf,
-        features_gdf,
-        joint_gdf,
-        H3Neighbourhood(regions_gdf),
-        trainer_kwargs={"max_epochs": 1},
-        negative_sample_areas=[west] if split else None,
-    )
-    dataset = fit.call_args.args[1].dataset
-    assert isinstance(dataset, ConcatDataset) == split
-    if split:
-        in_west = regions_gdf.intersects(west)
-        for part, expected in zip(dataset.datasets, [True, False]):
-            ids = list(part._df_loc_to_region_index.values())
-            assert in_west[ids].eq(expected).all()
+    datasets = []
+    for areas in (None, [west]):
+        Hex2VecEmbedder(encoder_sizes=[4]).fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            trainer_kwargs={"max_epochs": 1},
+            negative_sample_areas=areas,
+        )
+        datasets.append(fit.call_args.args[1].dataset)
+    plain, split = datasets
+
+    def pairs(dataset: Any) -> set[tuple[str, str]]:
+        ids = dataset._df_loc_to_region_index
+        return {
+            (ids[a], ids[p])
+            for a, p in zip(dataset._anchor_df_locs_lookup, dataset._positive_df_locs_lookup)
+        }
+
+    assert pairs(split) == pairs(plain)
+    in_west = regions_gdf.intersects(west)
+    for anchor in set(split._anchor_df_locs_lookup):
+        region = split._df_loc_to_region_index[anchor]
+        for _ in range(20):
+            negative = split._df_loc_to_region_index[split._get_random_negative_df_loc(anchor)]
+            assert in_west[negative] == in_west[region]
+
+
+def test_failed_refit_leaves_embedder_unfitted() -> None:
+    """A fit that fails after replacing the model must not leave it usable."""
+    test_files_path = Path(__file__).parent / "test_files"
+    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    embedder._is_fitted = True
+    with pytest.raises(ValueError, match="finite"):
+        embedder.fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            trainer_kwargs={"max_epochs": -1},
+        )
+    with pytest.raises(ModelNotFitException):
+        embedder.transform(regions_gdf, features_gdf, joint_gdf)

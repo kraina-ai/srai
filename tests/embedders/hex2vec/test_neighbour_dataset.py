@@ -3,6 +3,7 @@
 from contextlib import nullcontext as does_not_raise
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -103,3 +104,27 @@ def test_raises_without_negative_candidates() -> None:
     data_df = pd.DataFrame(1, index=regions, columns=["data"])
     with pytest.raises(ValueError, match="no negative candidates"):
         NeighbourDataset(data_df, neighbourhood, negative_sample_k_distance=2)
+
+
+def test_region_without_positives_needs_no_negatives() -> None:
+    """A region with no neighbours in the data is never an anchor, so it may lack negatives."""
+    root_region = "891e205194bffff"
+    neighbourhood = H3Neighbourhood()
+    far_region = next(iter(neighbourhood.get_neighbours_at_distance(root_region, 10)))
+    data_df = pd.DataFrame(1, index=[far_region, root_region], columns=["data"])
+    dataset = NeighbourDataset(data_df, neighbourhood, negative_groups=np.array([1, 0]))
+    assert len(dataset) == 0
+
+
+def test_negative_groups_keep_positive_pairs(regions_data_df: pd.DataFrame) -> None:
+    """Groups change where negatives come from, not the anchor-positive pairs."""
+    neighbourhood = H3Neighbourhood()
+    plain: NeighbourDataset[str] = NeighbourDataset(regions_data_df, neighbourhood)
+    groups = np.arange(len(regions_data_df)) % 2
+    grouped: NeighbourDataset[str] = NeighbourDataset(
+        regions_data_df, neighbourhood, negative_groups=groups
+    )
+    assert (grouped._anchor_df_locs_lookup == plain._anchor_df_locs_lookup).all()
+    assert (grouped._positive_df_locs_lookup == plain._positive_df_locs_lookup).all()
+    for anchor in range(0, len(regions_data_df), 97):
+        assert groups[grouped._get_random_negative_df_loc(anchor)] == groups[anchor]

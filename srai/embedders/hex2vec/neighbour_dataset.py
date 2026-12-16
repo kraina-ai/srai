@@ -8,7 +8,7 @@ References:
     [1] https://dl.acm.org/doi/10.1145/3486635.3491076
 """
 
-from typing import TYPE_CHECKING, Any, Generic, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, NamedTuple, Optional, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -62,6 +62,7 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
         data: pd.DataFrame,
         neighbourhood: Neighbourhood[T],
         negative_sample_k_distance: int = 2,
+        negative_groups: Optional[np.ndarray] = None,
     ):
         """
         Initialize NeighbourDataset.
@@ -73,6 +74,9 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
             negative_sample_k_distance (int): How many neighbours away to sample negative regions.
                 For example, if k=2, then the negative regions will be sampled from regions that are
                 at least 3 hops away from the anchor region. Has to be >= 2.
+            negative_groups (Optional[np.ndarray]): Group label of every row of data. Negatives
+                of an anchor are sampled only from rows of its group; positive pairs use all rows.
+                Defaults to None (one group).
 
         Raises:
             ValueError: If negative_sample_k_distance < 2.
@@ -83,6 +87,14 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
         self._data = torch.Tensor(data.to_numpy())
         self._assert_negative_sample_k_distance_correct(negative_sample_k_distance)
         self._negative_sample_k_distance = negative_sample_k_distance
+        self._groups = (
+            np.zeros(len(data), dtype=int)
+            if negative_groups is None
+            else np.asarray(negative_groups)
+        )
+        self._group_rows = {
+            group: np.flatnonzero(self._groups == group) for group in set(self._groups)
+        }
 
         self._anchor_df_locs_lookup: np.ndarray
         self._positive_df_locs_lookup: np.ndarray
@@ -125,10 +137,13 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
                 for excluded_index in indices_excluded_from_negatives
                 if excluded_index in self._region_index_to_df_loc
             }
-            if len(excluded) >= len(data):
+            # a region without positive pairs is never an anchor, so it needs no negatives
+            group = self._groups[region_df_loc]
+            excluded_in_group = sum(self._groups[loc] == group for loc in excluded)
+            if neighbours_df_locs and excluded_in_group >= len(self._group_rows[group]):
                 raise ValueError(
-                    f"Region {region_index} has no negative candidates: all regions are within"
-                    f" {self._negative_sample_k_distance} hops. Use more regions."
+                    f"Region {region_index} has no negative candidates: all regions of its group"
+                    f" are within {self._negative_sample_k_distance} hops. Use more regions."
                 )
             self._excluded_from_negatives[region_df_loc] = excluded
 
@@ -168,9 +183,10 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
 
     def _get_random_negative_df_loc(self, input_df_loc: int) -> int:
         excluded_df_locs = self._excluded_from_negatives[input_df_loc]
-        negative_candidate: int = np.random.randint(0, len(self._data))  # noqa: NPY002
+        candidates = self._group_rows[self._groups[input_df_loc]]
+        negative_candidate = int(candidates[np.random.randint(len(candidates))])  # noqa: NPY002
         while negative_candidate in excluded_df_locs:
-            negative_candidate = np.random.randint(0, len(self._data))  # noqa: NPY002
+            negative_candidate = int(candidates[np.random.randint(len(candidates))])  # noqa: NPY002
         return negative_candidate
 
     def _assert_negative_sample_k_distance_correct(self, negative_sample_k_distance: int) -> None:
