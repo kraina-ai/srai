@@ -23,7 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
 - Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
-- Regions crossing the antimeridian are returned by the `VoronoiRegionalizer` as a MultiPolygon split at -180 and 180 degrees, other regions as a single Polygon instead of a MultiPolygon split into sphere quadrants
+- Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
+- Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
+- `max_meters_between_points` of the `VoronoiRegionalizer` has to be positive and is checked when the regionalizer is created (a negative value kept only the ends of every edge)
 
 ### Deprecated
 
@@ -45,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VoronoiRegionalizer` regions covering the whole globe for seeds on a regular grid (cocircular seeds)
 - Invalid `VoronoiRegionalizer` geometries of regions crossing the equator or the prime meridian
 - `VoronoiRegionalizer` errors for seeds closer than a few centimeters, clustered within a kilometer or with a region boundary running through a pole
+- `VoronoiRegionalizer` seeds left out by scipy from a cluster within a few meters raise an error naming them, instead of returning fewer regions than seeds or failing with a `Buffer dtype mismatch` error
 - Missing and empty geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error, also in a list of seeds, which keeps positions in the list as the index of regions
 - Overlapping `VoronoiRegionalizer` regions next to the poles for dense grids of seeds (long, thin regions at the border of a grid)
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely

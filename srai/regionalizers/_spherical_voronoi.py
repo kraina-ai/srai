@@ -47,6 +47,7 @@ POLES = (np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0]))
 def generate_voronoi_regions(
     seeds: list[Point],
     max_meters_between_points: int = 10_000,
+    region_ids: Optional[Sequence[Hashable]] = None,
 ) -> list[Union[Polygon, MultiPolygon]]:
     """
     Generate Thiessen polygons for a given list of seeds.
@@ -61,6 +62,8 @@ def generate_voronoi_regions(
             consecutive points on an edge of a resulting polygon. Higher number results in lower
             resolution of a polygon. Edges between close seeds get more points where needed, so
             that every seed lies inside its own region. Defaults to 10_000 (10 kilometers).
+        region_ids (Sequence[Hashable], optional): Ids of seeds used in error messages.
+            Defaults to positions of seeds in the list.
 
     Returns:
         List[Union[Polygon, MultiPolygon]]: Regions in the order of seeds. Regions crossing
@@ -71,15 +74,16 @@ def generate_voronoi_regions(
         ValueError: If any seed isn't a non-empty point.
         ValueError: If any seed is duplicated (closer than ~6 cm to another one).
         ValueError: If any seed is outside WGS84 coordinates domain.
-        ValueError: If seeds lie on a single great circle or are clustered too tightly.
+        ValueError: If seeds lie on a single circle or are clustered too tightly.
         ValueError: If max_meters_between_points isn't positive.
     """
-    region_ids = list(range(len(seeds)))
+    if region_ids is None:
+        region_ids = list(range(len(seeds)))
     if max_meters_between_points <= 0:
         raise ValueError("max_meters_between_points must be positive.")
 
     sphere_points = _validate_seeds(seeds, region_ids)
-    sv = _calculate_spherical_voronoi(sphere_points)
+    sv = _calculate_spherical_voronoi(sphere_points, region_ids)
 
     vertices = _recompute_vertices(sv, *shapely.get_coordinates(seeds).T)
     vertices, regions = _merge_duplicated_vertices(vertices, sv.regions)
@@ -199,7 +203,9 @@ def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> Float
     return sphere_points
 
 
-def _calculate_spherical_voronoi(sphere_points: FloatArray) -> SphericalVoronoi:
+def _calculate_spherical_voronoi(
+    sphere_points: FloatArray, region_ids: Sequence[Hashable]
+) -> SphericalVoronoi:
     try:
         sv = SphericalVoronoi(
             sphere_points, radius=1, center=np.zeros(3), threshold=SCIPY_THRESHOLD
@@ -208,9 +214,20 @@ def _calculate_spherical_voronoi(sphere_points: FloatArray) -> SphericalVoronoi:
         if "Rank" not in str(ex):
             raise
         raise ValueError(
-            "Seeds lie on a single great circle or are clustered too tightly"
-            " (within tens of meters) to build a tessellation on a sphere."
+            "Seeds lie on a single circle (like a great circle or a parallel) or are clustered"
+            " too tightly (within tens of meters) to build a tessellation on a sphere."
         ) from ex
+    # qhull leaves out a seed lying almost on the plane of its neighbours (closer than a few meters)
+    lost_seeds_ids = [
+        region_ids[i]
+        for i in range(len(sphere_points))
+        if i >= len(sv.regions) or not sv.regions[i]
+    ]
+    if lost_seeds_ids:
+        raise ValueError(
+            "Seeds clustered too tightly (within a few meters) to get their own regions:"
+            f" {lost_seeds_ids}."
+        )
     sv.sort_vertices_of_regions()
     return sv
 

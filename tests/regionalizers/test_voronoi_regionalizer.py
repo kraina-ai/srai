@@ -132,20 +132,46 @@ def test_single_seed_algorithm_error() -> None:
 
 def test_seeds_on_great_circle_value_error() -> None:
     """Test checks if seeds lying on a single great circle are disallowed."""
-    with pytest.raises(ValueError, match="single great circle"):
+    with pytest.raises(ValueError, match="single circle"):
         generate_voronoi_regions(seeds=[Point(lon, 0) for lon in (0, 10, 20, 30, 40)])
+
+
+@pytest.mark.parametrize("center_first", [True, False])  # type: ignore
+def test_seed_left_out_by_scipy_value_error(center_first: bool) -> None:
+    """Test checks if a seed in a tight cluster, left out by scipy, is reported."""
+    # the center of a 10 cm hexagon lies ~1e-16 off its plane, below the precision of scipy
+    center = _lonlat_to_xyz(np.array([17.0]), np.array([51.0]))[0]
+    east = np.cross([0.0, 0.0, 1.0], center)
+    east /= np.linalg.norm(east)
+    north = np.cross(center, east)
+    angles = np.radians(np.arange(0, 360, 60))
+    offsets = np.outer(np.cos(angles), east) + np.outer(np.sin(angles), north)
+    hexagon = center + offsets * 0.1 / EARTH_RADIUS_METERS
+    hexagon /= np.linalg.norm(hexagon, axis=1, keepdims=True)
+    far_seeds = [Point(-100, 30), Point(60, -40), Point(150, 20), Point(-30, -70)]
+    cluster = _to_points(hexagon)
+    seeds = [*far_seeds, *cluster, *_to_points(center[None])]
+    if center_first:
+        seeds = seeds[-1:] + seeds[:-1]
+    center_id = 0 if center_first else len(seeds) - 1
+    with pytest.raises(ValueError, match=rf"own regions: \[{center_id}\]"):
+        generate_voronoi_regions(seeds=seeds)
 
 
 def test_non_positive_max_meters_between_points_value_error() -> None:
     """Test checks if the resolution has to be positive."""
     with pytest.raises(ValueError):
         generate_voronoi_regions(seeds=get_random_points(10, 0), max_meters_between_points=0)
+    with pytest.raises(ValueError, match="must be positive"):
+        VoronoiRegionalizer(seeds=get_random_points(10, 0), max_meters_between_points=-1)
 
 
 def test_deprecated_multiprocessing_parameters(gdf_earth_poles: gpd.GeoDataFrame) -> None:
     """Test checks if multiprocessing parameters are deprecated."""
     with pytest.warns(FutureWarning):
-        VoronoiRegionalizer(seeds=gdf_earth_poles, num_of_multiprocessing_workers=2)
+        vr = VoronoiRegionalizer(seeds=gdf_earth_poles, num_of_multiprocessing_workers=2)
+    assert vr.num_of_multiprocessing_workers == 2
+    assert vr.multiprocessing_activation_threshold is None
 
 
 def test_missing_and_empty_seeds_removed(earth_bbox: Polygon) -> None:

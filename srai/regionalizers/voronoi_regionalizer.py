@@ -48,7 +48,7 @@ class VoronoiRegionalizer(Regionalizer):
         Args:
             seeds (Union[gpd.GeoDataFrame, List[Point]]): List of points or a GeoDataFrame
                 with seeds for creating a tessellation. Every non-point geometry will be mapped
-                to a centroid. Minimum 4 seeds are required. Seeds cannot lie on a single arc.
+                to a centroid. Minimum 4 seeds are required. Seeds cannot lie on a single circle.
                 Empty and missing seeds will be removed. Regions are indexed with the index of
                 a GeoDataFrame, which has to be unique, or with positions in a list.
             max_meters_between_points (int): Maximal distance in meters between two consecutive
@@ -67,6 +67,7 @@ class VoronoiRegionalizer(Regionalizer):
             ValueError: If provided seeds geodataframe has no crs defined.
             ValueError: If provided seeds geodataframe has a repeated index value.
             ValueError: If any seed is outside WGS84 coordinates domain.
+            ValueError: If max_meters_between_points isn't positive.
         """
         import_optional_dependencies(dependency_group="voronoi", modules=["scipy"])
 
@@ -91,7 +92,11 @@ class VoronoiRegionalizer(Regionalizer):
         self.seeds, self.region_ids = _parse_geodataframe_seeds(seeds)
 
         _validate_seeds(self.seeds, self.region_ids)
+        if max_meters_between_points <= 0:
+            raise ValueError("max_meters_between_points must be positive.")
         self.max_meters_between_points = max_meters_between_points
+        self.num_of_multiprocessing_workers = num_of_multiprocessing_workers
+        self.multiprocessing_activation_threshold = multiprocessing_activation_threshold
 
     def transform(self, gdf: Optional[gpd.GeoDataFrame] = None) -> gpd.GeoDataFrame:
         """
@@ -112,7 +117,7 @@ class VoronoiRegionalizer(Regionalizer):
 
         Raises:
             ValueError: If provided geodataframe has no crs defined.
-            ValueError: If seeds are laying on a single arc or are clustered too tightly.
+            ValueError: If seeds are laying on a single circle or are clustered too tightly.
         """
         from ._spherical_voronoi import generate_voronoi_regions
 
@@ -123,7 +128,9 @@ class VoronoiRegionalizer(Regionalizer):
 
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
         generated_regions = generate_voronoi_regions(
-            seeds=self.seeds, max_meters_between_points=self.max_meters_between_points
+            seeds=self.seeds,
+            max_meters_between_points=self.max_meters_between_points,
+            region_ids=self.region_ids,
         )
         regions_gdf = gpd.GeoDataFrame(
             data={GEOMETRY_COLUMN: generated_regions}, index=self.region_ids, crs=WGS84_CRS
