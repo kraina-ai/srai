@@ -30,19 +30,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
 - BREAKING! `OSMTileLoader` renders tiles from a MapLibre `style` (VersaTiles Colorful by default) with `ml2drender` instead of downloading them from a raster tile server: `zoom` is its first argument, `tile_server_url` is replaced by `style` (also an URL template of raster tiles) and `auth_token` is removed, tiles are RGB images, and Python 3.11 or newer is required
+- Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
+- Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
+- Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
+- `max_meters_between_points` of the `VoronoiRegionalizer` has to be positive and is checked when the regionalizer is created (a negative value kept only the ends of every edge)
+
+### Deprecated
+
+- `num_of_multiprocessing_workers` and `multiprocessing_activation_threshold` parameters of the `VoronoiRegionalizer`, ignored since the tessellation runs in a single process
 
 ### Removed
 
 - Support for Python 3.9
 - `overpass` dependency
+- `pymap3d`, `haversine` and `spherical-geometry` dependencies of the `voronoi` group
+- GeoDataFrame seeds and multiprocessing parameters of the internal `generate_voronoi_regions` function, which takes a list of points (a GeoDataFrame raises a `TypeError`, the `VoronoiRegionalizer` still takes one)
 
 ### Fixed
 
+- Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
 - Row order of the `CountEmbedder` output (and of the embedders based on it), which no longer followed the `regions_gdf` index after the switch to the streaming engine
 - Installation of image libraries in the documentation workflows on new GitHub runners
 - GTFS feeds in the example notebook and README downloaded from the Mobility Database instead of the closed TransitFeeds
 - Retried network errors of Overpass and Nominatim requests in the `OSMOnlineLoader`, `OSMWayLoader` and `geocode_to_region_gdf` (up to 5 retries with an exponential backoff); error responses are no longer returned as empty data by the `OSMWayLoader`
+- `VoronoiRegionalizer` regions covering a pole missing a part next to it
+- `VoronoiRegionalizer` regions covering the whole globe for seeds on a regular grid (cocircular seeds)
+- Invalid `VoronoiRegionalizer` geometries of regions crossing the equator or the prime meridian
+- `VoronoiRegionalizer` errors for seeds closer than a few centimeters, clustered within a kilometer or with a region boundary running through a pole
+- `VoronoiRegionalizer` seeds left out by scipy from a cluster within a few meters raise an error naming them, instead of returning fewer regions than seeds or failing with a `Buffer dtype mismatch` error
+- Missing and empty geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error, also in a list of seeds, which keeps positions in the list as the index of regions
+- Overlapping `VoronoiRegionalizer` regions next to the poles for dense grids of seeds (long, thin regions at the border of a grid)
+- `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
 
 ## [0.10.2] - 2025-11-04
 
