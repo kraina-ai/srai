@@ -8,6 +8,7 @@ References:
 """
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional, Union, cast
 
@@ -16,7 +17,7 @@ import pandas as pd
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import Embedder
-from srai.embedders.loc2vec.dataset import Loc2VecDataset
+from srai.embedders.loc2vec.dataset import GroupBatchSampler, Loc2VecDataset
 from srai.embedders.loc2vec.model import Loc2VecModel
 from srai.embedders.loc2vec.rendering import decode_tile
 from srai.exceptions import ModelNotFitException
@@ -135,7 +136,7 @@ class Loc2VecEmbedder(Embedder):
 
     def fit(
         self,
-        tiles_gdf: pd.DataFrame,
+        tiles_gdf: Union[pd.DataFrame, Sequence[pd.DataFrame]],
         min_occupancy: Optional[float] = 0.0,
         occupancy_weighting: bool = False,
         learning_rate: float = 0.001,
@@ -145,8 +146,11 @@ class Loc2VecEmbedder(Embedder):
         Fit the model to tiles of regions.
 
         Args:
-            tiles_gdf (pd.DataFrame): Tiles of regions with their positives, as of
-                `Loc2VecTileRenderer`: columns `tile`, `positives` and `occupancy`.
+            tiles_gdf (Union[pd.DataFrame, Sequence[pd.DataFrame]]): Tiles of regions with their
+                positives, as of `Loc2VecTileRenderer`: columns `tile`, `positives` and
+                `occupancy`. Or a sequence of such frames, such as one per city: every batch is
+                then of one frame, so negatives of a location are of its own city. Not in Loc2Vec,
+                which trained on one area. A concatenated frame mixes cities in batches instead.
             min_occupancy (Optional[float], optional): Regions train only if a larger share of
                 pixels of their tile is drawn. Not in Loc2Vec, whose locations were visited
                 places. Defaults to 0: regions with empty tiles are left out. None keeps all.
@@ -159,43 +163,45 @@ class Loc2VecEmbedder(Embedder):
 
         Raises:
             ValueError: If tiles have no positives.
-            ValueError: If fewer than two regions are left to train on.
+            ValueError: If no frame has two regions left to train on.
         """
         import pytorch_lightning as pl
-        from torch.utils.data import WeightedRandomSampler
+        from torch.utils.data import ConcatDataset
 
-        if "positives" not in tiles_gdf.columns:
+        frames = [tiles_gdf] if isinstance(tiles_gdf, pd.DataFrame) else list(tiles_gdf)
+        if any("positives" not in frame.columns for frame in frames):
             raise ValueError(
                 "Training needs positives of tiles: draw them with positives_per_location > 0."
             )
-        occupancy = tiles_gdf["occupancy"].to_numpy()
-        kept = occupancy > (-1 if min_occupancy is None else min_occupancy)
-        if kept.sum() < 2:
+        threshold = -1 if min_occupancy is None else min_occupancy
+        kept = [frame["occupancy"].to_numpy() > threshold for frame in frames]
+        if max(k.sum() for k in kept) < 2:
             raise ValueError(
-                f"{kept.sum()} of {len(tiles_gdf)} regions have more than {min_occupancy} of their"
-                " tiles drawn: two or more are needed, negatives are tiles of other regions."
+                f"At most {max(k.sum() for k in kept)} regions of a frame have more than"
+                f" {min_occupancy} of their tiles drawn: two or more are needed, negatives are"
+                " tiles of other regions of the frame."
             )
-        dataset = Loc2VecDataset(
-            tiles_gdf["tile"].to_numpy()[kept],
-            tiles_gdf["positives"].to_numpy()[kept],
-            self._positives_per_batch,
-        )
-        sampler = (
-            WeightedRandomSampler(occupancy[kept].tolist(), len(dataset))
+        datasets = [
+            Loc2VecDataset(
+                frame["tile"].to_numpy()[k],
+                frame["positives"].to_numpy()[k],
+                self._positives_per_batch,
+            )
+            for frame, k in zip(frames, kept)
+        ]
+        weights = (
+            np.concatenate([f["occupancy"].to_numpy()[k] for f, k in zip(frames, kept)]).tolist()
             if occupancy_weighting
             else None
         )
         dataloader = DataLoader(
-            dataset,
-            batch_size=self._batch_size,
-            shuffle=sampler is None,
-            sampler=sampler,
-            # A last batch of one location would have no negative.
-            drop_last=len(dataset) % self._batch_size == 1,
+            ConcatDataset(datasets),
+            batch_sampler=GroupBatchSampler([len(d) for d in datasets], self._batch_size, weights),
         )
 
         if self._model is None:
-            channels, tile_size, _ = decode_tile(dataset._tiles[0]).shape
+            first = next(dataset for dataset in datasets if len(dataset))
+            channels, tile_size, _ = decode_tile(first._tiles[0]).shape
             self._model = Loc2VecModel(
                 in_channels=channels,
                 tile_size=tile_size,
@@ -212,18 +218,24 @@ class Loc2VecEmbedder(Embedder):
         trainer.fit(self._model, dataloader)
         self._is_fitted = True
 
-    def fit_transform(self, tiles_gdf: pd.DataFrame, **fit_arguments: Any) -> pd.DataFrame:
+    def fit_transform(
+        self, tiles_gdf: Union[pd.DataFrame, Sequence[pd.DataFrame]], **fit_arguments: Any
+    ) -> pd.DataFrame:
         """
         Fit the model to tiles of regions and create region embeddings.
 
         Args:
-            tiles_gdf (pd.DataFrame): Tiles of regions with their positives, as in `fit`.
+            tiles_gdf (Union[pd.DataFrame, Sequence[pd.DataFrame]]): Tiles of regions with their
+                positives, or a sequence of such frames, as in `fit`.
             **fit_arguments (Any): Other arguments of `fit`.
 
         Returns:
-            pd.DataFrame: Region embeddings, also of regions that were left out of training.
+            pd.DataFrame: Region embeddings, also of regions that were left out of training, of
+                all frames one after another.
         """
         self.fit(tiles_gdf, **fit_arguments)
+        if not isinstance(tiles_gdf, pd.DataFrame):
+            tiles_gdf = pd.concat(list(tiles_gdf))
         return self.transform(tiles_gdf)
 
     def _check_is_fitted(self) -> None:

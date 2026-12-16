@@ -108,7 +108,7 @@ def test_fit_transform_monaco(monaco_tiles: gpd.GeoDataFrame, tmp_path: Path) ->
 
 @requires_renderer  # type: ignore
 def test_fit_options(monaco_tiles: gpd.GeoDataFrame) -> None:
-    """Test all regions, weighting by occupancy, too few regions and tiles without positives."""
+    """Test all regions, weighting by occupancy, frames of cities, too few regions, no positives."""
     seed_everything(0)
     embedder = Loc2VecEmbedder(**SMALL)
     embeddings = embedder.fit_transform(
@@ -116,6 +116,11 @@ def test_fit_options(monaco_tiles: gpd.GeoDataFrame) -> None:
     )
     assert embeddings.shape == (len(monaco_tiles), 16)
     assert np.isfinite(embeddings.to_numpy()).all()
+
+    # Frames of two "cities": batches of one each, embeddings of both one after another.
+    halves = [monaco_tiles.iloc[::2], monaco_tiles.iloc[1::2]]
+    embeddings = Loc2VecEmbedder(**SMALL).fit_transform(halves, **FIT)
+    assert embeddings.index.equals(pd.concat(halves).index)
 
     with pytest.raises(ValueError, match="two or more are needed"):
         Loc2VecEmbedder(**SMALL).fit(monaco_tiles, min_occupancy=0.9, **FIT)

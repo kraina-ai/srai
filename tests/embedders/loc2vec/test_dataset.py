@@ -6,7 +6,7 @@ import torch
 from pytorch_lightning import seed_everything
 from torch.utils.data import DataLoader
 
-from srai.embedders.loc2vec.dataset import Loc2VecDataset
+from srai.embedders.loc2vec.dataset import GroupBatchSampler, Loc2VecDataset
 from srai.embedders.loc2vec.rendering import encode_tile, positive_views
 
 
@@ -94,3 +94,23 @@ def test_positive_views() -> None:
     again, _ = positive_views(centers, count=500, seed=0)
     np.testing.assert_array_equal(again, views)
     assert not np.array_equal(positive_views(centers, count=500, seed=1)[0], views)
+
+
+def test_group_batch_sampler() -> None:
+    """Test if every batch is of one group, and every location of a group comes once an epoch."""
+    groups = [range(7), range(7, 10), range(10, 11)]  # the last group cannot make a batch
+    sampler = GroupBatchSampler([len(g) for g in groups], batch_size=3)
+    seed_everything(0)
+    epochs = [list(sampler) for _ in range(2)]
+    assert epochs[0] != epochs[1]  # a new order every epoch
+    for batches in epochs:
+        assert len(batches) == len(sampler) == 3  # 7 = 3 + 3 + 1 (left out), 3, 1 (left out)
+        assert all(1 < len(b) <= 3 and any(set(b) <= set(g) for g in groups) for b in batches)
+        drawn = [i for b in batches for i in b]
+        # Each location once, but one of the first group, at random, and the last group alone.
+        assert len(drawn) == len(set(drawn)) == 9
+        assert {7, 8, 9} <= set(drawn) <= set(range(10))
+
+    # With weights, locations of weight 0 are never drawn.
+    weighted = GroupBatchSampler([7, 3, 1], batch_size=3, weights=[1] * 6 + [0] + [1] * 4)
+    assert all(6 not in b for _ in range(20) for b in weighted)

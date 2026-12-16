@@ -8,7 +8,7 @@ References:
     1. https://sentiance.com/loc2vec-learning-location-embeddings-w-triplet-loss-networks
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Optional, Union
 
 import numpy as np
@@ -96,3 +96,69 @@ class Loc2VecDataset(Dataset["torch.Tensor"]):  # type: ignore
         own = self._positives[index]
         drawn = torch.randperm(len(own))[: self._positives_per_item].sort().values.tolist()
         return anchor, torch.from_numpy(np.stack([decode_tile(own[i]) for i in drawn]))
+
+
+class GroupBatchSampler:
+    """
+    Batches of locations of one group each, such as of one city.
+
+    Negatives of a location are the other locations of its batch: in batches of one city, they are
+    of its city. Groups are consecutive ranges of locations, as datasets of a `ConcatDataset`.
+    Every epoch, the locations of each group are shuffled, or drawn in proportion to weights with
+    replacement, and cut into batches; batches of all groups come in random order. A batch of one
+    location is left out, as it has no negative.
+    """
+
+    def __init__(
+        self,
+        group_sizes: Sequence[int],
+        batch_size: int,
+        weights: Optional[Sequence[float]] = None,
+    ):
+        """
+        Initialize the GroupBatchSampler.
+
+        Args:
+            group_sizes (Sequence[int]): Number of locations of each group.
+            batch_size (int): Number of locations in a batch.
+            weights (Optional[Sequence[float]], optional): Weight of each location, of all groups
+                one after another. Defaults to None: every location once an epoch.
+        """
+        self._group_sizes = list(group_sizes)
+        self._batch_size = batch_size
+        self._weights = weights
+
+    def __iter__(self) -> Iterator[list[int]]:
+        """
+        Draw batches of an epoch.
+
+        Yields:
+            list[int]: Indices of the locations of a batch.
+        """
+        import torch
+
+        batches = []
+        start = 0
+        for size in self._group_sizes:
+            if self._weights is None:
+                order = torch.randperm(size)
+            else:
+                weights = torch.tensor(self._weights[start : start + size], dtype=torch.double)
+                order = torch.multinomial(weights, size, replacement=True)
+            indices = (order + start).tolist()
+            batches += [indices[i : i + self._batch_size] for i in range(0, size, self._batch_size)]
+            start += size
+        batches = [batch for batch in batches if len(batch) > 1]
+        for i in torch.randperm(len(batches)).tolist():
+            yield batches[i]
+
+    def __len__(self) -> int:
+        """
+        Return the number of batches of an epoch.
+
+        Returns:
+            int: Number of batches.
+        """
+        return sum(
+            size // self._batch_size + (size % self._batch_size > 1) for size in self._group_sizes
+        )
