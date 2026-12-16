@@ -8,10 +8,11 @@ References:
 """
 
 import math
-from typing import TYPE_CHECKING, Callable, Union
+from typing import TYPE_CHECKING, Any, Callable, Union
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import Model
+from srai.embedders._base import cosine_lr_schedule
 
 if TYPE_CHECKING:  # pragma: no cover
     import torch
@@ -97,7 +98,7 @@ def build_mask_funcs(R: int) -> tuple[Callable[[int, int], float], ...]:
 
     def w_dist(i: int, j: int) -> float:
         """
-        The Distance Weighting Kernel. Equation (6) in [1].
+        The Distance Weighting Kernel. Equation (5) in [1].
 
         Args:
             i (int): row index of the first point
@@ -265,8 +266,9 @@ class HexagonalConv2d(nn.Module):  # type: ignore
         Returns:
             torch.Tensor: The output tensor.
         """
-        self.conv.weight = nn.Parameter(self.conv.weight * self.hexagonal_mask)
-        return self.conv(x)
+        # Mask functionally: replacing self.conv.weight with a new Parameter would detach it
+        # from the optimizer and the convolution weights would never be trained.
+        return self.conv._conv_forward(x, self.conv.weight * self.hexagonal_mask, self.conv.bias)
 
 
 class HexagonalConvTranspose2d(HexagonalConv2d):
@@ -310,6 +312,30 @@ class HexagonalConvTranspose2d(HexagonalConv2d):
             bias=bias,
         )
         self.register_buffer("hexagonal_mask", self._create_hexagonal_mask())
+
+    def forward(self, x: "torch.Tensor") -> "torch.Tensor":
+        """
+        Forward pass of the HexagonalConvTranspose2d.
+
+        Args:
+            x (torch.Tensor): The input tensor.
+
+        Returns:
+            torch.Tensor: The output tensor.
+        """
+        import torch.nn.functional as F
+
+        conv = self.conv
+        return F.conv_transpose2d(
+            x,
+            conv.weight * self.hexagonal_mask,
+            conv.bias,
+            conv.stride,
+            conv.padding,
+            conv.output_padding,
+            conv.groups,
+            conv.dilation,
+        )
 
 
 class Reshape(nn.Module):  # type: ignore
@@ -370,22 +396,30 @@ class GeoVeXZIP(nn.Module):  # type: ignore
         Returns:
             Tuple[torch.Tensor, torch.Tensor]: The predicted pi and lambda tensors.
         """
-        _x = x.view(-1, self.M, self.M, self.in_dim)
-        pi = torch.sigmoid(self.pi(_x)).view(
-            -1,
-            self.out_dim,
-            self.M,
-            self.M,
-        )
-        lambda_ = torch.exp(self.lambda_(_x)).view(
-            -1,
-            self.out_dim,
-            self.M,
-            self.M,
-        )
-        # clamp pi to avoid nan's
+        import torch.nn.functional as F
+
+        # The dense layers act on the channels of each cell, applied as 1x1 convolutions with the
+        # same weights. No permute: on Apple GPUs (MPS, torch 2.2) gradients through permuted
+        # views came out several times too large, which stopped training there.
+        pi = torch.sigmoid(F.conv2d(x, self.pi.weight[:, :, None, None], self.pi.bias))
+        # Not in the paper (Sec. 3.5, Eq. 3: lambda = exp(.), unbounded): the log-rate is clamped
+        # to [-20, 20] as a numerical safeguard, so exp() stays finite and log(lambda) > -inf.
+        # Counts above e^20 (~5e8) would be under-predicted.
+        log_rate = F.conv2d(x, self.lambda_.weight[:, :, None, None], self.lambda_.bias)
+        lambda_ = torch.exp(log_rate.clamp(-20, 20))
+        # clamp pi to avoid nan's (also not in the paper, same purpose)
         clamped_pi = torch.clamp(pi, 1e-6, 1 - 1e-6)
         return clamped_pi, lambda_
+
+
+def too_few_features_message(num_features: int, conv_layer_size: int) -> str:
+    """Error for inputs with fewer features than channels in the first convolution."""
+    suggestion = 2 ** int(math.log2(num_features)) if num_features > 0 else 1
+    return (
+        f"GeoVeX needs at least as many input features as channels in its first convolutional "
+        f"layer: got {num_features} features and convolutional_layer_size={conv_layer_size}. "
+        f"Pass convolutional_layer_size={suggestion} (any value <= {num_features} works)."
+    )
 
 
 class GeoVexModel(Model):
@@ -404,8 +438,9 @@ class GeoVexModel(Model):
         radius: int,
         conv_layers: int = 2,
         emb_size: int = 32,
-        learning_rate: float = 1e-5,
+        learning_rate: float = 1e-4,
         conv_layer_size: int = 256,
+        cosine_lr: bool = True,
     ):
         """
         Initialize the GeoVeX model.
@@ -415,11 +450,15 @@ class GeoVexModel(Model):
             radius (int): the radius of the hexagonal region
             conv_layers (int, optional): The number of convolutional layers. Defaults to 2.
             emb_size (int, optional): The dimension of the inner embedding. Defaults to 32.
-            learning_rate (float, optional): The learning rate. Defaults to 1e-5.
+            learning_rate (float, optional): The learning rate. Defaults to 1e-4, as in
+                GeoVexEmbedder.
             conv_layer_size (int, optional): The size of the initial convolutional layer.
+            cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
+                step, to 1% of `learning_rate` at the end of training. Not in the paper, which
+                gives no training schedule. Defaults to True, see `GeoVexEmbedder.fit`.
         """
         if k_dim < conv_layer_size:
-            raise ValueError(f"k_dim must be greater than {conv_layer_size}")
+            raise ValueError(too_few_features_message(k_dim, conv_layer_size))
 
         if conv_layers < 2:
             raise ValueError("conv_layers must be greater than 1")
@@ -441,33 +480,33 @@ class GeoVexModel(Model):
         self.emb_size = emb_size
         self.conv_layer_size = conv_layer_size
         self.conv_layers = conv_layers
+        self.cosine_lr = cosine_lr
 
         # input size is 2R + 2
         self.M = get_shape(self.R)
 
-        # calculate the padding to preserve the input size
-        #  equation for output size with stride is
-        #  out_size = (in_size - kernel_size + padding + stride) / stride
-        stride = 2
-        kernel_size = 3
-        padding = math.ceil(((stride - 1) * self.M - stride + kernel_size) / 2)
-
-        # find the size of the linear layer
-        # equation is the output size of the conv layers
-        in_size = self.M
+        # grid size after each stride-2 conv (kernel 3) and after each transposed conv back
         ll_padding = 0 if self.R < 5 else 1
+        out_size = self.M
         for _ in range(conv_layers - 1):
-            out_size = math.floor(
-                (in_size - kernel_size + ll_padding + stride) / stride,
+            out_size = (out_size + 2 * ll_padding - 3) // 2 + 1
+        decoded_size = out_size
+        for _ in range(conv_layers - 1):
+            decoded_size = 2 * decoded_size - 2 * ll_padding + 2
+        if out_size < 1 or decoded_size != self.M:
+            raise ValueError(
+                f"radius {self.R} with {conv_layers} conv layers does not fit the"
+                f" {self.M}x{self.M} grid (decoder would output {decoded_size}x{decoded_size});"
+                " pick another radius or number of layers, e.g. radius 7 with 3 layers."
             )
-            in_size = out_size
 
         conv_sizes = [conv_layer_size * 2**i for i in range(conv_layers)]
         self.encoder = nn.Sequential(
             nn.BatchNorm2d(self.k_dim),
             nn.ReLU(),
-            # have to add padding to preserve the input size
-            HexagonalConv2d(self.k_dim, conv_sizes[0], kernel_size=3, stride=2, padding=padding),
+            # size-preserving first conv (16x16 -> 16x16 in the paper); stride 2 with wide zero
+            # padding only downsampled the grid inside a frame of zeros
+            HexagonalConv2d(self.k_dim, conv_sizes[0], kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(conv_layer_size),
             nn.ReLU(),
             *(
@@ -563,18 +602,15 @@ class GeoVexModel(Model):
         self.log("validation_loss", loss, on_step=True, on_epoch=True)
         return loss
 
-    def configure_optimizers(self) -> list["torch.optim.Optimizer"]:
-        """
-        Configure the optimizers. This is called by PyTorch Lightning.
-
-        Returns:
-            List[torch.optim.Optimizer]: The optimizers.
-        """
+    def configure_optimizers(self) -> Any:
+        """Configure the optimizer and, with `cosine_lr`, its per-step learning rate schedule."""
         opt: torch.optim.Optimizer = torch.optim.Adam(
             self.parameters(),
             lr=self.lr,
         )
-        return [opt]
+        if not self.cosine_lr:
+            return [opt]
+        return {"optimizer": opt, "lr_scheduler": cosine_lr_schedule(opt, self.trainer, self.lr)}
 
     # override get_config to return the model configuration
     def get_config(self) -> dict[str, Union[int, float]]:
@@ -591,4 +627,5 @@ class GeoVexModel(Model):
             "emb_size": self.emb_size,
             "learning_rate": self.lr,
             "conv_layer_size": self.conv_layer_size,
+            "cosine_lr": self.cosine_lr,
         }

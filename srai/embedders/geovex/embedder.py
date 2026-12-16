@@ -20,7 +20,7 @@ from srai._optional import import_optional_dependencies
 from srai.constants import REGIONS_INDEX
 from srai.embedders import CountEmbedder, ModelT
 from srai.embedders.geovex.dataset import HexagonalDataset
-from srai.embedders.geovex.model import GeoVexModel
+from srai.embedders.geovex.model import GeoVexModel, too_few_features_message
 from srai.exceptions import ModelNotFitException
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 from srai.neighbourhoods import H3Neighbourhood
@@ -42,8 +42,8 @@ class GeoVexEmbedder(CountEmbedder):
         target_features: Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter],
         count_subcategories: bool = True,
         batch_size: Optional[int] = 32,
-        neighbourhood_radius: int = 4,
-        convolutional_layers: int = 2,
+        neighbourhood_radius: int = 7,
+        convolutional_layers: int = 3,
         embedding_size: int = 32,
         convolutional_layer_size: int = 256,
     ) -> None:
@@ -58,8 +58,16 @@ class GeoVexEmbedder(CountEmbedder):
                 or count features only on the highest level based on features column name.
                 Defaults to False.
             batch_size (int, optional): Batch size. Defaults to 32.
-            convolutional_layers (int, optional): Number of convolutional layers. Defaults to 2.
-            neighbourhood_radius (int, optional): Radius of the neighbourhood. Defaults to 4.
+            convolutional_layers (int, optional): Number of convolutional layers. Defaults to 3,
+                as in the paper (Fig. 4: 16x16 -> 8x8 -> 4x4).
+            neighbourhood_radius (int, optional): Radius of the neighbourhood. Defaults to 7,
+                as in the paper (a 16x16 input grid). Radius and number of layers must fit
+                together (e.g. 7 and 3, or 4 and 2); other pairs raise a ValueError. Only
+                regions whose whole neighbourhood of this radius is in the data get embeddings,
+                so a band of `neighbourhood_radius` rings along the edge of the data is left out.
+                To embed a whole area, extend the regions first, e.g. with
+                `srai.h3.ring_buffer_h3_regions_gdf(regions_gdf, neighbourhood_radius)`, and
+                load features for the extended area.
             embedding_size (int, optional): Size of the embedding. Defaults to 32.
             convolutional_layer_size (int, optional): Size of the first convolutional layer.
         """
@@ -137,10 +145,17 @@ class GeoVexEmbedder(CountEmbedder):
         if dataloader is None:
             dataloader = DataLoader(dataset, batch_size=self._batch_size, shuffle=False)
 
-        embeddings = [
-            self._model.encoder(batch).detach().numpy()  # type: ignore
-            for batch in dataloader
-        ]
+        import torch
+
+        # eval mode: BatchNorm must use running statistics, not the statistics of each batch
+        was_training = self._model.training  # type: ignore[union-attr]
+        self._model.eval()  # type: ignore[union-attr]
+        with torch.no_grad():
+            embeddings = [
+                self._model.encoder(batch).numpy()  # type: ignore[union-attr]
+                for batch in dataloader
+            ]
+        self._model.train(was_training)  # type: ignore[union-attr]
         if dataset.get_invalid_cells():
             print(
                 "Warning: Some regions were not able to be encoded, as they don't have"
@@ -156,8 +171,9 @@ class GeoVexEmbedder(CountEmbedder):
         features_gdf: gpd.GeoDataFrame,
         joint_gdf: gpd.GeoDataFrame,
         neighbourhood: H3Neighbourhood,
-        learning_rate: float = 0.001,
+        learning_rate: float = 1e-4,
         trainer_kwargs: Optional[dict[str, Any]] = None,
+        cosine_lr: bool = True,
     ) -> None:
         """
         Fit the model to the data.
@@ -168,9 +184,16 @@ class GeoVexEmbedder(CountEmbedder):
             joint_gdf (gpd.GeoDataFrame): Joiner result with region-feature multi-index.
             neighbourhood (H3Neighbourhood): The neighbourhood to use.
                 Should be intialized with the same regions.
-            learning_rate (float, optional): Learning rate. Defaults to 0.001.
+            learning_rate (float, optional): Learning rate. Defaults to 1e-4. The paper gives
+                no training hyperparameters. At 1e-3 the loss jumps by orders of magnitude in
+                the first steps and the embedding can collapse to a few dimensions, depending on
+                the seed.
             trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs.
                 This is where the number of epochs can be set. Defaults to None.
+            cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
+                step, to 1% of `learning_rate` at the end of training. Not in the paper, which
+                gives no training schedule. With a constant rate the embedding does not settle.
+                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
         """
         import pytorch_lightning as pl
 
@@ -184,14 +207,16 @@ class GeoVexEmbedder(CountEmbedder):
             shuffle=True,
         )
 
-        self._prepare_model(counts_df, learning_rate)
+        self._prepare_model(counts_df, learning_rate, cosine_lr)
 
         trainer = pl.Trainer(**trainer_kwargs)
         trainer.fit(self._model, dataloader)
         self._is_fitted = True
         self._dataset = dataset
 
-    def _prepare_model(self, counts_df: pd.DataFrame, learning_rate: float) -> None:
+    def _prepare_model(
+        self, counts_df: pd.DataFrame, learning_rate: float, cosine_lr: bool = True
+    ) -> None:
         if self._model is None:
             self._model = GeoVexModel(
                 k_dim=len(counts_df.columns),
@@ -200,6 +225,7 @@ class GeoVexEmbedder(CountEmbedder):
                 emb_size=self._embedding_size,
                 learning_rate=learning_rate,
                 conv_layer_size=self._convolutional_layer_size,
+                cosine_lr=cosine_lr,
             )
 
     def _prepare_dataset(
@@ -226,8 +252,9 @@ class GeoVexEmbedder(CountEmbedder):
         features_gdf: gpd.GeoDataFrame,
         joint_gdf: gpd.GeoDataFrame,
         neighbourhood: H3Neighbourhood,
-        learning_rate: float = 0.001,
+        learning_rate: float = 1e-4,
         trainer_kwargs: Optional[dict[str, Any]] = None,
+        cosine_lr: bool = True,
     ) -> pd.DataFrame:
         """
         Fit the model to the data and create region embeddings.
@@ -239,9 +266,16 @@ class GeoVexEmbedder(CountEmbedder):
             neighbourhood (H3Neighbourhood): The neighbourhood to use.
                 Should be intialized with the same regions.
             negative_sample_k_distance (int, optional): Distance of negative samples. Defaults to 2.
-            learning_rate (float, optional): Learning rate. Defaults to 0.001.
+            learning_rate (float, optional): Learning rate. Defaults to 1e-4. The paper gives
+                no training hyperparameters. At 1e-3 the loss jumps by orders of magnitude in
+                the first steps and the embedding can collapse to a few dimensions, depending on
+                the seed.
             trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. This is where the
                 number of epochs can be set. Defaults to None.
+            cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
+                step, to 1% of `learning_rate` at the end of training. Not in the paper, which
+                gives no training schedule. With a constant rate the embedding does not settle.
+                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
         """
         self.fit(
             regions_gdf=regions_gdf,
@@ -250,6 +284,7 @@ class GeoVexEmbedder(CountEmbedder):
             neighbourhood=neighbourhood,
             learning_rate=learning_rate,
             trainer_kwargs=trainer_kwargs,
+            cosine_lr=cosine_lr,
         )
         assert self._dataset is not None  # for mypy
         return self._transform(dataset=self._dataset)
@@ -271,15 +306,17 @@ class GeoVexEmbedder(CountEmbedder):
             trainer_kwargs = {}
         if "max_epochs" not in trainer_kwargs:
             trainer_kwargs["max_epochs"] = 3
+        if "gradient_clip_val" not in trainer_kwargs:
+            # Not in the paper, which gives no training hyperparameters: keeps rare, very large
+            # counts from producing single huge updates.
+            trainer_kwargs["gradient_clip_val"] = 1.0
         return trainer_kwargs
 
     def _assert_feature_length(
         self, target_features: Collection[str], conv_layer_size: int
     ) -> None:
         if len(target_features) < conv_layer_size:
-            raise ValueError(
-                f"The convolutional layers in GeoVex expect >= {conv_layer_size} features."
-            )
+            raise ValueError(too_few_features_message(len(target_features), conv_layer_size))
 
     def save(self, path: Union[str, Any]) -> None:
         """
@@ -291,8 +328,8 @@ class GeoVexEmbedder(CountEmbedder):
         # embedder_config must match the constructor signature:
         # target_features: Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter],
         # batch_size: Optional[int] = 32,
-        # neighbourhood_radius: int = 4,
-        # convolutional_layers: int = 2,
+        # neighbourhood_radius: int = 7,
+        # convolutional_layers: int = 3,
         # embedding_size: int = 32,
         # convolutional_layer_size: int = 256,
         embedder_config = {
