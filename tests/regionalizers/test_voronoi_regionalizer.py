@@ -4,6 +4,7 @@ from typing import Any, Union
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 import shapely
 from scipy.spatial import ConvexHull
@@ -180,6 +181,15 @@ def test_repeated_index_value_error(index: list[float], repeated: str) -> None:
     )
     with pytest.raises(ValueError, match=rf"repeated values: \[{repeated}\]"):
         VoronoiRegionalizer(seeds=seeds_gdf)
+
+
+def test_none_and_nan_index_accepted() -> None:
+    """Test checks if None and NaN index labels are different, as in pandas."""
+    index = pd.Index([None, np.nan, 1.0, 2.0, 3.0], dtype=object)
+    seeds_gdf = gpd.GeoDataFrame(
+        {GEOMETRY_COLUMN: get_random_points(5, 0)}, index=index, crs=WGS84_CRS
+    )
+    assert len(VoronoiRegionalizer(seeds=seeds_gdf).transform()) == 5
 
 
 def test_many_copies_of_a_vertex_merged() -> None:

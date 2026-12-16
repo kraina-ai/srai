@@ -178,7 +178,8 @@ def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> Float
         not_points = [region_ids[i] for i in np.flatnonzero(~is_point)]
         raise ValueError(f"Seeds have to be non-empty points: {not_points}.")
 
-    ids = pd.Index(region_ids)
+    # object dtype keeps the equality of labels (None isn't NaN), as in the index they come from
+    ids = pd.Index(region_ids, dtype=object)
     if ids.has_duplicates:
         repeated_ids = ids[ids.duplicated()].unique().to_list()
         raise ValueError(f"Seeds index has repeated values: {repeated_ids}.")
