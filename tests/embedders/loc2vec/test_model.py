@@ -166,6 +166,26 @@ def test_training_step(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not seen[-1][4:].any()
 
 
+def test_embedding_norm_penalty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if the penalty adds its weight times the mean squared norm of embeddings."""
+    monkeypatch.setattr(Loc2VecModel, "log", lambda *args, **kwargs: None)
+    batch = torch.rand(4, 12, 128, 128), torch.rand(4, 5, 12, 128, 128)
+    embeddings: list[torch.Tensor] = []
+
+    def step(penalty: float) -> float:
+        seed_everything(0)
+        model = Loc2VecModel(embedding_norm_penalty=penalty)
+        model.encoder.register_forward_hook(
+            lambda module, inputs, output: embeddings.append(output)
+        )
+        return float(model.training_step(batch, 0))
+
+    plain, penalized = step(0.0), step(0.1)
+    assert torch.equal(embeddings[0], embeddings[1])
+    squared_norm = embeddings[0].pow(2).sum(dim=-1).mean().item()
+    assert penalized - plain == pytest.approx(0.1 * squared_norm, rel=1e-4)
+
+
 def test_config() -> None:
     """Test if a model is rebuilt from its config."""
     model = Loc2VecModel(in_channels=3, tile_size=48, embedding_size=4, channel_dropout=0.3)
@@ -178,5 +198,6 @@ def test_config() -> None:
         "hidden_dropout": 0.1,
         "channel_dropout": 0.3,
         "learning_rate": 0.001,
+        "embedding_norm_penalty": 0.0,
     }
     assert Loc2VecModel(**config).get_config() == config

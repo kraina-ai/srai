@@ -85,6 +85,7 @@ class Loc2VecEmbedder(Embedder):
         input_dropout: float = 0.1,
         hidden_dropout: float = 0.1,
         channel_dropout: float = 0.2,
+        embedding_norm_penalty: float = 0.0,
         line_widths: Optional[dict[str, float]] = None,
         dot_radius: float = DOT_RADIUS,
         pixel_encoding: PixelEncoding = "bits",
@@ -120,6 +121,10 @@ class Loc2VecEmbedder(Embedder):
                 in the post. Defaults to 0.1.
             channel_dropout (float, optional): Probability of disabling a channel of a positive.
                 Not given in the post. Defaults to 0.2.
+            embedding_norm_penalty (float, optional): Weight of the mean squared norm of
+                embeddings, added to the loss. Not in Loc2Vec, where nothing limits the scale of
+                embeddings: they grow for as long as training lasts. A penalty makes the scale
+                settle. Defaults to 0: no penalty, as in the post.
             line_widths (Optional[dict[str, float]], optional): Widths of lines of channels in
                 pixels, replacing those of `LINE_WIDTHS`. Not given in the post.
                 Defaults to None.
@@ -155,6 +160,7 @@ class Loc2VecEmbedder(Embedder):
         self._input_dropout = input_dropout
         self._hidden_dropout = hidden_dropout
         self._channel_dropout = channel_dropout
+        self._embedding_norm_penalty = embedding_norm_penalty
         # Widths of all channels, so that a saved model does not depend on later defaults.
         widths = {**LINE_WIDTHS, **(line_widths or {})}
         self._line_widths = {
@@ -454,6 +460,7 @@ class Loc2VecEmbedder(Embedder):
                     hidden_dropout=self._hidden_dropout,
                     channel_dropout=self._channel_dropout,
                     learning_rate=learning_rate,
+                    embedding_norm_penalty=self._embedding_norm_penalty,
                 )
             trainer = pl.Trainer(**self._prepare_trainer_kwargs(trainer_kwargs))
             trainer.fit(self._model, dataloader)
@@ -576,6 +583,7 @@ class Loc2VecEmbedder(Embedder):
                 "input_dropout": self._input_dropout,
                 "hidden_dropout": self._hidden_dropout,
                 "channel_dropout": self._channel_dropout,
+                "embedding_norm_penalty": self._embedding_norm_penalty,
                 "line_widths": self._line_widths,
                 "dot_radius": self._dot_radius,
                 "pixel_encoding": self._pixel_encoding,

@@ -111,6 +111,7 @@ class Loc2VecModel(Model):
         hidden_dropout: float = 0.1,
         channel_dropout: float = 0.2,
         learning_rate: float = 0.001,
+        embedding_norm_penalty: float = 0.0,
     ):
         """
         Initialize the Loc2VecModel.
@@ -131,6 +132,11 @@ class Loc2VecModel(Model):
                 Defaults to 0.2.
             learning_rate (float, optional): Learning rate of Adam. The post names the optimizer
                 only: Keras' default. Defaults to 0.001.
+            embedding_norm_penalty (float, optional): Weight of the mean squared norm of
+                embeddings of a batch, added to the loss. Not in Loc2Vec. SoftPN depends on
+                differences of distances only: once most triplets are in order, larger
+                embeddings lower it, and they grow for as long as training lasts. The penalty
+                makes their scale settle. Defaults to 0: no penalty, as in the post.
         """
         import_optional_dependencies(
             dependency_group="torch", modules=["torch", "pytorch_lightning"]
@@ -145,6 +151,7 @@ class Loc2VecModel(Model):
         self.hidden_dropout = hidden_dropout
         self.channel_dropout = channel_dropout
         self.learning_rate = learning_rate
+        self.embedding_norm_penalty = embedding_norm_penalty
 
         def block(layer: "nn.Module", features: int, *, flat: bool = False) -> list["nn.Module"]:
             normalization = nn.BatchNorm1d if flat else nn.BatchNorm2d
@@ -200,7 +207,7 @@ class Loc2VecModel(Model):
             batch_idx (int): Batch index.
 
         Returns:
-            torch.Tensor: The SoftPN loss of B * K triplets.
+            torch.Tensor: The SoftPN loss of B * K triplets, with the penalty if there is one.
         """
         anchors, positives = batch
         locations, per_location, channels = positives.shape[:3]
@@ -213,6 +220,9 @@ class Loc2VecModel(Model):
         loss, closer = soft_pn_loss(
             embeddings[:locations], embeddings[locations:].view(locations, per_location, -1)
         )
+        if self.embedding_norm_penalty:  # not in Loc2Vec: see the argument
+            self.log("soft_pn_loss", loss, on_epoch=True)
+            loss = loss + self.embedding_norm_penalty * embeddings.pow(2).sum(dim=-1).mean()
         self.log("train_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
         # The loss depends on differences of distances only, so the scale of embeddings is free:
         # their norm and the share of triplets that are already in order tell how training goes.
@@ -244,4 +254,5 @@ class Loc2VecModel(Model):
             "hidden_dropout": self.hidden_dropout,
             "channel_dropout": self.channel_dropout,
             "learning_rate": self.learning_rate,
+            "embedding_norm_penalty": self.embedding_norm_penalty,
         }
