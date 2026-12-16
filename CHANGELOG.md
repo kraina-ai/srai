@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
+- Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
 - Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.8.0`, required `osmfinder` in version `1.3.0` or newer
 - Replaced Overpass and Nominatim with the geoBoundaries OpenStreetMap Standardized (gbOSM) GeoParquet files, extracted from Layercake, as a source of boundaries in the `AdministrativeBoundaryRegionalizer`
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
+- Row order of the `CountEmbedder` output (and of the embedders based on it), which no longer followed the `regions_gdf` index after the switch to the streaming engine
 - Installation of image libraries in the documentation workflows on new GitHub runners
 - GTFS feeds in the example notebook and README downloaded from the Mobility Database instead of the closed TransitFeeds
 - Retried network errors of Overpass and Nominatim requests in the `OSMOnlineLoader`, `OSMWayLoader` and `geocode_to_region_gdf` (up to 5 retries with an exponential backoff); error responses are no longer returned as empty data by the `OSMWayLoader`
