@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for Python 3.9
 - `overpass` dependency
 - `pymap3d`, `haversine` and `spherical-geometry` dependencies of the `voronoi` group
+- GeoDataFrame seeds and multiprocessing parameters of the internal `generate_voronoi_regions` function, which takes a list of points (a GeoDataFrame raises a `TypeError`, the `VoronoiRegionalizer` still takes one)
 
 ### Fixed
 

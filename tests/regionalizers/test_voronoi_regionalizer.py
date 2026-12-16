@@ -228,6 +228,13 @@ def test_many_copies_of_a_vertex_merged() -> None:
     assert all(len(region) == 3 for region in merged_regions)
 
 
+def test_gdf_seeds_type_error() -> None:
+    """Test checks if a GeoDataFrame passed directly to the algorithm is disallowed."""
+    seeds_gdf = gpd.GeoDataFrame(geometry=get_random_points(5, 0), crs=WGS84_CRS)
+    with pytest.raises(TypeError, match="list of points"):
+        generate_voronoi_regions(seeds=seeds_gdf)
+
+
 def test_non_point_seeds_value_error() -> None:
     """Test checks if seeds passed directly to the algorithm have to be points."""
     seeds = [*get_random_points(5, 0), Point(), shapely.MultiPoint([(1, 1), (2, 2)])]

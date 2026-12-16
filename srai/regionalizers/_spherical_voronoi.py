@@ -70,6 +70,7 @@ def generate_voronoi_regions(
             the antimeridian are split into a MultiPolygon.
 
     Raises:
+        TypeError: If seeds are a GeoDataFrame instead of a list of points.
         ValueError: If less than 4 seeds are provided.
         ValueError: If any seed isn't a non-empty point.
         ValueError: If any seed is duplicated (closer than ~6 cm to another one).
@@ -77,6 +78,11 @@ def generate_voronoi_regions(
         ValueError: If seeds lie on a single circle or are clustered too tightly.
         ValueError: If max_meters_between_points isn't positive.
     """
+    if isinstance(seeds, gpd.GeoDataFrame):
+        raise TypeError(
+            "Seeds have to be a list of points. Use the VoronoiRegionalizer for a GeoDataFrame or"
+            " turn it into a list with `_parse_geodataframe_seeds`."
+        )
     if region_ids is None:
         region_ids = list(range(len(seeds)))
     if max_meters_between_points <= 0:
