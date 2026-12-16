@@ -302,6 +302,12 @@ class AdministrativeBoundaryRegionalizer(Regionalizer):
             with duckdb.connect() as connection:
                 # Keep geometries as WKB
                 connection.execute("SET enable_geoparquet_conversion = false")
+                if any(url.startswith("http") for url in urls):
+                    # Many files are read at once, so single requests can fail on a busy server.
+                    # Waits 1, 2, 4, 8, 16 and 32 seconds instead of ~2 seconds in total.
+                    connection.execute("SET http_retries = 6")
+                    connection.execute("SET http_retry_wait_ms = 1000")
+                    connection.execute("SET http_retry_backoff = 2")
                 rows = connection.execute(query, {"urls": urls}).fetchall()
 
         boundaries = pd.DataFrame(rows, columns=["type", "id", "name", "name_en", GEOMETRY_COLUMN])
