@@ -45,6 +45,9 @@ def _report_resource_tracker_pipe_holders() -> None:
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Dump all thread stacks and exit if the interpreter hangs after the tests finish."""
     # ponytail: diagnostic for the macOS CI job that hangs at exit, remove once the cause is fixed
-    if sys.platform == "darwin":
-        _report_resource_tracker_pipe_holders()
     faulthandler.dump_traceback_later(120, exit=True)
+    if sys.platform == "darwin":
+        try:
+            _report_resource_tracker_pipe_holders()
+        except OSError as error:
+            print(f"\n[rt-diag] pipe holder report skipped: {error}", flush=True)
