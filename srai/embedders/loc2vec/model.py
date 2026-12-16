@@ -33,7 +33,7 @@ _ADAM_EPSILON = 1e-7
 
 
 def soft_pn_loss(
-    anchors: "torch.Tensor", positives: "torch.Tensor"
+    anchors: "torch.Tensor", positives: "torch.Tensor", temperature: float = 1.0
 ) -> tuple["torch.Tensor", "torch.Tensor"]:
     """
     Calculate the SoftPN loss of triplets with random negatives of the batch.
@@ -50,6 +50,7 @@ def soft_pn_loss(
     Args:
         anchors (torch.Tensor): Embeddings of anchors of B locations, of shape (B, size).
         positives (torch.Tensor): Embeddings of K positives of each, of shape (B, K, size).
+        temperature (float, optional): Distances are divided by it. Defaults to 1: Loc2Vec.
 
     Returns:
         tuple[torch.Tensor, torch.Tensor]: Mean loss of the B * K triplets, and the share of
@@ -74,7 +75,7 @@ def soft_pn_loss(
 
     anchor_positive = of_positives[own, pair, own]
     closest_negative = torch.minimum(of_anchors[own, negative], of_positives[own, pair, negative])
-    loss = 2 * torch.sigmoid(anchor_positive - closest_negative) ** 2
+    loss = 2 * torch.sigmoid((anchor_positive - closest_negative) / temperature) ** 2
     return loss.mean(), (anchor_positive < closest_negative).float().mean()
 
 
@@ -112,6 +113,8 @@ class Loc2VecModel(Model):
         channel_dropout: float = 0.2,
         learning_rate: float = 0.001,
         embedding_norm_penalty: float = 0.0,
+        normalize_embeddings: bool = False,
+        temperature: float = 0.1,
     ):
         """
         Initialize the Loc2VecModel.
@@ -137,11 +140,26 @@ class Loc2VecModel(Model):
                 differences of distances only: once most triplets are in order, larger
                 embeddings lower it, and they grow for as long as training lasts. The penalty
                 makes their scale settle. Defaults to 0: no penalty, as in the post.
+            normalize_embeddings (bool, optional): Scale embeddings to a length of 1, on the unit
+                sphere, as AlphaEarth Foundations does. Not in Loc2Vec. Their scale is then fixed,
+                and their lengths no longer tell anything apart. Defaults to False.
+            temperature (float, optional): Divisor of distances of normalized embeddings in
+                SoftPN. Distances on the unit sphere are 2 at most: undivided, a triplet could not
+                lose less than 2 * sigmoid(-2)^2 = 0.028. An implementation decision: 0.1, the
+                temperature of SimCLR's contrastive loss. Unused without normalize_embeddings.
+                Defaults to 0.1.
+
+        Raises:
+            ValueError: If embeddings are both normalized and penalized: their norm is 1.
         """
         import_optional_dependencies(
             dependency_group="torch", modules=["torch", "pytorch_lightning"]
         )
         super().__init__()
+        if normalize_embeddings and embedding_norm_penalty:
+            raise ValueError(
+                "Normalized embeddings have a norm of 1: there is nothing to penalize."
+            )
         if tile_size % 16 or tile_size < 48:
             raise ValueError(f"tile_size must be a multiple of 16 and 48 or more, not {tile_size}.")
         self.in_channels = in_channels
@@ -152,6 +170,8 @@ class Loc2VecModel(Model):
         self.channel_dropout = channel_dropout
         self.learning_rate = learning_rate
         self.embedding_norm_penalty = embedding_norm_penalty
+        self.normalize_embeddings = normalize_embeddings
+        self.temperature = temperature
 
         def block(layer: "nn.Module", features: int, *, flat: bool = False) -> list["nn.Module"]:
             normalization = nn.BatchNorm1d if flat else nn.BatchNorm2d
@@ -190,9 +210,12 @@ class Loc2VecModel(Model):
                 values between 0 and 1.
 
         Returns:
-            torch.Tensor: Embeddings of shape (N, embedding_size), not normalized.
+            torch.Tensor: Embeddings of shape (N, embedding_size), of length 1 if normalized.
         """
-        return self.encoder(tiles)
+        embeddings: torch.Tensor = self.encoder(tiles)
+        if self.normalize_embeddings:  # not in Loc2Vec: see the argument
+            embeddings = nn.functional.normalize(embeddings, dim=-1)
+        return embeddings
 
     def training_step(
         self, batch: tuple["torch.Tensor", "torch.Tensor"], batch_idx: int
@@ -218,7 +241,9 @@ class Loc2VecModel(Model):
         # Anchors and positives go through the network together: they share batch statistics.
         embeddings = self(torch.cat([anchors, (positives * enabled).flatten(0, 1)]))
         loss, closer = soft_pn_loss(
-            embeddings[:locations], embeddings[locations:].view(locations, per_location, -1)
+            embeddings[:locations],
+            embeddings[locations:].view(locations, per_location, -1),
+            self.temperature if self.normalize_embeddings else 1.0,
         )
         if self.embedding_norm_penalty:  # not in Loc2Vec: see the argument
             self.log("soft_pn_loss", loss, on_epoch=True)
@@ -255,4 +280,6 @@ class Loc2VecModel(Model):
             "channel_dropout": self.channel_dropout,
             "learning_rate": self.learning_rate,
             "embedding_norm_penalty": self.embedding_norm_penalty,
+            "normalize_embeddings": self.normalize_embeddings,
+            "temperature": self.temperature,
         }

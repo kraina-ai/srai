@@ -5,6 +5,7 @@ import math
 import pytest
 import torch
 from pytorch_lightning import seed_everything
+from torch import nn
 
 from srai.embedders.loc2vec.model import Loc2VecModel, soft_pn_loss
 
@@ -186,6 +187,34 @@ def test_embedding_norm_penalty(monkeypatch: pytest.MonkeyPatch) -> None:
     assert penalized - plain == pytest.approx(0.1 * squared_norm, rel=1e-4)
 
 
+def test_normalize_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if normalized embeddings have a length of 1 and distances are divided by temperature."""
+    monkeypatch.setattr(Loc2VecModel, "log", lambda *args, **kwargs: None)
+    tiles = torch.rand(6, 12, 128, 128)
+    seed_everything(0)
+    model = Loc2VecModel(normalize_embeddings=True, temperature=0.25).eval()
+    seed_everything(0)
+    plain = Loc2VecModel().eval()
+
+    embeddings = model(tiles)
+    torch.testing.assert_close(embeddings.norm(dim=-1), torch.ones(6))
+    torch.testing.assert_close(embeddings, nn.functional.normalize(plain(tiles), dim=-1))
+
+    anchors, positives = embeddings[:2], embeddings[2:].view(2, 2, -1)
+    seed_everything(0)
+    loss, closer = soft_pn_loss(anchors, positives, temperature=0.25)
+    seed_everything(0)
+    # Dividing distances by 0.25 is scaling embeddings by 4.
+    torch.testing.assert_close(soft_pn_loss(4 * anchors, 4 * positives), (loss, closer))
+
+    seed_everything(0)
+    step = model.train().training_step((tiles[:2], tiles[2:].view(2, 2, 12, 128, 128)), 0)
+    assert 0 < float(step) < 2
+
+    with pytest.raises(ValueError, match="nothing to penalize"):
+        Loc2VecModel(normalize_embeddings=True, embedding_norm_penalty=0.1)
+
+
 def test_config() -> None:
     """Test if a model is rebuilt from its config."""
     model = Loc2VecModel(in_channels=3, tile_size=48, embedding_size=4, channel_dropout=0.3)
@@ -199,5 +228,7 @@ def test_config() -> None:
         "channel_dropout": 0.3,
         "learning_rate": 0.001,
         "embedding_norm_penalty": 0.0,
+        "normalize_embeddings": False,
+        "temperature": 0.1,
     }
     assert Loc2VecModel(**config).get_config() == config

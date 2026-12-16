@@ -53,6 +53,8 @@ class Loc2VecEmbedder(Embedder):
         hidden_dropout: float = 0.1,
         channel_dropout: float = 0.2,
         embedding_norm_penalty: float = 0.0,
+        normalize_embeddings: bool = False,
+        temperature: float = 0.1,
     ) -> None:
         """
         Initialize the Loc2VecEmbedder.
@@ -72,6 +74,11 @@ class Loc2VecEmbedder(Embedder):
                 embeddings, added to the loss. Not in Loc2Vec, where nothing limits the scale of
                 embeddings: they grow for as long as training lasts. A penalty makes the scale
                 settle. Defaults to 0: no penalty, as in the post.
+            normalize_embeddings (bool, optional): Scale embeddings to a length of 1, as
+                AlphaEarth Foundations does: their values are then between -1 and 1. Not in
+                Loc2Vec. It fixes their scale instead of the penalty. Defaults to False.
+            temperature (float, optional): Divisor of distances of normalized embeddings in
+                SoftPN. An implementation decision, see `Loc2VecModel`. Defaults to 0.1.
         """
         import_optional_dependencies(
             dependency_group="torch", modules=["torch", "pytorch_lightning"]
@@ -83,6 +90,8 @@ class Loc2VecEmbedder(Embedder):
         self._hidden_dropout = hidden_dropout
         self._channel_dropout = channel_dropout
         self._embedding_norm_penalty = embedding_norm_penalty
+        self._normalize_embeddings = normalize_embeddings
+        self._temperature = temperature
 
         self._model: Optional[Loc2VecModel] = None
         self._is_fitted = False
@@ -196,6 +205,8 @@ class Loc2VecEmbedder(Embedder):
                 channel_dropout=self._channel_dropout,
                 learning_rate=learning_rate,
                 embedding_norm_penalty=self._embedding_norm_penalty,
+                normalize_embeddings=self._normalize_embeddings,
+                temperature=self._temperature,
             )
         trainer = pl.Trainer(**self._prepare_trainer_kwargs(trainer_kwargs))
         trainer.fit(self._model, dataloader)
@@ -251,6 +262,8 @@ class Loc2VecEmbedder(Embedder):
                 "hidden_dropout": self._hidden_dropout,
                 "channel_dropout": self._channel_dropout,
                 "embedding_norm_penalty": self._embedding_norm_penalty,
+                "normalize_embeddings": self._normalize_embeddings,
+                "temperature": self._temperature,
             },
         }
         with (path / "config.json").open("w") as f:
