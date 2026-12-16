@@ -138,7 +138,9 @@ class CountEmbedder(Embedder):
 
         region_embeddings_df = (
             _collect_streaming(
-                regions_df.join(region_embeddings, on=REGIONS_INDEX, how="left")
+                regions_df.join(
+                    region_embeddings, on=REGIONS_INDEX, how="left", maintain_order="left"
+                )
                 .fill_null(0)
                 .with_columns(
                     [
