@@ -9,6 +9,7 @@ from typing import Optional, Union, cast
 import geopandas as gpd
 import pandas as pd
 import polars as pl
+from packaging import version
 
 from srai._typing import is_expected_type
 from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, REGIONS_INDEX
@@ -106,7 +107,7 @@ class CountEmbedder(Embedder):
                 raise ValueError("Cannot count subcategories with boolean columns.")
 
             feature_encodings = (
-                features_df.collect(streaming=True).to_dummies(columns=feature_columns).lazy()
+                _collect_streaming(features_df).to_dummies(columns=feature_columns).lazy()
             )
             feature_columns = [
                 col
@@ -136,8 +137,10 @@ class CountEmbedder(Embedder):
         )
 
         region_embeddings_df = (
-            (
-                regions_df.join(region_embeddings, on=REGIONS_INDEX, how="left")
+            _collect_streaming(
+                regions_df.join(
+                    region_embeddings, on=REGIONS_INDEX, how="left", maintain_order="left"
+                )
                 .fill_null(0)
                 .with_columns(
                     [
@@ -146,7 +149,6 @@ class CountEmbedder(Embedder):
                     ]
                 )
             )
-            .collect(streaming=True)
             .to_pandas()
             .set_index(REGIONS_INDEX)
         )
@@ -247,3 +249,10 @@ class CountEmbedder(Embedder):
             [pl.lit(0, pl.Int32).alias(col) for col in missing_features]
         ).select([REGIONS_INDEX, *self.expected_output_features])
         return region_embeddings, list(self.expected_output_features)
+
+
+def _collect_streaming(lazy_df: pl.LazyFrame) -> pl.DataFrame:
+    # `streaming` was deprecated in polars 1.25.0 and removed in 2.0
+    if version.parse(pl.__version__) >= version.parse("1.25.0"):
+        return lazy_df.collect(engine="streaming")
+    return lazy_df.collect(streaming=True)
