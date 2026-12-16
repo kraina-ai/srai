@@ -5,7 +5,7 @@
 groups = ["default", "all", "datasets", "dev", "docs", "gtfs", "license", "lint", "osm", "overturemaps", "plotting", "test", "torch", "visualization", "voronoi"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:343a5c67bf9574318f208b0457d8f2644ec4408da99b01bffa4fdd003e1a211a"
+content_hash = "sha256:514018b56a4e9bab13ba566f255ab2c78f0bf2f278f3d3562b7f684c02377370"
 
 [[metadata.targets]]
 requires_python = ">=3.10"
