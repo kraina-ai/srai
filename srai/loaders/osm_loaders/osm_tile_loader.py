@@ -228,8 +228,9 @@ class OSMTileLoader:
                     counts["requests"] += 1
                     if counts["requests"] > _MAX_REQUESTS:
                         raise _limit_error(f"{_MAX_REQUESTS} requests")
-                    count(0)  # loads in flight may have spent the bytes
                 async with semaphore:
+                    if public:
+                        count(0)  # loads before this one may have spent the bytes
                     return await _request(client, url, count=count if public else None)
 
             style = _resolve_style(self.style)
