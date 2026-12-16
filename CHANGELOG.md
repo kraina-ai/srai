@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
+- `debias_positions` and `overlapping_windows` parameters of `S2VecEmbedder` (on by default) that remove in-image position effects from the embeddings
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 
 ### Changed
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- `S2VecEmbedder` defaults from the paper: mask ratio 0.5, learning rate 5e-4, batch size 256, 50 epochs, learned positional embeddings
 
 ### Removed
 
@@ -34,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Installation of image libraries in the documentation workflows on new GitHub runners
 - GTFS feeds in the example notebook and README downloaded from the Mobility Database instead of the closed TransitFeeds
 - Retried network errors of Overpass and Nominatim requests in the `OSMOnlineLoader`, `OSMWayLoader` and `geocode_to_region_gdf` (up to 5 retries with an exponential backoff); error responses are no longer returned as empty data by the `OSMWayLoader`
+
+### Fixed
+
+- S2Vec: patch grid order (sorted by S2 face coordinates), embeddings assigned to the wrong patches for unsorted input, learning-rate schedule (per-step cosine over the whole run)
 
 ## [0.10.2] - 2025-11-04
 
