@@ -175,8 +175,9 @@ def _parse_geodataframe_seeds(
     seeds_wgs84 = gdf.to_crs(crs=WGS84_CRS)
     centroids = shapely.centroid(np.asarray(seeds_wgs84.geometry.values))
     has_seed = ~(shapely.is_missing(centroids) | shapely.is_empty(centroids))
-    # the index itself keeps its labels as they are (a list of labels can be read differently)
-    return list(centroids[has_seed]), seeds_wgs84.index[has_seed]
+    # the index itself keeps its labels as they are (a list of labels can be read differently),
+    # a MultiIndex is flattened to tuples to give regions a single index level
+    return list(centroids[has_seed]), seeds_wgs84.index[has_seed].to_flat_index()
 
 
 def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> FloatArray:

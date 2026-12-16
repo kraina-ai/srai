@@ -214,10 +214,11 @@ def test_repeated_index_value_error(index: list[float], repeated: str) -> None:
     [
         pd.Index([None, np.nan, 1.0, 2.0, 3.0], dtype=object),
         pd.Index([(None, "a"), (np.nan, "a"), (1, "b"), (2, "c"), (3, "d")], tupleize_cols=False),
+        pd.MultiIndex.from_tuples([("a", 1), ("a", 2), ("b", 1), ("b", 2), ("c", 1)]),
     ],
 )
 def test_distinct_index_labels_kept(index: pd.Index) -> None:
-    """Test checks if labels distinct in pandas (None and NaN, flat tuples) stay distinct."""
+    """Test checks if index labels stay distinct (None and NaN, tuples, MultiIndex as tuples)."""
     seeds_gdf = gpd.GeoDataFrame(
         {GEOMETRY_COLUMN: get_random_points(5, 0)}, index=index, crs=WGS84_CRS
     )
