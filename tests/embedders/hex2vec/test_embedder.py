@@ -290,22 +290,51 @@ def test_negatives_within_areas(mocker: Any) -> None:
             assert in_west[negative] == in_west[region]
 
 
-def test_failed_refit_leaves_embedder_unfitted() -> None:
-    """A fit that fails after replacing the model must not leave it usable."""
-    test_files_path = Path(__file__).parent / "test_files"
-    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
-    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
-    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
-    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+@pytest.mark.parametrize("failure", ["scheduler", "dataset", "dataset_with_areas"])  # type: ignore
+def test_failed_refit_leaves_embedder_unfitted(failure: str, tmp_path: Path) -> None:
+    """A fit that fails after replacing the model must not leave it usable or savable."""
+    import h3
+    from shapely.geometry import Point
+
+    from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+    from srai.h3 import h3_to_geoseries
+    from srai.joiners import IntersectionJoiner
+
+    if failure == "scheduler":
+        test_files_path = Path(__file__).parent / "test_files"
+        name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+        regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
+        features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
+        joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+        trainer_kwargs, match = {"max_epochs": -1}, "finite"
+    else:
+        # a cell and its ring: every region is within k=2 hops of the others, so no negatives
+        cells = h3.grid_disk("891e2040807ffff", 1)
+        regions_gdf = gpd.GeoDataFrame(
+            geometry=h3_to_geoseries(cells).to_numpy(), index=pd.Index(cells, name=REGIONS_INDEX)
+        )
+        regions_gdf = regions_gdf.set_crs(WGS84_CRS)
+        features_gdf = gpd.GeoDataFrame(
+            {"amenity": "cafe"},
+            geometry=[Point(*h3.cell_to_latlng(cell)[::-1]) for cell in cells],
+            index=pd.Index(range(len(cells)), name=FEATURES_INDEX),
+            crs=WGS84_CRS,
+        )
+        joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
+        trainer_kwargs, match = {"max_epochs": 1}, "no negative candidates"
+
     embedder = Hex2VecEmbedder(encoder_sizes=[4])
     embedder._is_fitted = True
-    with pytest.raises(ValueError, match="finite"):
+    with pytest.raises(ValueError, match=match):
         embedder.fit(
             regions_gdf,
             features_gdf,
             joint_gdf,
             H3Neighbourhood(regions_gdf),
-            trainer_kwargs={"max_epochs": -1},
+            trainer_kwargs=trainer_kwargs,
+            negative_sample_areas=regions_gdf.geometry if failure == "dataset_with_areas" else None,
         )
     with pytest.raises(ModelNotFitException):
         embedder.transform(regions_gdf, features_gdf, joint_gdf)
+    with pytest.raises(ModelNotFitException):
+        embedder.save(tmp_path / "model")
