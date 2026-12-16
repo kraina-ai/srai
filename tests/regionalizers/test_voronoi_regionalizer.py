@@ -156,6 +156,34 @@ def test_missing_and_empty_seeds_removed(earth_bbox: Polygon) -> None:
     assert_valid_tessellation(result_gdf, gpd.GeoSeries(points, index=list("bcdefg")), earth_bbox)
 
 
+def test_list_seeds_parsed_like_gdf(earth_bbox: Polygon) -> None:
+    """Test checks if a list of seeds drops missing ones and keeps positions as region ids."""
+    points = get_random_points(6, 0)
+    multi_point = shapely.MultiPoint([(10, 10), (12, 12)])
+    seeds = [None, *points[:3], Point(), multi_point, *points[3:]]
+    result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
+    expected_seeds = gpd.GeoSeries(
+        [*points[:3], multi_point.centroid, *points[3:]], index=[1, 2, 3, 5, 6, 7, 8]
+    )
+    assert_valid_tessellation(result_gdf, expected_seeds, earth_bbox)
+
+
+def test_repeated_index_value_error() -> None:
+    """Test checks if seeds with a repeated index value are disallowed."""
+    seeds_gdf = gpd.GeoDataFrame(
+        {GEOMETRY_COLUMN: get_random_points(5, 0)}, index=[0, 0, 1, 2, 3], crs=WGS84_CRS
+    )
+    with pytest.raises(ValueError, match=r"repeated values: \[0\]"):
+        VoronoiRegionalizer(seeds=seeds_gdf)
+
+
+def test_non_point_seeds_value_error() -> None:
+    """Test checks if seeds passed directly to the algorithm have to be points."""
+    seeds = [*get_random_points(5, 0), Point(), shapely.MultiPoint([(1, 1), (2, 2)])]
+    with pytest.raises(ValueError, match=r"non-empty points: \[5, 6\]"):
+        generate_voronoi_regions(seeds=seeds)
+
+
 @pytest.mark.parametrize(  # type: ignore
     "max_meters_between_points",
     [100_000, 10_000, 1_000, 500],
@@ -201,6 +229,21 @@ def test_regular_grid_seeds(seeds: list[Point], earth_bbox: Polygon) -> None:
     """Test checks if cocircular seeds are evaluated correctly."""
     result_gdf = VoronoiRegionalizer(seeds=seeds).transform()
     assert_valid_tessellation(result_gdf, seeds, earth_bbox)
+
+
+@pytest.mark.parametrize("step_meters", [1, 10, 100])  # type: ignore
+def test_dense_projected_grid(step_meters: float, earth_bbox: Polygon) -> None:
+    """Test checks a dense grid: long, thin regions at its border can't cross next to the pole."""
+    xs, ys = np.meshgrid(
+        500_000 + step_meters * np.arange(20), 400_000 + step_meters * np.arange(20)
+    )
+    seeds = gpd.GeoSeries(gpd.points_from_xy(xs.ravel(), ys.ravel()), crs=2180).to_crs(WGS84_CRS)
+    result_gdf = VoronoiRegionalizer(seeds=list(seeds)).transform()
+    assert_valid_tessellation(result_gdf, list(seeds), earth_bbox)
+    # only regions crossing the antimeridian are split, without folded parts
+    parts = shapely.get_parts(result_gdf.geometry[result_gdf.geom_type == "MultiPolygon"].values)
+    bounds = shapely.bounds(parts)
+    assert ((np.abs(bounds[:, 0]) == 180) | (np.abs(bounds[:, 2]) == 180)).all()
 
 
 def test_edge_through_pole(earth_bbox: Polygon) -> None:

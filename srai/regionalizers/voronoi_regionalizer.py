@@ -49,11 +49,13 @@ class VoronoiRegionalizer(Regionalizer):
             seeds (Union[gpd.GeoDataFrame, List[Point]]): List of points or a GeoDataFrame
                 with seeds for creating a tessellation. Every non-point geometry will be mapped
                 to a centroid. Minimum 4 seeds are required. Seeds cannot lie on a single arc.
-                Empty and missing seeds will be removed.
+                Empty and missing seeds will be removed. Regions are indexed with the index of
+                a GeoDataFrame, which has to be unique, or with positions in a list.
             max_meters_between_points (int): Maximal distance in meters between two consecutive
                 points on an edge of a resulting polygon. Higher number results in lower
-                resolution of a polygon. Edges close to seeds get more points where needed, so
-                that every seed lies inside its own region. Defaults to 10_000 (10 kilometers).
+                resolution of a polygon. Edges between close seeds get more points where
+                needed, so that every seed lies inside its own region. Defaults to 10_000
+                (10 kilometers).
             num_of_multiprocessing_workers (int, optional): Deprecated and ignored,
                 the tessellation runs in a single process. Will be removed in a future release.
             multiprocessing_activation_threshold (int, optional): Deprecated and ignored,
@@ -63,6 +65,7 @@ class VoronoiRegionalizer(Regionalizer):
             ValueError: If any seed is duplicated (closer than ~6 cm to another one).
             ValueError: If less than 4 seeds are provided.
             ValueError: If provided seeds geodataframe has no crs defined.
+            ValueError: If provided seeds geodataframe has a repeated index value.
             ValueError: If any seed is outside WGS84 coordinates domain.
         """
         import_optional_dependencies(dependency_group="voronoi", modules=["scipy"])
@@ -83,10 +86,9 @@ class VoronoiRegionalizer(Regionalizer):
 
         self.region_ids: list[Hashable]
         self.seeds: list[Point]
-        if isinstance(seeds, gpd.GeoDataFrame):
-            self.seeds, self.region_ids = _parse_geodataframe_seeds(seeds)
-        else:
-            self.seeds, self.region_ids = list(seeds), list(range(len(seeds)))
+        if not isinstance(seeds, gpd.GeoDataFrame):
+            seeds = gpd.GeoDataFrame(geometry=list(seeds), crs=WGS84_CRS)
+        self.seeds, self.region_ids = _parse_geodataframe_seeds(seeds)
 
         _validate_seeds(self.seeds, self.region_ids)
         self.max_meters_between_points = max_meters_between_points

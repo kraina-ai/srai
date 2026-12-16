@@ -44,7 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VoronoiRegionalizer` regions covering the whole globe for seeds on a regular grid (cocircular seeds)
 - Invalid `VoronoiRegionalizer` geometries of regions crossing the equator or the prime meridian
 - `VoronoiRegionalizer` errors for seeds closer than a few centimeters, clustered within a kilometer or with a region boundary running through a pole
-- Missing geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error
+- Missing and empty geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error, also in a list of seeds, which keeps positions in the list as the index of regions
+- Overlapping `VoronoiRegionalizer` regions next to the poles for dense grids of seeds (long, thin regions at the border of a grid)
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
 
 ## [0.10.2] - 2025-11-04

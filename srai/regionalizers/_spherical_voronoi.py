@@ -10,6 +10,7 @@ library and mapped to WGS84 polygons:
 - a region crossing the antimeridian is split into a MultiPolygon at -180 and 180 degrees.
 """
 
+from collections import Counter
 from collections.abc import Hashable, Sequence
 from typing import Optional, TypeAlias, Union
 
@@ -38,7 +39,7 @@ SCIPY_THRESHOLD = 1e-12
 VERTEX_MERGE_THRESHOLD = 1e-10
 # Points closer than that to the Earth's axis lie on a pole, where longitude is undefined.
 POLE_THRESHOLD = 1e-12
-# Limit of halving segments close to seeds (each halving cuts their drift about 4 times).
+# Limit of halving segments of edges (each halving cuts their drift about 4 times).
 MAX_REFINEMENTS = 64
 POLES = (np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0]))
 
@@ -58,8 +59,8 @@ def generate_voronoi_regions(
             A GeoDataFrame can be turned into them with `_parse_geodataframe_seeds`.
         max_meters_between_points (int, optional): Maximal distance in meters between two
             consecutive points on an edge of a resulting polygon. Higher number results in lower
-            resolution of a polygon. Edges close to seeds get more points where needed, so that
-            every seed lies inside its own region. Defaults to 10_000 (10 kilometers).
+            resolution of a polygon. Edges between close seeds get more points where needed, so
+            that every seed lies inside its own region. Defaults to 10_000 (10 kilometers).
 
     Returns:
         List[Union[Polygon, MultiPolygon]]: Regions in the order of seeds. Regions crossing
@@ -67,6 +68,7 @@ def generate_voronoi_regions(
 
     Raises:
         ValueError: If less than 4 seeds are provided.
+        ValueError: If any seed isn't a non-empty point.
         ValueError: If any seed is duplicated (closer than ~6 cm to another one).
         ValueError: If any seed is outside WGS84 coordinates domain.
         ValueError: If seeds lie on a single great circle or are clustered too tightly.
@@ -171,6 +173,15 @@ def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> Float
     if len(seeds) < 4:
         raise ValueError("Minimum 4 seeds are required.")
 
+    is_point = (shapely.get_type_id(seeds) == shapely.GeometryType.POINT) & ~shapely.is_empty(seeds)
+    if not is_point.all():
+        not_points = [region_ids[i] for i in np.flatnonzero(~is_point)]
+        raise ValueError(f"Seeds have to be non-empty points: {not_points}.")
+
+    repeated_ids = [region_id for region_id, count in Counter(region_ids).items() if count > 1]
+    if repeated_ids:
+        raise ValueError(f"Seeds index has repeated values: {repeated_ids}.")
+
     lon, lat = shapely.get_coordinates(seeds).T
     if not np.all((np.abs(lon) <= 180) & (np.abs(lat) <= 90)):
         raise ValueError("Seeds outside Earth WGS84 bounding box.")
@@ -225,7 +236,18 @@ def _recompute_vertices(sv: SphericalVoronoi, lon: FloatArray, lat: FloatArray) 
     # scipy picks the right one of the two antipodal points and covers degenerate triangles
     vertices *= np.sign(np.einsum("ij,ij->i", vertices, sv.vertices))[:, None]
     is_degenerate = (norms[:, 0] == 0) | (np.einsum("ij,ij->i", vertices, sv.vertices) < 0.5)
-    vertices[is_degenerate] = sv.vertices[is_degenerate]
+    # A vertex moved by more than a quarter of its shortest edge could change the order of vertices
+    # around a region and fold its ring. It happens where vertices are ill-conditioned, like the
+    # same vertex given by qhull to every triangle of a merged, almost flat facet.
+    starts = np.concatenate(sv.regions)
+    ends = np.concatenate([np.roll(region, -1) for region in sv.regions])
+    edge_lengths = np.linalg.norm(sv.vertices[ends] - sv.vertices[starts], axis=1)
+    shortest_edge = np.full(len(vertices), np.inf)
+    np.minimum.at(shortest_edge, starts, edge_lengths)
+    np.minimum.at(shortest_edge, ends, edge_lengths)
+    is_moved_too_far = np.linalg.norm(vertices - sv.vertices, axis=1) > shortest_edge / 4
+    keep_scipy = is_degenerate | is_moved_too_far
+    vertices[keep_scipy] = sv.vertices[keep_scipy]
     return vertices
 
 
@@ -321,7 +343,7 @@ def _densify_edges(
     Interpolate edges along great circles.
 
     Points are placed at most `max_angle` apart and added where needed to keep seeds inside their
-    own regions (see `_refine_near_seeds`).
+    own regions (see `_refine_segments`).
 
     Returns longitudes and latitudes of all points and, per edge, the offset of its first point and
     the number of its segments (an edge has `segments + 1` points).
@@ -343,7 +365,7 @@ def _densify_edges(
     points = a[point_edge] * weight_a[:, None] + b[point_edge] * weight_b[:, None]
     points /= np.linalg.norm(points, axis=1, keepdims=True)
 
-    lon, lat, point_edge = _refine_near_seeds(points, point_edge, edge_seeds)
+    lon, lat, point_edge = _refine_segments(points, point_edge, edge_seeds)
     counts = np.bincount(point_edge, minlength=len(segments))
     segments = counts - 1
     offsets = np.cumsum(counts) - counts
@@ -356,7 +378,7 @@ def _densify_edges(
     return lon, lat, offsets, segments
 
 
-def _refine_near_seeds(
+def _refine_segments(
     points: FloatArray, point_edge: IntArray, edge_seeds: FloatArray
 ) -> tuple[FloatArray, FloatArray, IntArray]:
     """
@@ -364,9 +386,12 @@ def _refine_near_seeds(
 
     Consecutive points are joined with straight lines in longitude and latitude, which bend away
     from the great circle of an edge. A segment is halved until that drift (measured at its middle)
-    is under a quarter of its distance to the seeds separated by the edge. Every other seed is at
-    least as far from the edge, so all seeds stay inside their own regions, however close they are
-    to each other. Long edges far from seeds keep their original resolution.
+    is under an eighth of the distance between the seeds separated by the edge. Every seed is at
+    least half of that distance from the edge, so all seeds stay inside their own regions, however
+    close they are to each other. Regions next to the edge are usually not narrower than that
+    distance either, also far from the seeds, so they don't cross each other (like the long, thin
+    regions at the border of a dense grid of seeds, next to a pole). Edges between distant seeds
+    keep their original resolution.
 
     Args:
         points (FloatArray): Points on a unit sphere, grouped by edge and ordered along it.
@@ -377,8 +402,7 @@ def _refine_near_seeds(
         Tuple[FloatArray, FloatArray, IntArray]: Longitudes, latitudes and edges of the points,
             with the added ones.
     """
-    # the distance between an edge and its seeds, in degrees also a lower bound of their distance
-    # in WGS84 coordinates; its first bound is half of the distance between the seeds
+    # in degrees also a lower bound of the distance in WGS84 coordinates
     half_seed_distance = np.degrees(_angle(edge_seeds[:, 0], edge_seeds[:, 1])) / 2
     lon, lat = _xyz_to_lonlat(points)
     to_check = np.flatnonzero(point_edge[:-1] == point_edge[1:])
@@ -395,16 +419,6 @@ def _refine_near_seeds(
         # a segment ending on a pole runs along a meridian: straight in WGS84 coordinates
         on_pole = (np.abs(lat[start]) == 90) | (np.abs(lat[end]) == 90)
         too_far = (drift > half_seed_distance[edge] / 4) & ~on_pole
-        # closer bound where the first one isn't enough: the distance to the middle of a segment
-        # minus half of its length
-        close = np.flatnonzero(too_far)
-        seed_distance = np.degrees(
-            _angle(middle[close], edge_seeds[edge[close], 0])
-            - _angle(points[start[close]], points[end[close]]) / 2
-        )
-        too_far[close] = (
-            drift[close] > np.maximum(seed_distance, half_seed_distance[edge[close]]) / 4
-        )
         if not too_far.any():
             break
 
