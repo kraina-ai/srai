@@ -151,7 +151,8 @@ class CountEmbedder(Embedder):
             .set_index(REGIONS_INDEX)
         )
 
-        return region_embeddings_df
+        # the streaming engine doesn't keep the row order of the join
+        return region_embeddings_df.loc[regions_gdf.index]
 
     def _parse_expected_output_features(
         self,
