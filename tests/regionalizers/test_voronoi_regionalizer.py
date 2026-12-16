@@ -17,6 +17,7 @@ from srai.regionalizers._spherical_voronoi import (
     EARTH_RADIUS_METERS,
     _antimeridian_crossing_latitude,
     _lonlat_to_xyz,
+    _merge_duplicated_vertices,
     _xyz_to_lonlat,
     generate_voronoi_regions,
 )
@@ -168,13 +169,27 @@ def test_list_seeds_parsed_like_gdf(earth_bbox: Polygon) -> None:
     assert_valid_tessellation(result_gdf, expected_seeds, earth_bbox)
 
 
-def test_repeated_index_value_error() -> None:
+@pytest.mark.parametrize(  # type: ignore
+    "index,repeated",
+    [([0, 0, 1, 2, 3], "0"), ([np.nan, np.nan, 1.0, 2.0, 3.0], "nan")],
+)
+def test_repeated_index_value_error(index: list[float], repeated: str) -> None:
     """Test checks if seeds with a repeated index value are disallowed."""
     seeds_gdf = gpd.GeoDataFrame(
-        {GEOMETRY_COLUMN: get_random_points(5, 0)}, index=[0, 0, 1, 2, 3], crs=WGS84_CRS
+        {GEOMETRY_COLUMN: get_random_points(5, 0)}, index=index, crs=WGS84_CRS
     )
-    with pytest.raises(ValueError, match=r"repeated values: \[0\]"):
+    with pytest.raises(ValueError, match=rf"repeated values: \[{repeated}\]"):
         VoronoiRegionalizer(seeds=seeds_gdf)
+
+
+def test_many_copies_of_a_vertex_merged() -> None:
+    """Test checks if copies of a vertex from a flat qhull facet merge in linear memory."""
+    copies = 20_000  # all their pairs would take over 3 GB
+    vertices = np.vstack([np.tile([0.0, 0.0, -1.0], (copies, 1)), np.eye(3)[:2]])
+    regions = [[copies, copies + 1, i, (i + 1) % copies] for i in range(copies)]
+    merged_vertices, merged_regions = _merge_duplicated_vertices(vertices, regions)
+    assert len(merged_vertices) == 3
+    assert all(len(region) == 3 for region in merged_regions)
 
 
 def test_non_point_seeds_value_error() -> None:

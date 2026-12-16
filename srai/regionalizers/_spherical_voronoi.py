@@ -10,13 +10,13 @@ library and mapped to WGS84 polygons:
 - a region crossing the antimeridian is split into a MultiPolygon at -180 and 180 degrees.
 """
 
-from collections import Counter
 from collections.abc import Hashable, Sequence
 from typing import Optional, TypeAlias, Union
 
 import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 import shapely
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -178,8 +178,9 @@ def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> Float
         not_points = [region_ids[i] for i in np.flatnonzero(~is_point)]
         raise ValueError(f"Seeds have to be non-empty points: {not_points}.")
 
-    repeated_ids = [region_id for region_id, count in Counter(region_ids).items() if count > 1]
-    if repeated_ids:
+    ids = pd.Index(region_ids)
+    if ids.has_duplicates:
+        repeated_ids = ids[ids.duplicated()].unique().to_list()
         raise ValueError(f"Seeds index has repeated values: {repeated_ids}.")
 
     lon, lat = shapely.get_coordinates(seeds).T
@@ -188,11 +189,10 @@ def _validate_seeds(seeds: list[Point], region_ids: Sequence[Hashable]) -> Float
 
     sphere_points = _lonlat_to_xyz(lon, lat)
     # also catches the same point written twice, like (180, y) and (-180, y) or two at a pole
-    duplicated_pairs = KDTree(sphere_points).query_pairs(
-        DUPLICATED_SEEDS_THRESHOLD, output_type="ndarray"
-    )
-    if len(duplicated_pairs):
-        duplicated_seeds_ids = [region_ids[i] for i in np.unique(duplicated_pairs)]
+    nearest_distances, _ = KDTree(sphere_points).query(sphere_points, k=2)
+    is_duplicated = nearest_distances[:, 1] <= DUPLICATED_SEEDS_THRESHOLD
+    if is_duplicated.any():
+        duplicated_seeds_ids = [region_ids[i] for i in np.flatnonzero(is_duplicated)]
         raise ValueError(f"Duplicate seeds present: {duplicated_seeds_ids}.")
 
     return sphere_points
@@ -277,12 +277,16 @@ def _merge_duplicated_vertices(
     vertices: FloatArray, regions: list[list[int]]
 ) -> tuple[FloatArray, list[IntArray]]:
     """Merge (almost) identical vertices and drop their repetitions from regions."""
-    pairs = KDTree(vertices).query_pairs(VERTEX_MERGE_THRESHOLD, output_type="ndarray")
+    # exact copies first: a flat facet of many cocircular seeds gives all its triangles one vertex,
+    # and pairs of all of them would take quadratic memory
+    unique_vertices, inverse = np.unique(vertices, axis=0, return_inverse=True)
+    pairs = KDTree(unique_vertices).query_pairs(VERTEX_MERGE_THRESHOLD, output_type="ndarray")
     graph = coo_matrix(
-        (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(vertices), len(vertices))
+        (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
+        shape=(len(unique_vertices), len(unique_vertices)),
     )
     _, labels = connected_components(graph, directed=False)
-    labels = labels.astype(np.int64)
+    labels = labels.astype(np.int64)[inverse.reshape(-1)]
     _, representatives = np.unique(labels, return_index=True)
 
     merged_regions = []
