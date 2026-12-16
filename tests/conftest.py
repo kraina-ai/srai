@@ -1,6 +1,7 @@
 """Global pytest configuration."""
 
 import faulthandler
+import os
 import subprocess
 import sys
 
@@ -20,7 +21,7 @@ def _report_resource_tracker_pipe_holders() -> None:
 
     def lsof(*args: str) -> list[str]:
         return subprocess.run(
-            ["lsof", "-nP", *args], capture_output=True, text=True, check=False
+            ["lsof", "-nP", *args], capture_output=True, text=True, check=False, timeout=30
         ).stdout.splitlines()
 
     def pipe_ids(line: str) -> set[str]:
@@ -38,16 +39,19 @@ def _report_resource_tracker_pipe_holders() -> None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=30,
         )
         print(ps.stdout, flush=True)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    """Dump all thread stacks and exit if the interpreter hangs after the tests finish."""
+    """In CI, dump all thread stacks and exit if the interpreter hangs after the tests finish."""
     # ponytail: diagnostic for the macOS CI job that hangs at exit, remove once the cause is fixed
+    if not os.environ.get("CI"):
+        return
     faulthandler.dump_traceback_later(120, exit=True)
     if sys.platform == "darwin":
         try:
             _report_resource_tracker_pipe_holders()
-        except OSError as error:
+        except (OSError, subprocess.SubprocessError) as error:
             print(f"\n[rt-diag] pipe holder report skipped: {error}", flush=True)
