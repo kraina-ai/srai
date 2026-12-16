@@ -9,11 +9,25 @@ import geopandas as gpd
 import numpy as np
 import pytest
 
-from srai.embedders.loc2vec.rendering import build_vector_tiles, render_tiles
+from srai.embedders.loc2vec.rendering import (
+    build_vector_tiles,
+    decode_tile,
+    encode_tile,
+    feature_channels,
+    render_tiles,
+)
 from srai.loaders.osm_loaders.filters import LOC2VEC_CHANNEL_GEOMETRY
-from tests.embedders.loc2vec.conftest import CENTER, meters, requires_renderer
+from tests.embedders.loc2vec.conftest import (
+    CENTER,
+    MONACO_SHORTBREAD,
+    SEA,
+    TOWN,
+    meters,
+    requires_renderer,
+)
 
 CHANNELS = list(LOC2VEC_CHANNEL_GEOMETRY)
+FEATURES = feature_channels()
 PIXEL = 200 / 128
 
 
@@ -64,7 +78,7 @@ def test_build_vector_tiles_wrong_input(
 @requires_renderer  # type: ignore
 def test_render_tiles(mbtiles_path: Path) -> None:
     """Test if each feature is drawn where it lies, in its channel, in its way."""
-    tiles = render_tiles(mbtiles_path, np.array([CENTER]))
+    tiles = render_tiles(mbtiles_path, np.array([CENTER]), channels=FEATURES)
     assert tiles.shape == (1, 12, 128, 128)
     assert tiles.dtype == np.uint8
     tile = dict(zip(CHANNELS, tiles[0]))
@@ -99,13 +113,14 @@ def test_render_tiles(mbtiles_path: Path) -> None:
 @requires_renderer  # type: ignore
 def test_render_tiles_views(mbtiles_path: Path, features_path: Path, tmp_path: Path) -> None:
     """Test if centers, bearings, resolutions and encodings change tiles as they should."""
-    north_up = render_tiles(mbtiles_path, np.array([CENTER]))[0]
+    north_up = render_tiles(mbtiles_path, np.array([CENTER]), channels=FEATURES)[0]
     again, shifted, fine = render_tiles(
         mbtiles_path,
         np.array([CENTER, meters(80, 0), CENTER]),
+        channels=FEATURES,
         meters_per_pixel=np.array([PIXEL, PIXEL, PIXEL / 2]),
     )
-    east_up = render_tiles(mbtiles_path, np.array([CENTER]), bearings=np.array([90.0]))[0]
+    east_up = render_tiles(mbtiles_path, np.array([CENTER]), np.array([90.0]), channels=FEATURES)[0]
     buildings, roads = CHANNELS.index("buildings"), CHANNELS.index("roads_major")
 
     np.testing.assert_array_equal(again, north_up)
@@ -120,9 +135,13 @@ def test_render_tiles_views(mbtiles_path: Path, features_path: Path, tmp_path: P
     # Half the resolution needs vector tiles of a lower zoom: a quarter of the building, and
     # lines as wide as before.
     with pytest.raises(ValueError, match="too coarse"):
-        render_tiles(mbtiles_path, np.array([CENTER]), meters_per_pixel=2 * PIXEL)
+        render_tiles(
+            mbtiles_path, np.array([CENTER]), channels=FEATURES, meters_per_pixel=2 * PIXEL
+        )
     coarse_path = build_vector_tiles(features_path, tmp_path / "coarse.mbtiles", zoom=13)
-    coarse = render_tiles(coarse_path, np.array([CENTER]), meters_per_pixel=2 * PIXEL)[0]
+    coarse = render_tiles(
+        coarse_path, np.array([CENTER]), channels=FEATURES, meters_per_pixel=2 * PIXEL
+    )[0]
     assert _lit(coarse[buildings]) == pytest.approx(_lit(north_up[buildings]) / 4, rel=0.1)
     assert _lit(coarse[roads]) == pytest.approx(4 * 128, rel=0.1)
 
@@ -130,35 +149,45 @@ def test_render_tiles_views(mbtiles_path: Path, features_path: Path, tmp_path: P
     assert np.mean(east_up != np.rot90(north_up, axes=(1, 2))) < 0.01
     assert east_up[roads][:, 25:27].all()
 
-    bits = render_tiles(mbtiles_path, np.array([CENTER]), pixel_encoding="bits")
+    bits = render_tiles(mbtiles_path, np.array([CENTER]), channels=FEATURES, pixel_encoding="bits")
     assert bits.shape == (1, 12, 128, 16)
     np.testing.assert_array_equal(bits[0], np.packbits(north_up >= 128, axis=-1))
 
-    out = np.zeros((1, 12, 128, 128), dtype=np.uint8)
-    assert render_tiles(mbtiles_path, np.array([CENTER]), out=out) is out
-    np.testing.assert_array_equal(out[0], north_up)
+    compressed = render_tiles(
+        mbtiles_path, np.array([CENTER, CENTER]), channels=FEATURES, compress=True
+    )
+    assert compressed.shape == (2,)
+    assert isinstance(compressed[0], bytes)
+    np.testing.assert_array_equal(np.round(decode_tile(compressed[1]) * 255), north_up)
 
-    in_file = render_tiles(mbtiles_path, np.array([CENTER]), out=tmp_path / "tiles.npy")
-    assert isinstance(in_file, np.memmap)
-    np.testing.assert_array_equal(np.load(tmp_path / "tiles.npy")[0], north_up)
+
+def test_encode_tile() -> None:
+    """Test if tiles of both encodings come back as values between 0 and 1."""
+    pixels = np.random.default_rng(0).integers(0, 2, size=(3, 16, 16), dtype=np.uint8)
+    pixels[0, 0, -1] = 0  # a trailing zero byte must survive
+    from_bits = decode_tile(encode_tile(np.packbits(pixels, axis=-1)))
+    from_bytes = decode_tile(encode_tile(pixels * 255))
+
+    assert from_bits.dtype == np.float32
+    np.testing.assert_array_equal(from_bits, pixels)
+    np.testing.assert_array_equal(from_bytes, pixels)
+    assert decode_tile(encode_tile(np.full((1, 8, 8), 51, np.uint8)))[0, 0, 0] == pytest.approx(0.2)
 
 
 @requires_renderer  # type: ignore
 def test_render_tiles_wrong_input(mbtiles_path: Path, tmp_path: Path) -> None:
-    """Test if what would silently give black tiles raises instead."""
-    with pytest.raises(ValueError, match="Nothing is drawn"):
-        render_tiles(mbtiles_path, np.array([CENTER]), channel_geometry={"rivers": "line"})
+    """Test if wrong channels, latitudes or files raise."""
+    with pytest.raises(ValueError, match="must be of types"):
+        render_tiles(mbtiles_path, np.array([CENTER]), channels={"labels": [{"type": "symbol"}]})
 
     with pytest.raises(ValueError, match="too coarse"):
-        render_tiles(mbtiles_path, np.array([[17.0, 75.0]]))
+        render_tiles(mbtiles_path, np.array([[17.0, 75.0]]), channels=FEATURES)
 
     with pytest.raises(FileNotFoundError):
         render_tiles(tmp_path / "missing.mbtiles", np.array([CENTER]))
 
-    with pytest.raises(ValueError, match="out must have shape"):
-        render_tiles(mbtiles_path, np.array([CENTER]), out=np.zeros((1, 12, 64, 64), np.uint8))
-
     assert render_tiles(mbtiles_path, np.empty((0, 2))).shape == (0, 12, 128, 128)
+    assert render_tiles(mbtiles_path, np.empty((0, 2)), compress=True).shape == (0,)
 
 
 @requires_renderer  # type: ignore
@@ -168,10 +197,25 @@ def test_render_tiles_in_processes(monaco_mbtiles_path: Path) -> None:
     centers = generator.uniform([7.412, 43.728], [7.432, 43.746], size=(300, 2))
     bearings = generator.uniform(0, 360, size=300)
 
-    one = render_tiles(monaco_mbtiles_path, centers, bearings, processes=1)
-    pool = render_tiles(monaco_mbtiles_path, centers, bearings, processes=2)
+    one = render_tiles(monaco_mbtiles_path, centers, bearings, FEATURES, processes=1)
+    pool = render_tiles(monaco_mbtiles_path, centers, bearings, FEATURES, processes=2)
 
     np.testing.assert_array_equal(pool, one)
     # Every channel has something to show somewhere in Monaco.
     assert one.any(axis=(0, 2, 3)).all()
     assert (one[:, CHANNELS.index("buildings")].reshape(300, -1).any(axis=1)).mean() > 0.5
+
+
+@requires_renderer  # type: ignore
+def test_shortbread_channels() -> None:
+    """Test if channels of Shortbread tiles fill the sea and draw a town of Monaco."""
+    sea, town = render_tiles(MONACO_SHORTBREAD, np.array([SEA, TOWN]), processes=1)
+    lit = {channel: float((tile >= 128).mean()) for channel, tile in zip(CHANNELS, town)}
+
+    # The sea is a polygon of the ocean: the water channel is all white, the others black.
+    assert (sea[CHANNELS.index("water")] == 255).all()
+    assert not np.delete(sea, CHANNELS.index("water"), axis=0).any()
+
+    for channel in ("buildings", "roads_minor", "paths", "poi_commerce"):
+        assert lit[channel] > 0.002, channel
+    assert lit["rail"] == 0

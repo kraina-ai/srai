@@ -1,8 +1,10 @@
 """
 Loc2Vec map tiles.
 
-This module makes the input of Loc2Vec [1]: features are written into vector tiles of one local
-MBTiles file, and views of them are drawn, one channel at a time, by ml2drender [2].
+This module makes the input of Loc2Vec [1]: views of vector tiles of a local archive, drawn one
+channel at a time by ml2drender [2]. A channel is a list of MapLibre style layers [3], as those of
+`SHORTBREAD_CHANNELS` over vector tiles of OpenStreetMap. Features of a GeoParquet file can be
+written into vector tiles too, with `build_vector_tiles`, and drawn with `feature_channels`.
 
 Loc2Vec's authors rasterized OpenStreetMap from PostGIS with Mapnik and a customized
 OpenStreetMap-Carto style. Another renderer and style are an unavoidable departure from them.
@@ -10,11 +12,14 @@ OpenStreetMap-Carto style. Another renderer and style are an unavoidable departu
 References:
     1. https://sentiance.com/loc2vec-learning-location-embeddings-w-triplet-loss-networks
     2. https://github.com/Kanahiro/ml2drender
+    3. https://maplibre.org/maplibre-style-spec/layers/
 """
 
 import asyncio
+import io
 import os
 import re
+import zlib
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from multiprocessing import get_context
 from pathlib import Path
@@ -25,8 +30,9 @@ from tqdm import tqdm
 
 from srai._optional import import_optional_dependencies
 from srai.constants import FORCE_TERMINAL
+from srai.embedders.loc2vec.channels import DOT_RADIUS, SHORTBREAD_CHANNELS
 from srai.loaders.osm_loaders.filters import LOC2VEC_CHANNEL_GEOMETRY
-from srai.loaders.vector_tiles import _MBTiles, _run
+from srai.loaders.vector_tiles import VectorTiles, _MBTiles, _run
 
 PixelEncoding = Literal["uint8", "bits"]
 
@@ -38,7 +44,7 @@ TILE_EXTENT_METERS = 200.0
 
 LINE_WIDTHS = {"roads_major": 4.0, "roads_minor": 2.5, "paths": 1.5, "rail": 2.0}
 """
-Widths of lines of channels, in pixels.
+Widths of lines of channels of `feature_channels`, in pixels.
 
 An implementation decision: Loc2Vec does not give them. At the default 1.5625 m per pixel these are
 6.3, 3.9, 2.3 and 3.1 m.
@@ -47,17 +53,9 @@ An implementation decision: Loc2Vec does not give them. At the default 1.5625 m 
 DEFAULT_LINE_WIDTH = 1.5
 """Width of lines of channels that `LINE_WIDTHS` does not list, in pixels."""
 
-DOT_RADIUS = 2.5
-"""
-Radius of dots of `point` channels, in pixels. An implementation decision, as line widths.
-
-The antialiased edge of a dot lies inside its circle: a dot covers the area of a circle with
-a radius half a pixel smaller (12.6 pixels at 2.5).
-"""
-
 VECTOR_TILES_ZOOM = 14
 """
-Default zoom of the vector tiles.
+Default zoom of the vector tiles of `build_vector_tiles`.
 
 One zoom level is enough: views are drawn at a fixed ground resolution, from overzoomed tiles.
 At zoom 14 coordinates are kept to 0.6 m at the equator, less than half a pixel of a tile.
@@ -68,7 +66,7 @@ At zoom 14 coordinates are kept to 0.6 m at the equator, less than half a pixel 
 _EXTENT = 4096
 _BUFFER = 256
 _HALF_WORLD = 20037508.342789244  # of Web Mercator, in meters
-_TILE_URL = re.compile(r"mbtiles://(\d+)/(\d+)/(\d+)")
+_TILE_URL = re.compile(r"tiles://(\d+)/(\d+)/(\d+)")
 # Views rendered by one task of a process. A task returns up to 50 MB of pixels.
 _CHUNK = 256
 _LAYER_KINDS = {
@@ -249,99 +247,138 @@ def view_zooms(latitudes: np.ndarray, meters_per_pixel: Union[float, np.ndarray]
     return zooms
 
 
+def source_zoom(zooms: np.ndarray, tilejson: dict[str, Any]) -> int:
+    """
+    Return the zoom of the vector tiles that views of `zooms` are drawn from.
+
+    It is the highest of the archive up to the lowest of the views: views draw overzoomed tiles of
+    one zoom. Positives lie at other latitudes than their locations, which changes their zooms by
+    less than the 0.01 left.
+
+    Args:
+        zooms (np.ndarray): Zooms of views, as of `view_zooms`.
+        tilejson (dict[str, Any]): TileJSON of the archive, with `minzoom` and `maxzoom`.
+
+    Returns:
+        int: The zoom.
+
+    Raises:
+        ValueError: If the views need a lower zoom than the archive has.
+    """
+    zoom = min(int(np.floor(zooms.min() - 0.01)), int(tilejson["maxzoom"]))
+    if zoom < int(tilejson["minzoom"]):
+        raise ValueError(
+            f"A tile needs vector tiles of zoom {zoom}, the archive starts at"
+            f" {tilejson['minzoom']}: its ground resolution is too coarse for its latitude"
+            " (1.5625 m per pixel is, with vector tiles of zoom 14, beyond 70.9 degrees)."
+        )
+    return zoom
+
+
+def encode_tile(tile: np.ndarray) -> bytes:
+    """
+    Compress a rendered tile: a `.npy` array, compressed with zlib.
+
+    Args:
+        tile (np.ndarray): A tile of `render_tiles`, of shape (channels, height, width) or
+            (channels, height, width / 8) of `bits`.
+
+    Returns:
+        bytes: The compressed tile, some 1.2 kB of 12 channels of 128 pixels as `bits`.
+    """
+    buffer = io.BytesIO()
+    np.save(buffer, tile)
+    return zlib.compress(buffer.getvalue())
+
+
+def decode_tile(data: bytes) -> np.ndarray:
+    """
+    Decompress a tile of `encode_tile` into the input of the model.
+
+    Args:
+        data (bytes): The compressed tile.
+
+    Returns:
+        np.ndarray: The tile of shape (channels, size, size), float32 between 0 and 1.
+    """
+    tile = np.load(io.BytesIO(zlib.decompress(data)))
+    if tile.shape[-1] * 8 == tile.shape[-2]:  # bits packed along rows of a square tile
+        return np.unpackbits(tile, axis=-1).astype(np.float32)
+    return tile.astype(np.float32) / 255
+
+
 def render_tiles(
-    mbtiles_path: Union[str, Path],
+    vector_tiles_path: Union[str, Path],
     centers: np.ndarray,
     bearings: Optional[np.ndarray] = None,
-    channel_geometry: dict[str, str] = LOC2VEC_CHANNEL_GEOMETRY,
+    channels: Optional[dict[str, list[dict[str, Any]]]] = None,
     meters_per_pixel: Union[float, np.ndarray] = TILE_EXTENT_METERS / TILE_SIZE,
     tile_size: int = TILE_SIZE,
-    line_widths: Optional[dict[str, float]] = None,
-    dot_radius: float = DOT_RADIUS,
     pixel_encoding: PixelEncoding = "uint8",
-    out: Union[np.ndarray, str, Path, None] = None,
+    compress: bool = False,
     processes: Optional[int] = None,
 ) -> np.ndarray:
     """
-    Render tiles: views of vector tiles of an MBTiles file, one image per channel.
+    Render tiles: views of vector tiles of a local archive, one image per channel.
 
     A tile is centered on a location and rotated by a bearing before it is rasterized, at the same
     ground resolution at any latitude. Channels are white on black: polygons are filled without
     antialiasing, lines and dots are antialiased.
 
-    Nothing is downloaded: only tiles of the file are read. Views are rendered in spatial order,
+    Nothing is downloaded: only tiles of the archive are read. Views are rendered in spatial order,
     in several processes, each with a renderer per channel. Scripts must guard their entry point
     with `if __name__ == "__main__":`, as with any use of `multiprocessing`.
 
     Requires Python 3.11 or newer.
 
     Args:
-        mbtiles_path (Union[str, Path]): MBTiles file made by `build_vector_tiles`.
+        vector_tiles_path (Union[str, Path]): A local `.mbtiles`, `.pmtiles` or `.versatiles`
+            archive, as of `VectorTiles.download` or `build_vector_tiles`.
         centers (np.ndarray): Centers of N tiles, longitudes and latitudes of shape (N, 2).
         bearings (Optional[np.ndarray], optional): Compass directions of the tops of tiles in
             degrees, of shape (N,). Defaults to None: north is up.
-        channel_geometry (dict[str, str], optional): How each channel is drawn, in the order of
-            channels of the result. Defaults to `LOC2VEC_CHANNEL_GEOMETRY`.
+        channels (Optional[dict[str, list[dict[str, Any]]]], optional): Style layers of each
+            channel, in the order of channels of the result. Defaults to None:
+            `SHORTBREAD_CHANNELS`.
         meters_per_pixel (Union[float, np.ndarray], optional): Ground resolution of all tiles or
             of each. Defaults to 1.5625: 200 m in 128 pixels.
         tile_size (int, optional): Side of a tile in pixels. Defaults to 128.
-        line_widths (Optional[dict[str, float]], optional): Widths of lines of channels in
-            pixels, replacing those of `LINE_WIDTHS`. Defaults to None.
-        dot_radius (float, optional): Radius of dots of `point` channels in pixels.
-            Defaults to 2.5.
         pixel_encoding (PixelEncoding, optional): `uint8`: a byte per pixel. `bits`: a bit per
             pixel, set where the byte would be 128 or more, packed along rows as by
             `np.packbits`. Defaults to "uint8".
-        out (Union[np.ndarray, str, Path, None], optional): Array to fill, or path of a `.npy`
-            file to write and return memory-mapped, which keeps tiles out of memory.
-            Defaults to None: a new array in memory.
+        compress (bool, optional): Return each tile compressed by `encode_tile`. Defaults to
+            False.
         processes (Optional[int], optional): Number of processes. With 1, tiles are rendered in
             this process. Defaults to None: the number of CPUs, or fewer for few tiles.
 
     Returns:
         np.ndarray: Tiles of shape (N, channels, tile_size, tile_size), or
-            (N, channels, tile_size, tile_size / 8) of `bits`, of dtype uint8.
+            (N, channels, tile_size, tile_size / 8) of `bits`, of dtype uint8; or N compressed
+            tiles, an array of bytes objects.
 
     Raises:
-        ValueError: If the fullest vector tile of the file renders black in all channels: the
-            file was not made for these channels.
-        ValueError: If a tile needs vector tiles of a lower zoom than the file has.
+        ValueError: If a tile needs vector tiles of a lower zoom than the archive has.
     """
     import_optional_dependencies(dependency_group="osm", modules=["ml2drender"])
+    channels = SHORTBREAD_CHANNELS if channels is None else channels
     centers = np.asarray(centers, dtype=np.float64).reshape(-1, 2)
     count = len(centers)
     bits = pixel_encoding == "bits"
-    shape = (count, len(channel_geometry), tile_size, tile_size // 8 if bits else tile_size)
-    tiles: np.ndarray
-    if isinstance(out, np.ndarray):
-        tiles = out
-    elif out is None or count == 0:  # an empty file cannot be memory-mapped
-        tiles = np.empty(shape, dtype=np.uint8)
-    else:
-        tiles = np.lib.format.open_memmap(out, mode="w+", dtype=np.uint8, shape=shape)
-    if tiles.shape != shape:
-        raise ValueError(f"out must have shape {shape}, not {tiles.shape}.")
+    shape = (count, len(channels), tile_size, tile_size // 8 if bits else tile_size)
+    tiles = np.empty(count, dtype=object) if compress else np.empty(shape, dtype=np.uint8)
     if count == 0:
         return tiles
 
-    archive = _MBTiles(Path(mbtiles_path))
-    min_zoom, max_zoom = archive.tilejson["minzoom"], archive.tilejson["maxzoom"]
     longitudes, latitudes = centers[:, 0], centers[:, 1]
     zooms = view_zooms(latitudes, meters_per_pixel)
-    if zooms.min() < min_zoom:
-        raise ValueError(
-            f"A tile needs vector tiles of zoom {int(np.floor(zooms.min()))}, the file starts at"
-            f" {min_zoom}: its ground resolution is too coarse for its latitude (1.5625 m per"
-            " pixel is, with vector tiles of zoom 14, beyond 70.9 degrees). Build vector tiles"
-            " of a lower zoom."
-        )
+    zoom = source_zoom(zooms, VectorTiles(vector_tiles_path).tilejson())
     views = np.column_stack(
         [centers, zooms, np.broadcast_to(0 if bearings is None else bearings, count)]
     )
-    styles = _styles(channel_geometry, line_widths, dot_radius, min_zoom, max_zoom)
+    styles = _styles(channels, zoom)
 
     # Neighbouring views reuse decoded vector tiles: order them by vector tile, then position.
-    scale = 2**min_zoom
+    scale = 2**zoom
     tile_x = np.floor((longitudes + 180) / 360 * scale)
     tile_y = np.floor((1 - np.arcsinh(np.tan(np.radians(latitudes))) / np.pi) / 2 * scale)
     order = np.lexsort((latitudes, longitudes, tile_y, tile_x))
@@ -350,37 +387,33 @@ def render_tiles(
         processes = min(os.cpu_count() or 1, len(chunks))
 
     def task(number: int) -> tuple[Any, ...]:
-        chunk = chunks[number]
-        return str(mbtiles_path), styles, views[chunk], tile_size, bits, number == 0
+        return str(vector_tiles_path), styles, views[chunks[number]], tile_size, bits, compress
+
+    def keep(chunk: np.ndarray, rendered: Union[np.ndarray, list[bytes]]) -> None:
+        # A list of bytes would become an array of fixed-size bytes, which drops trailing zeros.
+        tiles[chunk] = np.array(rendered, dtype=object) if compress else rendered
 
     with tqdm(total=count, desc="Rendering tiles", disable=FORCE_TERMINAL) as progress:
         if processes <= 1:
             for number, chunk in enumerate(chunks):
-                tiles[chunk] = _run(_render(*task(number)))
+                keep(chunk, _run(_render(*task(number))))
                 progress.update(len(chunk))
-            return _flush(tiles)
+            return tiles
 
-        def collect(futures: set["Future[tuple[np.ndarray, np.ndarray]]"]) -> None:
+        def collect(futures: set["Future[tuple[np.ndarray, Any]]"]) -> None:
             for future in futures:
                 chunk, rendered = future.result()
-                tiles[chunk] = rendered
+                keep(chunk, rendered)
                 progress.update(len(chunk))
 
         with ProcessPoolExecutor(processes, mp_context=get_context("spawn")) as pool:
-            pending: set[Future[tuple[np.ndarray, np.ndarray]]] = set()
+            pending: set[Future[tuple[np.ndarray, Any]]] = set()
             for number, chunk in enumerate(chunks):
                 if len(pending) >= 2 * processes:  # bounds the tiles waiting in memory
                     done, pending = wait(pending, return_when=FIRST_COMPLETED)
                     collect(done)
                 pending.add(pool.submit(_render_chunk, chunk, *task(number)))
             collect(pending)
-    return _flush(tiles)
-
-
-def _flush(tiles: np.ndarray) -> np.ndarray:
-    """Write tiles of a memory-mapped file to disk."""
-    if isinstance(tiles, np.memmap):
-        tiles.flush()
     return tiles
 
 
@@ -418,94 +451,96 @@ def positive_views(
     return np.column_stack([longitudes, latitudes]), generator.uniform(0, 360, len(centers))
 
 
-def _styles(
-    channel_geometry: dict[str, str],
-    line_widths: Optional[dict[str, float]],
-    dot_radius: float,
-    min_zoom: int,
-    max_zoom: int,
-) -> list[dict[str, Any]]:
+def feature_channels(
+    channel_geometry: dict[str, str] = LOC2VEC_CHANNEL_GEOMETRY,
+    line_widths: Optional[dict[str, float]] = None,
+    dot_radius: float = DOT_RADIUS,
+) -> dict[str, list[dict[str, Any]]]:
+    """
+    Return style layers of channels of vector tiles of `build_vector_tiles`.
+
+    Args:
+        channel_geometry (dict[str, str], optional): How each channel is drawn: `line`, `area`,
+            `area+line` or `point`, in the order of channels of a tile. Defaults to
+            `LOC2VEC_CHANNEL_GEOMETRY`.
+        line_widths (Optional[dict[str, float]], optional): Widths of lines of channels in
+            pixels, replacing those of `LINE_WIDTHS`. Defaults to None.
+        dot_radius (float, optional): Radius of dots of `point` channels in pixels.
+            Defaults to 2.5.
+
+    Returns:
+        dict[str, list[dict[str, Any]]]: Style layers of each channel, as `channels` of
+            `render_tiles`.
+    """
+    widths = {**LINE_WIDTHS, **(line_widths or {})}
+    channels: dict[str, list[dict[str, Any]]] = {}
+    for channel, names in _layers(channel_geometry).items():
+        width = widths.get(channel, DEFAULT_LINE_WIDTH)
+        kinds: dict[str, dict[str, Any]] = {
+            "poly": {"type": "fill"},
+            "line": {"type": "line", "paint": {"line-width": width}},
+            "point": {"type": "circle", "paint": {"circle-radius": dot_radius}},
+        }
+        channels[channel] = [
+            {"source-layer": name, **kinds[name.rsplit("_", 1)[1]]} for name in names
+        ]
+    return channels
+
+
+def _styles(channels: dict[str, list[dict[str, Any]]], zoom: int) -> list[dict[str, Any]]:
     """
     Return a MapLibre style per channel: its layers in white on a black background.
 
     Styles have no glyphs, sprites or symbols. Widths must stay constants: the zoom of a view
-    changes with its latitude.
+    changes with its latitude. Vector tiles of one zoom are drawn, overzoomed.
     """
-    widths = {**LINE_WIDTHS, **(line_widths or {})}
-    source = {
-        "type": "vector",
-        "tiles": ["mbtiles://{z}/{x}/{y}"],
-        "minzoom": min_zoom,
-        "maxzoom": max_zoom,
+    source = {"type": "vector", "tiles": ["tiles://{z}/{x}/{y}"], "minzoom": zoom, "maxzoom": zoom}
+    white: dict[str, dict[str, Any]] = {
+        "fill": {"fill-color": "#ffffff", "fill-antialias": False},
+        "line": {"line-color": "#ffffff"},
+        "circle": {"circle-color": "#ffffff"},
     }
     styles = []
-    for channel, names in _layers(channel_geometry).items():
-        paints: dict[str, dict[str, Any]] = {
-            "poly": {"type": "fill", "paint": {"fill-color": "#ffffff", "fill-antialias": False}},
-            "line": {
-                "type": "line",
-                "paint": {
-                    "line-color": "#ffffff",
-                    "line-width": widths.get(channel, DEFAULT_LINE_WIDTH),
-                },
-            },
-            "point": {
-                "type": "circle",
-                "paint": {"circle-color": "#ffffff", "circle-radius": dot_radius},
-            },
-        }
-        layers: list[dict[str, Any]] = [
+    for channel, layers in channels.items():
+        drawn: list[dict[str, Any]] = [
             {"id": "background", "type": "background", "paint": {"background-color": "#000000"}}
         ]
-        layers += [
-            {"id": name, "source": "tiles", "source-layer": name, **paints[name.rsplit("_", 1)[1]]}
-            for name in names
-        ]
-        styles.append({"version": 8, "sources": {"tiles": source}, "layers": layers})
+        for number, layer in enumerate(layers):
+            if layer.get("type") not in white:
+                raise ValueError(
+                    f"Layers of channels must be of types {list(white)}, not {layer.get('type')}"
+                    f" (channel {channel})."
+                )
+            paint = {**layer.get("paint", {}), **white[layer["type"]]}
+            drawn.append({**layer, "id": f"{channel}_{number}", "source": "tiles", "paint": paint})
+        styles.append({"version": 8, "sources": {"tiles": source}, "layers": drawn})
     return styles
 
 
 async def _render(
-    mbtiles_path: str,
+    vector_tiles_path: str,
     styles: list[dict[str, Any]],
     views: np.ndarray,
     tile_size: int,
     bits: bool,
-    check: bool,
-) -> np.ndarray:
+    compress: bool,
+) -> Union[np.ndarray, list[bytes]]:
     """Render views (longitude, latitude, zoom, bearing) with a renderer per style."""
     from ml2drender import Renderer, View
 
-    archive = _MBTiles(Path(mbtiles_path))
+    archive = VectorTiles(vector_tiles_path)
+    read = archive._read(None)
 
     async def load(url: str) -> Optional[bytes]:
         match = _TILE_URL.fullmatch(url)
-        if match is None:  # offline: nothing but tiles of the file is ever read
+        if match is None:  # offline: nothing but tiles of the archive is ever read
             raise RuntimeError(f"Unexpected request of a renderer: {url}")
         zoom, x, y = map(int, match.groups())
-        data: Optional[bytes] = archive._select("tile_data", zoom, [(x, y)]).get((x, y))
-        return data  # None, a missing tile, is drawn empty
+        # None, a missing tile, is drawn empty.
+        return (await archive._get_tiles(zoom, {(x, y)}, read)).get((x, y))
 
     # A renderer belongs to the thread that first renders with it, so they are made here.
     renderers = [Renderer(style, load) for style in styles]
-    if check:
-        # A style that matches no layer draws black tiles and raises nothing: make sure that
-        # the fullest vector tile of the file does not come out black.
-        with archive._connect() as connection:
-            fullest = connection.execute(
-                "SELECT zoom_level, tile_column, tile_row FROM tiles"
-                " ORDER BY length(tile_data) DESC LIMIT 1"
-            ).fetchone()
-        if fullest is None:
-            raise ValueError(f"{mbtiles_path} has no tiles.")
-        zoom, x, row = fullest
-        view = View.tile(zoom, x, 2**zoom - 1 - row, 512)
-        if not any([any((await renderer.render_view(view))[::4]) for renderer in renderers]):
-            raise ValueError(
-                f"Nothing is drawn of the fullest tile of {mbtiles_path} ({zoom}/{x}/{row}):"
-                " it must be made by build_vector_tiles with the same channels."
-            )
-
     tiles = np.empty((len(views), len(renderers), tile_size, tile_size), dtype=np.uint8)
     for number, (longitude, latitude, zoom, bearing) in enumerate(views.tolist()):
         view = View((longitude, latitude), zoom, tile_size, tile_size, bearing)
@@ -515,9 +550,11 @@ async def _render(
             tiles[number, channel] = np.frombuffer(rgba, dtype=np.uint8)[::4].reshape(
                 tile_size, tile_size
             )
-    return np.packbits(tiles >= 128, axis=-1) if bits else tiles
+    if bits:
+        tiles = np.packbits(tiles >= 128, axis=-1)
+    return [encode_tile(tile) for tile in tiles] if compress else tiles
 
 
-def _render_chunk(chunk: np.ndarray, *arguments: Any) -> tuple[np.ndarray, np.ndarray]:
+def _render_chunk(chunk: np.ndarray, *arguments: Any) -> tuple[np.ndarray, Any]:
     """Render views of a chunk in a process of a pool."""
     return chunk, asyncio.run(_render(*arguments))

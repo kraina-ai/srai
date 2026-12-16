@@ -1,4 +1,4 @@
-"""Fixtures of Loc2Vec tests: features of Monaco and a handful of made-up ones."""
+"""Fixtures of Loc2Vec tests: features and vector tiles of Monaco and a few made-up features."""
 
 import sys
 from pathlib import Path
@@ -18,6 +18,11 @@ requires_renderer = pytest.mark.skipif(
 )
 
 MONACO_PBF = Path(__file__).parents[2] / "loaders/osm_loaders/test_files/monaco.osm.pbf"
+# A vector tile of VersaTiles' OpenStreetMap (Shortbread schema): zoom 14, x 8530, y 5974, the sea
+# and the south of Monte Carlo. © OpenStreetMap contributors.
+MONACO_SHORTBREAD = Path(__file__).parent / "test_files/monaco_shortbread.mbtiles"
+SEA = (7.440, 43.728)
+TOWN = (7.4285, 43.738)
 MONACO = box(7.40, 43.72, 7.45, 43.76)
 CENTER = (17.0, 51.1)
 
