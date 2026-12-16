@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
 - Row order of the `CountEmbedder` output (and of the embedders based on it), which no longer followed the `regions_gdf` index after the switch to the streaming engine
 - Installation of image libraries in the documentation workflows on new GitHub runners
