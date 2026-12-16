@@ -212,6 +212,11 @@ class OSMTileLoader:
         async with _client() as client:
             stores: dict[str, tuple[VectorTiles, Any]] = {}
 
+            def count(size: int) -> None:
+                counts["bytes"] += size
+                if counts["bytes"] > _MAX_BYTES:
+                    raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
+
             async def load(url: str) -> Optional[bytes]:
                 if url.startswith(_VECTOR_TILES):
                     name, z, x, y = url[len(_VECTOR_TILES) :].rsplit("/", 3)
@@ -223,13 +228,9 @@ class OSMTileLoader:
                     counts["requests"] += 1
                     if counts["requests"] > _MAX_REQUESTS:
                         raise _limit_error(f"{_MAX_REQUESTS} requests")
+                    count(0)  # loads in flight may have spent the bytes
                 async with semaphore:
-                    data = await _request(client, url)
-                if public:
-                    counts["bytes"] += len(data or b"")
-                    if counts["bytes"] > _MAX_BYTES:
-                        raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
-                return data
+                    return await _request(client, url, count=count if public else None)
 
             style = _resolve_style(self.style)
             if isinstance(style, str):
@@ -237,11 +238,14 @@ class OSMTileLoader:
                 if data is None:
                     raise ValueError(f"Style not found: {style}")
                 style = json.loads(data)
+            style = _with_symbols(style, self.symbols)
+            used = {layer.get("source") for layer in style.get("layers", [])}
             for name, store in self._stores(style).items():
-                stores[name] = (store, store._read(client))
-                style = await self._read_from(style, name, *stores[name], tiles)
+                if name in used:  # sources of left out symbol layers are not downloaded
+                    stores[name] = (store, store._read(client))
+                    style = await self._read_from(style, name, *stores[name], tiles)
             # ponytail: one renderer keeps every decoded tile of a call, load huge areas in parts.
-            renderer = Renderer(_with_symbols(style, self.symbols), load)
+            renderer = Renderer(style, load)
             stored = []
             for x, y, idx in tiles:
                 if self.verbose:

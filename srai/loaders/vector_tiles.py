@@ -446,13 +446,17 @@ def _client() -> "httpx.AsyncClient":
 
 
 async def _request(
-    client: "httpx.AsyncClient", url: str, headers: Optional[dict[str, str]] = None
+    client: "httpx.AsyncClient",
+    url: str,
+    headers: Optional[dict[str, str]] = None,
+    count: Optional[Callable[[int], None]] = None,
 ) -> Optional[bytes]:
     """
     Return the resource at `url`, None if missing.
 
     Errors of the network and the server and HTTP 429 are retried, after its Retry-After. A request
     of a range must be answered with it: a server sending the whole file instead is an error.
+    `count` is called with the size of each part of the response read, and stops reading by raising.
     """
     import httpx
 
@@ -467,8 +471,12 @@ async def _request(
                     response.raise_for_status()
                     if headers and "Range" in headers and response.status_code != 206:
                         raise RuntimeError(f"{url} does not answer requests of ranges")
-                    content: bytes = await response.aread()
-                    return content
+                    parts = []
+                    async for part in response.aiter_bytes():
+                        if count is not None:
+                            count(len(part))
+                        parts.append(part)
+                    return b"".join(parts)
                 wait = _retry_after(response.headers.get("Retry-After", ""), wait)
         except httpx.TransportError:
             if last:

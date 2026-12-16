@@ -3,11 +3,13 @@
 import asyncio
 import json
 import tempfile
+from collections.abc import AsyncIterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional, Union
 
 import geopandas as gpd
+import httpx
 import pytest
 from functional import seq
 from PIL import Image
@@ -104,7 +106,7 @@ def test_raster_template(monkeypatch: pytest.MonkeyPatch) -> None:
     Image.new("RGB", (256, 256), (0, 0, 255)).save(blue, "png")
     urls: list[str] = []
 
-    async def get(client: Any, url: str) -> Optional[bytes]:
+    async def get(client: Any, url: str, **kwargs: Any) -> Optional[bytes]:
         urls.append(url)
         return blue.getvalue()
 
@@ -127,7 +129,7 @@ def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataF
         "layers": [{"id": "water", "type": "fill", "source": "osm", "source-layer": "water"}],
     }
 
-    async def get(client: Any, url: str) -> Optional[bytes]:
+    async def get(client: Any, url: str, **kwargs: Any) -> Optional[bytes]:
         return json.dumps(style).encode() if url.endswith("/style") else None
 
     monkeypatch.setattr(module, "_request", get)
@@ -135,6 +137,30 @@ def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataF
     loader = OSMTileLoader(zoom=ZOOM, style="https://tiles.openfreemap.org/style")
     with pytest.raises(ValueError, match="2 requests"):
         loader.load(gdf)
+
+
+def test_public_servers_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if reading a response stops at the limit of bytes from the public servers."""
+    urls: list[str] = []
+    sent: list[bytes] = []
+
+    async def body() -> AsyncIterator[bytes]:
+        for _ in range(100):
+            sent.append(b"{}" * 4)
+            yield sent[-1]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200, content=body())
+
+    monkeypatch.setattr(
+        module, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    monkeypatch.setattr(module, "_MAX_BYTES", 10)
+    with pytest.raises(ValueError, match="MB"):
+        OSMTileLoader(zoom=ZOOM, style="OpenFreeMap.Liberty").get_tile_by_x_y(560, 341)
+    assert urls == [module.TILE_STYLES["OpenFreeMap.Liberty"]]
+    assert len(sent) < 5  # the rest of the response is not read
 
 
 def test_symbols() -> None:
@@ -207,7 +233,7 @@ def square_tile(layer: str) -> bytes:
 def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Test if the vector tiles of a source are read from VectorTiles, without requests."""
 
-    async def no_request(client: Any, url: str) -> Optional[bytes]:
+    async def no_request(client: Any, url: str, **kwargs: Any) -> Optional[bytes]:
         raise AssertionError(f"requested {url}")
 
     monkeypatch.setattr(module, "_request", no_request)
@@ -233,6 +259,23 @@ def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         OSMTileLoader(
             zoom=ZOOM, style=style, vector_tiles={"water": VectorTiles(mbtiles.path)}
         ).get_tile_by_x_y(560, 341)
+    # a source only of symbol layers left out is not read: this archive does not exist
+    labels = style | {
+        "sources": style["sources"] | {"labels": style["sources"]["osm"]},
+        "layers": [
+            *style["layers"],
+            {"id": "label", "type": "symbol", "source": "labels", "layout": {"text-field": "x"}},
+        ],
+    }
+    missing = VectorTiles(tmp_path / "missing.mbtiles")
+    for symbols in ("none", "icons"):
+        loader = OSMTileLoader(
+            zoom=ZOOM,
+            style=labels,
+            symbols=symbols,
+            vector_tiles={"osm": VectorTiles(mbtiles.path), "labels": missing},
+        )
+        assert _colors(loader.get_tile_by_x_y(560, 341)) == {(0, 0, 255)}
     with pytest.raises(ValueError, match="no vector sources"):
         OSMTileLoader(
             zoom=ZOOM,
