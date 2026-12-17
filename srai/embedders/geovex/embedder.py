@@ -21,10 +21,9 @@ from srai.constants import REGIONS_INDEX
 from srai.embedders import CountEmbedder, ModelT
 from srai.embedders._base import (
     ADAPTIVE_MAX_EPOCHS,
-    LrSchedule,
     adaptive_lr_callback,
-    resolve_lr_schedule,
     spatial_validation_mask,
+    warn_no_validation,
 )
 from srai.embedders.geovex.dataset import HexagonalDataset
 from srai.embedders.geovex.model import GeoVexModel, too_few_features_message
@@ -180,10 +179,18 @@ class GeoVexEmbedder(CountEmbedder):
         neighbourhood: H3Neighbourhood,
         learning_rate: float = 1e-4,
         trainer_kwargs: Optional[dict[str, Any]] = None,
-        lr_schedule: LrSchedule = "adaptive",
     ) -> None:
         """
         Fit the model to the data.
+
+        Training runs on its own until the embedding settles; not in the paper, which gives no
+        training schedule. 15% of the regions with a full neighbourhood (15% of every connected
+        part, e.g. city) are held out for validation in blocks of H3 cells three resolutions
+        coarser than the regions. The learning rate halves when the validation loss stops
+        improving and training stops once it is at 1% of `learning_rate`; `max_epochs` (default
+        100) is only an upper bound. With too few regions for a validation set it trains on all of
+        them at a constant rate for `max_epochs` (default 3) and warns. To train with another
+        schedule, train `GeoVexModel` directly (see the GeoVeX example notebook).
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -197,15 +204,6 @@ class GeoVexEmbedder(CountEmbedder):
                 the seed.
             trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs.
                 This is where the number of epochs can be set. Defaults to None.
-            lr_schedule (str, optional): How the learning rate changes; not in the paper, which
-                gives no training schedule. With a constant rate ("constant") the embedding does
-                not settle. "adaptive" holds out 15% of the regions in spatial blocks for
-                validation (blocks of H3 cells three resolutions coarser than the regions),
-                halves the rate when the validation loss stops improving and stops training once
-                the rate is at 1% of `learning_rate`; `max_epochs` (default 100) is only an upper
-                bound. With too few regions for a validation set it falls back to "cosine" with a
-                warning. "cosine" lowers the rate step by step to 1% at the end of training and
-                needs a finite `max_epochs` or `max_steps` (default 3). Defaults to "adaptive".
         """
         import pytorch_lightning as pl
         from torch.utils.data import Subset
@@ -218,14 +216,12 @@ class GeoVexEmbedder(CountEmbedder):
             self._batch_size,
             shuffle=True,
         )
-        is_validation = None
-        if lr_schedule == "adaptive":
-            is_validation = spatial_validation_mask(regions_gdf.loc[dataset.get_valid_cells()])
-        lr_schedule = resolve_lr_schedule(lr_schedule, is_validation is not None)
-        trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, lr_schedule)
+        is_validation = spatial_validation_mask(regions_gdf.loc[dataset.get_valid_cells()])
+        if is_validation is None:
+            warn_no_validation()
+        trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, is_validation is not None)
 
-        self._prepare_model(counts_df, learning_rate, lr_schedule)
-        self._model.lr_schedule = lr_schedule  # type: ignore[union-attr]  # also a kept model
+        self._prepare_model(counts_df, learning_rate)
 
         if is_validation is None:
             pl.Trainer(**trainer_kwargs).fit(self._model, dataloader)
@@ -246,9 +242,7 @@ class GeoVexEmbedder(CountEmbedder):
         self._is_fitted = True
         self._dataset = dataset
 
-    def _prepare_model(
-        self, counts_df: pd.DataFrame, learning_rate: float, lr_schedule: LrSchedule = "adaptive"
-    ) -> None:
+    def _prepare_model(self, counts_df: pd.DataFrame, learning_rate: float) -> None:
         if self._model is None:
             self._model = GeoVexModel(
                 k_dim=len(counts_df.columns),
@@ -257,7 +251,6 @@ class GeoVexEmbedder(CountEmbedder):
                 emb_size=self._embedding_size,
                 learning_rate=learning_rate,
                 conv_layer_size=self._convolutional_layer_size,
-                lr_schedule=lr_schedule,
             )
 
     def _prepare_dataset(
@@ -286,7 +279,6 @@ class GeoVexEmbedder(CountEmbedder):
         neighbourhood: H3Neighbourhood,
         learning_rate: float = 1e-4,
         trainer_kwargs: Optional[dict[str, Any]] = None,
-        lr_schedule: LrSchedule = "adaptive",
     ) -> pd.DataFrame:
         """
         Fit the model to the data and create region embeddings.
@@ -304,15 +296,6 @@ class GeoVexEmbedder(CountEmbedder):
                 the seed.
             trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. This is where the
                 number of epochs can be set. Defaults to None.
-            lr_schedule (str, optional): How the learning rate changes; not in the paper, which
-                gives no training schedule. With a constant rate ("constant") the embedding does
-                not settle. "adaptive" holds out 15% of the regions in spatial blocks for
-                validation (blocks of H3 cells three resolutions coarser than the regions),
-                halves the rate when the validation loss stops improving and stops training once
-                the rate is at 1% of `learning_rate`; `max_epochs` (default 100) is only an upper
-                bound. With too few regions for a validation set it falls back to "cosine" with a
-                warning. "cosine" lowers the rate step by step to 1% at the end of training and
-                needs a finite `max_epochs` or `max_steps` (default 3). Defaults to "adaptive".
         """
         self.fit(
             regions_gdf=regions_gdf,
@@ -321,7 +304,6 @@ class GeoVexEmbedder(CountEmbedder):
             neighbourhood=neighbourhood,
             learning_rate=learning_rate,
             trainer_kwargs=trainer_kwargs,
-            lr_schedule=lr_schedule,
         )
         assert self._dataset is not None  # for mypy
         return self._transform(dataset=self._dataset)
@@ -339,12 +321,12 @@ class GeoVexEmbedder(CountEmbedder):
             raise ModelNotFitException("Model not fitted. Call fit() or fit_transform() first.")
 
     def _prepare_trainer_kwargs(
-        self, trainer_kwargs: Optional[dict[str, Any]], lr_schedule: LrSchedule = "adaptive"
+        self, trainer_kwargs: Optional[dict[str, Any]], adaptive: bool = True
     ) -> dict[str, Any]:
         trainer_kwargs = dict(trainer_kwargs or {})
         if "max_epochs" not in trainer_kwargs:
             # adaptive: an upper bound, training stops when the validation loss settles
-            trainer_kwargs["max_epochs"] = ADAPTIVE_MAX_EPOCHS if lr_schedule == "adaptive" else 3
+            trainer_kwargs["max_epochs"] = ADAPTIVE_MAX_EPOCHS if adaptive else 3
         if "gradient_clip_val" not in trainer_kwargs:
             # Not in the paper, which gives no training hyperparameters: keeps rare, very large
             # counts from producing single huge updates.

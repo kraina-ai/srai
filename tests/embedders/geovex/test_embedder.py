@@ -117,13 +117,11 @@ def test_embedder() -> None:
             neighbourhood,
             trainer_kwargs=TRAINER_KWARGS,
             learning_rate=0.001,
-            lr_schedule="cosine",
         )
         result_df.columns = result_df.columns.astype(str)
         print(result_df.head())
         print(expected.head())
         assert_frame_equal(result_df, expected, atol=1e-4)
-        assert cast("GeoVexModel", embedder._model).trainer.lr_scheduler_configs  # cosine
 
         # BatchNorm runs on training statistics in transform, so batches do not affect results
         embedder._batch_size = 3
@@ -186,7 +184,6 @@ def test_embedder_save_load() -> None:
             neighbourhood,
             trainer_kwargs=TRAINER_KWARGS,
             learning_rate=0.001,
-            lr_schedule="cosine",
         )
 
         tmp_models_dir = Path(__file__).parent / "test_files" / "tmp_models"
@@ -270,17 +267,16 @@ def test_adaptive_holds_out_validation_blocks(mocker: Any) -> None:
     train, validation = set(train_loader.dataset.indices), set(validation_loader.dataset.indices)
     assert train and validation and not train & validation
     assert len(train | validation) == len(train_loader.dataset.dataset)
-    assert cast("GeoVexModel", embedder._model).lr_schedule == "adaptive"
     trainer_kwargs = trainer_class.call_args.kwargs
     assert trainer_kwargs["max_epochs"] == 100
     assert [type(c).__name__ for c in trainer_kwargs["callbacks"]] == ["AdaptiveLearningRate"]
 
 
-def test_adaptive_falls_back_to_cosine_without_validation() -> None:
-    """Too few cells for a spatial validation set: a warning and the cosine schedule."""
+def test_adaptive_falls_back_to_constant_without_validation() -> None:
+    """Too few cells for a spatial validation set: a warning and a constant rate."""
     regions_gdf, features_gdf, joint_gdf = _disk_gdfs(3)
     embedder = _small_embedder()
-    with pytest.warns(UserWarning, match="lr_schedule='cosine'"):
+    with pytest.warns(UserWarning, match="constant learning rate"):
         embedder.fit(
             regions_gdf,
             features_gdf,
@@ -289,8 +285,8 @@ def test_adaptive_falls_back_to_cosine_without_validation() -> None:
             trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 2},
         )
     model = cast("GeoVexModel", embedder._model)
-    assert model.lr_schedule == "cosine"
-    assert model.trainer.lr_scheduler_configs
+    assert not model.trainer.lr_scheduler_configs
+    assert model.trainer.max_epochs == 2
 
 
 def test_spatial_validation_mask_per_connected_part() -> None:
