@@ -21,10 +21,9 @@ from srai._optional import import_optional_dependencies
 from srai.embedders import CountEmbedder, ModelT
 from srai.embedders._base import (
     ADAPTIVE_MAX_EPOCHS,
-    LrSchedule,
     adaptive_lr_callback,
-    resolve_lr_schedule,
     spatial_validation_mask,
+    warn_no_validation,
 )
 from srai.embedders.hex2vec.model import Hex2VecModel
 from srai.embedders.hex2vec.neighbour_dataset import NeighbourDataset
@@ -147,11 +146,19 @@ class Hex2VecEmbedder(CountEmbedder):
         learning_rate: float = 0.001,
         trainer_kwargs: Optional[dict[str, Any]] = None,
         weight_decay: float = 0.1,
-        lr_schedule: LrSchedule = "adaptive",
         negative_sample_areas: Optional[NegativeSampleAreas] = None,
     ) -> None:
         """
         Fit the model to the data.
+
+        Training runs on its own until the embedding settles; not in the paper, which trains with
+        a constant learning rate for a fixed number of epochs. 15% of the regions (15% of every
+        connected part or `negative_sample_areas` group) are held out for validation in blocks of
+        H3 cells three resolutions coarser than the regions. The learning rate halves when the
+        validation loss stops improving and training stops once it is at 1% of `learning_rate`.
+        With too few regions for a validation set it trains on all of them at a constant rate for
+        `max_epochs` (default 3), as in the paper, and warns. To train with another schedule,
+        train `Hex2VecModel` directly (see the hex2vec example notebook).
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -164,20 +171,12 @@ class Hex2VecEmbedder(CountEmbedder):
             batch_size (int, optional): Batch size. Defaults to 512, as in the original
                 implementation (the paper does not give one).
             learning_rate (float, optional): Learning rate. Defaults to 0.001.
-            trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. Defaults to None.
+            trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. `max_epochs`
+                (default 100) is only an upper bound: training stops on its own (see below).
+                Defaults to None.
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
                 which uses Adam (weight_decay=0); it keeps long runs from overfitting.
                 Defaults to 0.1.
-            lr_schedule (str, optional): How the learning rate changes; not in the paper, which
-                keeps it constant ("constant"): then the embedding does not settle however long
-                it runs. "adaptive" holds out 15% of the regions in spatial blocks for validation
-                (blocks of H3 cells three resolutions coarser than the regions; 15% of every
-                `negative_sample_areas` group), halves the rate
-                when the validation loss stops improving and stops training once the rate is at
-                1% of `learning_rate`; `max_epochs` (default 100) is only an upper bound. With
-                too few regions for a validation set it falls back to "cosine" with a warning.
-                "cosine" lowers the rate step by step to 1% at the end of training and needs a
-                finite `max_epochs` or `max_steps` (default 3). Defaults to "adaptive".
             negative_sample_areas (Optional[NegativeSampleAreas], optional): Areas (a GeoSeries,
                 GeoDataFrame or list of shapely geometries) to sample negatives within: a region
                 gets negatives only from regions of its own group, the first area it intersects
@@ -212,10 +211,9 @@ class Hex2VecEmbedder(CountEmbedder):
             groups = _negative_sample_groups(regions_gdf, negative_sample_areas)
             groups = groups.reindex(non_empty_counts_df.index).to_numpy()
         is_validation, validation = None, None
-        if lr_schedule == "adaptive":
-            is_validation = spatial_validation_mask(
-                regions_gdf.loc[non_empty_counts_df.index], groups=groups
-            )
+        is_validation = spatial_validation_mask(
+            regions_gdf.loc[non_empty_counts_df.index], groups=groups
+        )
         if is_validation is not None:
             # negatives from all validation regions: a block cut by an area's border can leave
             # a group with no region far enough; the loss only has to show when training settles
@@ -250,18 +248,18 @@ class Hex2VecEmbedder(CountEmbedder):
                 validation = None
         if train is not None and len(train) == 0:
             validation = None  # the held-out blocks kept every training pair
-        # without a usable validation set: all regions and the cosine fallback (with a warning)
-        lr_schedule = resolve_lr_schedule(lr_schedule, validation is not None)
+        # without a usable validation set: all regions at a constant rate (with a warning)
+        if validation is None:
+            warn_no_validation()
         if train is None or validation is None:
             train = pairs(np.ones(len(non_empty_counts_df), dtype=bool))
-        trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, lr_schedule)
+        trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, validation is not None)
 
         num_features = len(self.expected_output_features)
         self._model = Hex2VecModel(
             layer_sizes=[num_features, *self._encoder_sizes],
             learning_rate=learning_rate,
             weight_decay=weight_decay,
-            lr_schedule=lr_schedule,
         )
 
         train_loader = DataLoader(train, batch_size=batch_size, shuffle=True)
@@ -287,7 +285,6 @@ class Hex2VecEmbedder(CountEmbedder):
         learning_rate: float = 0.001,
         trainer_kwargs: Optional[dict[str, Any]] = None,
         weight_decay: float = 0.1,
-        lr_schedule: LrSchedule = "adaptive",
         negative_sample_areas: Optional[NegativeSampleAreas] = None,
     ) -> pd.DataFrame:
         """
@@ -304,20 +301,12 @@ class Hex2VecEmbedder(CountEmbedder):
             batch_size (int, optional): Batch size. Defaults to 512, as in the original
                 implementation (the paper does not give one).
             learning_rate (float, optional): Learning rate. Defaults to 0.001.
-            trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. Defaults to None.
+            trainer_kwargs (Optional[Dict[str, Any]], optional): Trainer kwargs. `max_epochs`
+                (default 100) is only an upper bound: training stops on its own (see below).
+                Defaults to None.
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
                 which uses Adam (weight_decay=0); it keeps long runs from overfitting.
                 Defaults to 0.1.
-            lr_schedule (str, optional): How the learning rate changes; not in the paper, which
-                keeps it constant ("constant"): then the embedding does not settle however long
-                it runs. "adaptive" holds out 15% of the regions in spatial blocks for validation
-                (blocks of H3 cells three resolutions coarser than the regions; 15% of every
-                `negative_sample_areas` group), halves the rate
-                when the validation loss stops improving and stops training once the rate is at
-                1% of `learning_rate`; `max_epochs` (default 100) is only an upper bound. With
-                too few regions for a validation set it falls back to "cosine" with a warning.
-                "cosine" lowers the rate step by step to 1% at the end of training and needs a
-                finite `max_epochs` or `max_steps` (default 3). Defaults to "adaptive".
             negative_sample_areas (Optional[NegativeSampleAreas], optional): Areas (a GeoSeries,
                 GeoDataFrame or list of shapely geometries) to sample negatives within: a region
                 gets negatives only from regions of its own group, the first area it intersects
@@ -347,18 +336,17 @@ class Hex2VecEmbedder(CountEmbedder):
             learning_rate,
             trainer_kwargs,
             weight_decay,
-            lr_schedule,
             negative_sample_areas,
         )
         return self.transform(regions_gdf, features_gdf, joint_gdf)
 
     def _prepare_trainer_kwargs(
-        self, trainer_kwargs: Optional[dict[str, Any]], lr_schedule: LrSchedule
+        self, trainer_kwargs: Optional[dict[str, Any]], adaptive: bool
     ) -> dict[str, Any]:
         trainer_kwargs = dict(trainer_kwargs or {})
         if "max_epochs" not in trainer_kwargs:
             # adaptive: an upper bound, training stops when the validation loss settles
-            trainer_kwargs["max_epochs"] = ADAPTIVE_MAX_EPOCHS if lr_schedule == "adaptive" else 3
+            trainer_kwargs["max_epochs"] = ADAPTIVE_MAX_EPOCHS if adaptive else 3
         return trainer_kwargs
 
     def _get_counts(

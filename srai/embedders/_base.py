@@ -3,7 +3,7 @@
 import abc
 import warnings
 from pathlib import Path
-from typing import Any, Literal, TypeVar, Union
+from typing import Any, TypeVar, Union
 
 import geopandas as gpd
 import numpy as np
@@ -67,32 +67,6 @@ class Model(LightningModule):  # type: ignore
         return model
 
 
-def cosine_lr_schedule(
-    optimizer: Any, trainer: Any, learning_rate: float, final_fraction: float = 0.01
-) -> dict[str, Any]:
-    """
-    Per-step cosine decay of the learning rate to `final_fraction` x `learning_rate` at the end.
-
-    With a constant rate the embedding keeps moving by about as much per epoch at the end of a long
-    run as early on; with the rate going down it settles, however many epochs are set.
-    """
-    import math
-
-    import torch
-
-    total_steps = trainer.estimated_stepping_batches
-    if not math.isfinite(total_steps):
-        raise ValueError(
-            "The cosine learning rate schedule needs a finite training length: set max_epochs or"
-            " max_steps in trainer_kwargs (or pass lr_schedule='adaptive' or 'constant')."
-        )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=max(1, int(total_steps)), eta_min=final_fraction * learning_rate
-    )
-    return {"scheduler": scheduler, "interval": "step"}
-
-
-LrSchedule = Literal["adaptive", "cosine", "constant"]
 VALIDATION_FRACTION = 0.15
 ADAPTIVE_MAX_EPOCHS = 100
 
@@ -165,21 +139,14 @@ def spatial_validation_mask(
     return None
 
 
-def resolve_lr_schedule(lr_schedule: LrSchedule, has_validation: bool) -> LrSchedule:
-    """The schedule to train with: "adaptive" needs validation regions, else "cosine"."""
-    if lr_schedule not in ("adaptive", "cosine", "constant"):
-        raise ValueError(
-            f"lr_schedule must be 'adaptive', 'cosine' or 'constant', got {lr_schedule}"
-        )
-    if lr_schedule == "adaptive" and not has_validation:
-        warnings.warn(
-            "No spatial validation set for lr_schedule='adaptive' (too few regions, no CRS, or"
-            " held-out blocks without usable pairs); training on all regions with"
-            " lr_schedule='cosine' instead.",
-            stacklevel=3,
-        )
-        return "cosine"
-    return lr_schedule
+def warn_no_validation() -> None:
+    """Warn that training runs without a validation set, at a constant rate."""
+    warnings.warn(
+        "No spatial validation set (too few regions, no CRS, or held-out blocks without usable"
+        " pairs): training on all regions at a constant learning rate for max_epochs"
+        " (default 3).",
+        stacklevel=3,
+    )
 
 
 def adaptive_lr_callback(monitor: str, patience: int = 2, floor_fraction: float = 0.01) -> Any:

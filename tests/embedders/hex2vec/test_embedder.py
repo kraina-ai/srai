@@ -191,20 +191,10 @@ def test_log1p_counts(tmp_path: Path) -> None:
     assert Hex2VecEmbedder.load(tmp_path / "model")._log1p_counts is False
 
 
-@pytest.mark.parametrize(  # type: ignore
-    "kwargs,weight_decay,final_lr",
-    [
-        ({"lr_schedule": "cosine"}, 0.1, 0.01 * 0.001),
-        ({"weight_decay": 0.0, "lr_schedule": "constant"}, 0.0, 0.001),
-    ],
-)
-def test_optimizer(kwargs: dict[str, Any], weight_decay: float, final_lr: float) -> None:
-    """AdamW 0.1, cosine down to 1% by the end; weight_decay=0 and a constant rate = paper."""
-    test_files_path = Path(__file__).parent / "test_files"
-    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
-    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
-    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
-    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
+@pytest.mark.parametrize("kwargs,weight_decay", [({}, 0.1), ({"weight_decay": 0.0}, 0.0)])  # type: ignore
+def test_optimizer(kwargs: dict[str, Any], weight_decay: float) -> None:
+    """AdamW with weight decay 0.1; weight_decay=0 is the paper's Adam."""
+    regions_gdf, features_gdf, joint_gdf = _test_case_gdfs()
     embedder = Hex2VecEmbedder(encoder_sizes=ENCODER_SIZES)
     embedder.fit(
         regions_gdf,
@@ -216,25 +206,6 @@ def test_optimizer(kwargs: dict[str, Any], weight_decay: float, final_lr: float)
     )
     group = embedder._model.trainer.optimizers[0].param_groups[0]  # type: ignore[union-attr]
     assert group["weight_decay"] == weight_decay
-    assert group["lr"] == pytest.approx(final_lr)
-
-
-def test_cosine_lr_needs_finite_training() -> None:
-    """Without max_epochs or max_steps the cosine schedule has no end, which is an error."""
-    test_files_path = Path(__file__).parent / "test_files"
-    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
-    regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
-    features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
-    joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
-    with pytest.raises(ValueError, match="lr_schedule"):
-        Hex2VecEmbedder(encoder_sizes=ENCODER_SIZES).fit(
-            regions_gdf,
-            features_gdf,
-            joint_gdf,
-            H3Neighbourhood(regions_gdf),
-            trainer_kwargs=TRAINER_KWARGS | {"max_epochs": -1},
-            lr_schedule="cosine",
-        )
 
 
 def test_negative_sample_groups() -> None:
@@ -264,6 +235,8 @@ def test_negatives_within_areas(mocker: Any) -> None:
     minx, miny, maxx, maxy = regions_gdf.total_bounds
     west = box(minx, miny, (minx + maxx) / 2, maxy)
     fit = mocker.patch("pytorch_lightning.Trainer.fit")
+    # no validation split: all pairs in one dataset
+    mocker.patch("srai.embedders.hex2vec.embedder.spatial_validation_mask", return_value=None)
 
     datasets = []
     for areas in (None, [west]):
@@ -274,7 +247,6 @@ def test_negatives_within_areas(mocker: Any) -> None:
             H3Neighbourhood(regions_gdf),
             trainer_kwargs={"max_epochs": 1},
             negative_sample_areas=areas,
-            lr_schedule="cosine",  # no validation split: all pairs in one dataset
         )
         datasets.append(fit.call_args.args[1].dataset)
     plain, split = datasets
@@ -295,7 +267,7 @@ def test_negatives_within_areas(mocker: Any) -> None:
             assert in_west[negative] == in_west[region]
 
 
-@pytest.mark.parametrize("failure", ["scheduler", "dataset", "dataset_with_areas"])  # type: ignore
+@pytest.mark.parametrize("failure", ["dataset", "dataset_with_areas"])  # type: ignore
 def test_failed_refit_leaves_embedder_unfitted(failure: str, tmp_path: Path) -> None:
     """A fit that fails after replacing the model must not leave it usable or savable."""
     import h3
@@ -305,28 +277,20 @@ def test_failed_refit_leaves_embedder_unfitted(failure: str, tmp_path: Path) -> 
     from srai.h3 import h3_to_geoseries
     from srai.joiners import IntersectionJoiner
 
-    if failure == "scheduler":
-        test_files_path = Path(__file__).parent / "test_files"
-        name = PREDEFINED_TEST_CASES[0]["test_case_name"]
-        regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
-        features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
-        joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
-        trainer_kwargs, match = {"max_epochs": -1}, "finite"
-    else:
-        # a cell and its ring: every region is within k=2 hops of the others, so no negatives
-        cells = h3.grid_disk("891e2040807ffff", 1)
-        regions_gdf = gpd.GeoDataFrame(
-            geometry=h3_to_geoseries(cells).to_numpy(), index=pd.Index(cells, name=REGIONS_INDEX)
-        )
-        regions_gdf = regions_gdf.set_crs(WGS84_CRS)
-        features_gdf = gpd.GeoDataFrame(
-            {"amenity": "cafe"},
-            geometry=[Point(*h3.cell_to_latlng(cell)[::-1]) for cell in cells],
-            index=pd.Index(range(len(cells)), name=FEATURES_INDEX),
-            crs=WGS84_CRS,
-        )
-        joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
-        trainer_kwargs, match = {"max_epochs": 1}, "no negative candidates"
+    # a cell and its ring: every region is within k=2 hops of the others, so no negatives
+    cells = h3.grid_disk("891e2040807ffff", 1)
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=h3_to_geoseries(cells).to_numpy(), index=pd.Index(cells, name=REGIONS_INDEX)
+    )
+    regions_gdf = regions_gdf.set_crs(WGS84_CRS)
+    features_gdf = gpd.GeoDataFrame(
+        {"amenity": "cafe"},
+        geometry=[Point(*h3.cell_to_latlng(cell)[::-1]) for cell in cells],
+        index=pd.Index(range(len(cells)), name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
+    trainer_kwargs, match = {"max_epochs": 1}, "no negative candidates"
 
     embedder = Hex2VecEmbedder(encoder_sizes=[4])
     embedder._is_fitted = True
@@ -338,7 +302,6 @@ def test_failed_refit_leaves_embedder_unfitted(failure: str, tmp_path: Path) -> 
             H3Neighbourhood(regions_gdf),
             trainer_kwargs=trainer_kwargs,
             negative_sample_areas=regions_gdf.geometry if failure == "dataset_with_areas" else None,
-            lr_schedule="cosine",
         )
     with pytest.raises(ModelNotFitException):
         embedder.transform(regions_gdf, features_gdf, joint_gdf)
@@ -369,7 +332,6 @@ def test_adaptive_holds_out_validation_blocks(mocker: Any) -> None:
     assert train_regions and validation_regions
     assert not train_regions & validation_regions
     assert validation._fixed_negatives is not None
-    assert embedder._model.lr_schedule == "adaptive"  # type: ignore[union-attr]
     trainer_kwargs = trainer_class.call_args.kwargs
     assert trainer_kwargs["max_epochs"] == 100
     assert [type(c).__name__ for c in trainer_kwargs["callbacks"]] == ["AdaptiveLearningRate"]
@@ -394,8 +356,8 @@ def test_adaptive_stops_at_the_floor(learning_rate: float) -> None:
     assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(learning_rate * 0.01)
 
 
-def test_adaptive_falls_back_to_cosine_without_validation() -> None:
-    """Too few regions for a spatial validation set: a warning and the cosine schedule."""
+def test_adaptive_falls_back_to_constant_without_validation() -> None:
+    """Too few regions for a spatial validation set: a warning and a constant rate."""
     import h3
     from shapely.geometry import Point
 
@@ -417,7 +379,7 @@ def test_adaptive_falls_back_to_cosine_without_validation() -> None:
     )
     joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
     embedder = Hex2VecEmbedder(encoder_sizes=[4])
-    with pytest.warns(UserWarning, match="lr_schedule='cosine'"):
+    with pytest.warns(UserWarning, match="constant learning rate"):
         embedder.fit(
             regions_gdf,
             features_gdf,
@@ -425,20 +387,7 @@ def test_adaptive_falls_back_to_cosine_without_validation() -> None:
             H3Neighbourhood(regions_gdf),
             trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 2},
         )
-    assert embedder._model.lr_schedule == "cosine"  # type: ignore[union-attr]
-
-
-def test_unknown_lr_schedule() -> None:
-    """A misspelt schedule is an error, not a silent constant rate."""
-    regions_gdf, features_gdf, joint_gdf = _test_case_gdfs()
-    with pytest.raises(ValueError, match="lr_schedule"):
-        Hex2VecEmbedder(encoder_sizes=[4]).fit(
-            regions_gdf,
-            features_gdf,
-            joint_gdf,
-            H3Neighbourhood(regions_gdf),
-            lr_schedule="cosinus",  # type: ignore[arg-type]
-        )
+    assert embedder._model.trainer.max_epochs == 2  # type: ignore[union-attr]
 
 
 def test_spatial_validation_mask_any_regions() -> None:
@@ -540,7 +489,7 @@ def _cells_case(cells: list[str]) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, g
 )
 def test_adaptive_falls_back_when_holdout_is_unusable(held_out: str, mocker: Any) -> None:
     """
-    Unusable held-out blocks: all regions train with the cosine schedule.
+    Unusable held-out blocks: all regions train at a constant rate.
 
     Blocks without validation pairs, or that leave training without negatives, would otherwise
     never lower the rate or fail the fit.
@@ -560,7 +509,7 @@ def test_adaptive_falls_back_when_holdout_is_unusable(held_out: str, mocker: Any
     )
     fit = mocker.patch("pytorch_lightning.Trainer.fit")
     embedder = Hex2VecEmbedder(encoder_sizes=[4])
-    with pytest.warns(UserWarning, match="lr_schedule='cosine'"):
+    with pytest.warns(UserWarning, match="constant learning rate"):
         embedder.fit(
             regions_gdf,
             features_gdf,
@@ -570,4 +519,3 @@ def test_adaptive_falls_back_when_holdout_is_unusable(held_out: str, mocker: Any
         )
     assert len(fit.call_args.args) == 2  # no validation loader
     assert len(fit.call_args.args[1].dataset._data) == len(cells)
-    assert embedder._model.lr_schedule == "cosine"  # type: ignore[union-attr]
