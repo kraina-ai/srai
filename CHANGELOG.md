@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 - Functions `spatial_split` and `spatial_kfold` for splitting points into any number of splits or folds using H3 cells or custom non-overlapping geometries [#546](https://github.com/kraina-ai/srai/issues/546)
-- Option to pass GeoSeries, list of points or list of (longitude, latitude) pairs with a list of target values to the `train_test_spatial_split` and `spatial_split_points` functions [#546](https://github.com/kraina-ai/srai/issues/546)
+- Option to pass GeoSeries, list of points or list of (longitude, latitude) pairs with a list of target values to the `train_test_spatial_split` function [#546](https://github.com/kraina-ai/srai/issues/546)
+- `return_points` parameter in the `spatial_split` function to get the points of each split instead of their positions
 
 ### Changed
 
@@ -29,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
 - `max_meters_between_points` of the `VoronoiRegionalizer` has to be positive and is checked when the regionalizer is created (a negative value kept only the ends of every edge)
+- `parent_h3_resolution` parameter of the `train_test_spatial_split` function renamed to `regions`, which also accepts custom geometries
+- `train_test_spatial_split` assigns regions to the splits in the same way as `spatial_split`, which keeps the expected sizes closer with few regions: splits for a given `random_state` differ from the previous versions
 - Spatial splitting raises an error for missing or infinite target values, sizes given as a float greater or equal to 1, and if there are fewer regions than splits
 
 ### Deprecated
@@ -40,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for Python 3.9
 - `overpass` dependency
 - `pymap3d`, `haversine` and `spherical-geometry` dependencies of the `voronoi` group
+- `spatial_split_points` function, replaced by `spatial_split` with `return_points=True` (split statistics are printed with `verbose=True`)
 - GeoDataFrame seeds and multiprocessing parameters of the internal `generate_voronoi_regions` function, which takes a list of points (a GeoDataFrame raises a `TypeError`, the `VoronoiRegionalizer` still takes one)
 
 ### Fixed

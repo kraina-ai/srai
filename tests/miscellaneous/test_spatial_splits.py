@@ -1,6 +1,5 @@
 """Spatial splitting tests."""
 
-import hashlib
 import warnings
 from enum import Enum
 from itertools import starmap
@@ -17,13 +16,9 @@ from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import cross_val_score
 
 from srai.constants import WGS84_CRS
-from srai.spatial_split import (
-    spatial_kfold,
-    spatial_split,
-    spatial_split_points,
-    train_test_spatial_split,
-)
+from srai.spatial_split import spatial_kfold, spatial_split, train_test_spatial_split
 from srai.spatial_split._engine import split_groups
+from srai.spatial_split._inputs import get_groups, parse_points, parse_target
 
 H3_RESOLUTION = 6
 
@@ -83,6 +78,27 @@ def get_folds_or_splits(function_name: str, points: Any, **params: Any) -> list[
     return [test for _, test in spatial_kfold(points, 4, **params)]
 
 
+def get_summary(
+    points: gpd.GeoDataFrame,
+    ratios: list[float],
+    target: Any = None,
+    categorical: bool = False,
+    n_bins: int = 7,
+    verbose: bool = False,
+) -> tuple[list[np.ndarray], pd.DataFrame]:
+    """Get splits by H3 cells and the summary per bucket from the engine."""
+    splits, summary = split_groups(
+        groups=get_groups(parse_points(points.geometry), H3_RESOLUTION),
+        target=parse_target(points, target, categorical),
+        ratios={f"split_{i}": ratio for i, ratio in enumerate(ratios)},
+        n_bins=n_bins,
+        categorical=categorical,
+        random_state=0,
+        verbose=verbose,
+    )
+    return list(splits.values()), summary
+
+
 def are_equal(first: list[np.ndarray], second: list[np.ndarray]) -> bool:
     """Check if all splits are the same."""
     return len(first) == len(second) and all(starmap(np.array_equal, zip(first, second)))
@@ -104,61 +120,11 @@ def points() -> gpd.GeoDataFrame:
 # Splits into named datasets
 
 
-@pytest.mark.parametrize(
-    "target_column,test_size,validation_size,expected_hash",
-    [
-        (None, 0.2, 0, "4fc7c7e271137a43"),
-        (None, 0.2, 0.1, "9f23fc535c01b80a"),
-        (None, 400, 200, "9f23fc535c01b80a"),
-        (None, 0.5, 0, "68b66a691d4f465b"),
-        ("count", 0.2, 0, "4fc7c7e271137a43"),
-        ("target", 0.2, 0, "f536293231cbf1a9"),
-        ("target", 0.2, 0.1, "a52377f1b6df70e0"),
-        ("target", 400, 200, "a52377f1b6df70e0"),
-        ("target", 0.5, 0, "390a0642c1370604"),
-        ("target_cat", 0.2, 0, "c96405ea83e5d4eb"),
-        ("target_cat", 0.2, 0.1, "32e2f9fed4288ba0"),
-        ("target_cat", 0.5, 0, "18c61547dc5763e9"),
-    ],
-)  # type: ignore
-def test_results_are_stable(
-    points: gpd.GeoDataFrame,
-    target_column: Optional[str],
-    test_size: float,
-    validation_size: float,
-    expected_hash: str,
-) -> None:
-    """Test if a random state gives the same splits as in the version 0.10.2."""
-    splits = spatial_split_points(
-        points,
-        parent_h3_resolution=H3_RESOLUTION,
-        target_column=target_column,
-        categorical=target_column == "target_cat",
-        test_size=test_size,
-        validation_size=validation_size,
-        random_state=42,
-        verbose=False,
-    )
-
-    assert list(splits) == ["train", "validation", "test"]
-    assert (splits["validation"] is None) == (validation_size == 0)
-
-    labels = pd.Series("", index=points.index)
-    for name, split in splits.items():
-        if split is not None:
-            labels[split.index] = name
-
-    assert hashlib.sha256(",".join(labels).encode()).hexdigest()[:16] == expected_hash
-
-
 @pytest.mark.parametrize("n_bins", [3, 7, 10])  # type: ignore
 @pytest.mark.parametrize("target", [None, "target", "target_cat"])  # type: ignore
-@pytest.mark.parametrize("test_size", [0.2, 0.5, 25_000])  # type: ignore
-@pytest.mark.parametrize("validation_size", [0, 0.2, 15_000])  # type: ignore
-def test_spatial_splits(
-    n_bins: int, target: Optional[str], test_size: float, validation_size: float
-) -> None:
-    """Test if points are split with expected ratios."""
+@pytest.mark.parametrize("ratios", [[0.8, 0.2], [0.5, 0.5], [0.6, 0.2, 0.2]])  # type: ignore
+def test_spatial_splits(n_bins: int, target: Optional[str], ratios: list[float]) -> None:
+    """Test if points are split with expected ratios in each bucket."""
     if target == "target_cat" and n_bins > 3:
         pytest.skip("No need to test categorical target for different n_bins.")
 
@@ -171,37 +137,23 @@ def test_spatial_splits(
         geometry=gpd.points_from_xy(*rng.uniform(-1, 1, size=(2, 100_000)), crs=WGS84_CRS),
     )
 
-    splits, table_summary_df = spatial_split_points(
-        input_gdf=uniform_points,
-        parent_h3_resolution=H3_RESOLUTION,
-        target_column=target,
-        categorical=target == "target_cat",
-        n_bins=n_bins,
-        test_size=test_size,
-        validation_size=validation_size,
-        random_state=0,
-        return_split_stats=True,
+    splits, summary = get_summary(
+        uniform_points, ratios, target=target, categorical=target == "target_cat", n_bins=n_bins
     )
 
-    existing_splits = [split for split in splits.values() if split is not None]
-    assert len(existing_splits) == (3 if validation_size else 2)
-    assert_partition([split.index.to_numpy() for split in existing_splits], 100_000)
-    assert_disjoint_groups(
-        [split.index.to_numpy() for split in existing_splits], get_h3_cells(uniform_points)
-    )
+    assert len(splits) == len(ratios)
+    assert_partition(splits, 100_000)
+    assert_disjoint_groups(splits, get_h3_cells(uniform_points))
 
-    for split in existing_splits:
-        assert split.columns.to_list() == uniform_points.columns.to_list()
-
-    names = ["train", "validation", "test"] if validation_size else ["train", "test"]
-    assert table_summary_df.columns.to_list() == [
+    names = [f"split_{i}" for i in range(len(ratios))]
+    assert summary.columns.to_list() == [
         "bucket",
         *(f"{name}_ratio" for name in names),
         *(f"{name}_ratio_difference" for name in names),
         *(f"{name}_points" for name in names),
     ]
-    assert table_summary_df.filter(like="_points").to_numpy().sum() == 100_000
-    assert (table_summary_df.filter(like="_ratio_difference").abs() < 0.01).all(axis=None)
+    assert summary.filter(like="_points").to_numpy().sum() == 100_000
+    assert (summary.filter(like="_ratio_difference").abs() < 0.01).all(axis=None)
 
 
 @pytest.mark.parametrize("input_type", ["series", "list", "coordinates"])  # type: ignore
@@ -209,7 +161,7 @@ def test_named_splits_accept_any_points_and_target(
     points: gpd.GeoDataFrame, input_type: str
 ) -> None:
     """Test if the output doesn't depend on the type of the input."""
-    params: dict[str, Any] = dict(parent_h3_resolution=6, random_state=42, verbose=False)
+    params: dict[str, Any] = dict(regions=6, random_state=42, verbose=False)
     expected_train, expected_test = train_test_spatial_split(
         points, target_column="target", **params
     )
@@ -335,21 +287,14 @@ def test_parameters_are_used(points: gpd.GeoDataFrame, function_name: str) -> No
 
 def test_summary(points: gpd.GeoDataFrame, capsys: pytest.CaptureFixture[str]) -> None:
     """Test if returned and printed statistics are correct."""
-    splits, table = spatial_split_points(
-        points,
-        H3_RESOLUTION,
-        target_column="target_cat",
-        categorical=True,
-        test_size=0.3,
-        random_state=0,
-        return_split_stats=True,
+    splits, table = get_summary(
+        points, [0.7, 0.3], target="target_cat", categorical=True, verbose=True
     )
 
     assert table["bucket"].to_list() == ["high", "low"]
-    for name, ratio in (("train", 0.7), ("test", 0.3)):
-        split = splits[name]
-        assert split is not None
-        bucket_points = table["bucket"].map(split["target_cat"].value_counts())
+    for i, (split, ratio) in enumerate(zip(splits, (0.7, 0.3))):
+        name = f"split_{i}"
+        bucket_points = table["bucket"].map(points["target_cat"].iloc[split].value_counts())
         bucket_ratios = bucket_points / table["bucket"].map(points["target_cat"].value_counts())
         assert table[f"{name}_points"].to_list() == bucket_points.to_list()
         assert table[f"{name}_ratio"].to_list() == pytest.approx(bucket_ratios, abs=1e-5)
@@ -358,14 +303,26 @@ def test_summary(points: gpd.GeoDataFrame, capsys: pytest.CaptureFixture[str]) -
         )
 
     output = capsys.readouterr().out
-    assert splits["train"] is not None and splits["test"] is not None
-    assert f"train: {len(set(get_h3_cells(splits['train'])))} regions" in output
-    assert f"({len(splits['test'])} points)" in output
+    assert f"split_0: {len(set(get_h3_cells(points.iloc[splits[0]])))} regions" in output
+    assert f"({len(splits[1])} points)" in output
     actual_ratios = {
-        name: round(len(splits[name]) / len(points), 3)  # type: ignore[arg-type]
-        for name in ("train", "test")
+        f"split_{i}": round(len(split) / len(points), 3) for i, split in enumerate(splits)
     }
     assert f"Actual ratios: {actual_ratios}" in output
+
+
+@pytest.mark.parametrize("as_gdf", [True, False])  # type: ignore
+def test_return_points(points: gpd.GeoDataFrame, as_gdf: bool) -> None:
+    """Test if points are returned instead of positions."""
+    points_input = points if as_gdf else points.geometry
+    params: dict[str, Any] = dict(regions=H3_RESOLUTION, random_state=0, verbose=False)
+    positions = spatial_split(points_input, [0.7, 0.1, 0.2], **params)
+    splits = spatial_split(points_input, [0.7, 0.1, 0.2], return_points=True, **params)
+
+    assert len(splits) == 3
+    for split, split_positions in zip(splits, positions):
+        assert type(split) is type(points_input)
+        assert split.equals(points_input.iloc[split_positions])
 
 
 # Custom regions
@@ -398,6 +355,11 @@ def test_custom_regions(
         points, [0.5, 0.3, 0.2], grid, target="target", random_state=0, verbose=False
     )
     assert are_equal(splits, expected)
+
+    train, test = train_test_spatial_split(
+        points, regions, target_column="target", random_state=0, verbose=False
+    )
+    assert_disjoint_groups([train.index.to_numpy(), test.index.to_numpy()], groups)
 
 
 def test_points_on_shared_border() -> None:
@@ -693,7 +655,7 @@ def test_constant_target(points: gpd.GeoDataFrame) -> None:
 def test_single_point_per_cell() -> None:
     """Test if the same number of points per cell doesn't break the split."""
     train, test = train_test_spatial_split(
-        [Point(i, 0) for i in range(100)], parent_h3_resolution=6, verbose=False
+        [Point(i, 0) for i in range(100)], regions=6, verbose=False
     )
     assert (len(train), len(test)) == (80, 20)
 
@@ -711,18 +673,14 @@ def test_unorderable_categories(points: gpd.GeoDataFrame) -> None:
     """Test if order of the categories is used if values cannot be compared."""
     levels = points["target_cat"].map({"high": Level.HIGH, "low": Level.LOW})
     target = pd.Categorical(levels, categories=[Level.LOW, Level.HIGH], ordered=True)
-    _, table = spatial_split_points(
-        points, 6, target_column=target, categorical=True, return_split_stats=True, verbose=False
-    )
+    _, table = get_summary(points, [0.8, 0.2], target=target, categorical=True)
     assert table["bucket"].to_list() == [Level.LOW, Level.HIGH]
 
 
 def test_mixed_categories(points: gpd.GeoDataFrame) -> None:
     """Test if categories of different types can be used together."""
     target = [1 if value == "high" else value for value in points["target_cat"]]
-    _, table = spatial_split_points(
-        points, 6, target_column=target, categorical=True, return_split_stats=True, verbose=False
-    )
+    _, table = get_summary(points, [0.8, 0.2], target=target, categorical=True)
     assert set(table["bucket"]) == {1, "low"}
 
 
@@ -731,7 +689,7 @@ def test_mixed_categories(points: gpd.GeoDataFrame) -> None:
 def test_column_names_are_not_reserved(points: gpd.GeoDataFrame, column: str, target: str) -> None:
     """Test if any column name can be used for the target."""
     params: dict[str, Any] = dict(
-        parent_h3_resolution=6, categorical=target == "target_cat", random_state=0, verbose=False
+        regions=6, categorical=target == "target_cat", random_state=0, verbose=False
     )
     expected, _ = train_test_spatial_split(points, target_column=target, **params)
     train, _ = train_test_spatial_split(
@@ -743,23 +701,14 @@ def test_column_names_are_not_reserved(points: gpd.GeoDataFrame, column: str, ta
 def test_dominating_target_value(points: gpd.GeoDataFrame) -> None:
     """Test if a target with one dominating value is still stratified."""
     target = np.where(np.arange(len(points)) % 10 == 0, points["target"], 0)
-    _, table = spatial_split_points(
-        points, 6, target_column=target, return_split_stats=True, verbose=False
-    )
+    _, table = get_summary(points, [0.8, 0.2], target=target)
     assert len(table) > 1
     assert table.filter(like="_points").sum(axis=1).min() >= 10
 
 
-def test_number_of_points_stays_in_single_bucket() -> None:
-    """Test if buckets of points per cell are the same as in the version 0.10.2."""
-    points = [Point(i, 0) for i in range(100)] + [Point(0, 0)] * 5
-    _, table = spatial_split_points(points, 6, return_split_stats=True, verbose=False)
-    assert len(table) == 1
-
-
 def test_other_geometry_columns(points: gpd.GeoDataFrame) -> None:
     """Test if active and additional geometry columns can be used."""
-    params: dict[str, Any] = dict(parent_h3_resolution=6, random_state=0, verbose=False)
+    params: dict[str, Any] = dict(regions=6, random_state=0, verbose=False)
     expected, _ = train_test_spatial_split(points, **params)
 
     renamed = points.rename_geometry("geom")
@@ -819,7 +768,7 @@ def test_wrong_target(points: gpd.GeoDataFrame) -> None:
     # Alias of the number of points works only for the GeoDataFrame
     for other_points in (points.geometry, points.geometry.to_list()):
         with pytest.raises(ValueError, match="GeoDataFrame"):
-            spatial_split_points(other_points, 6, target_column="count", verbose=False)
+            train_test_spatial_split(other_points, 6, target_column="count", verbose=False)
 
 
 @pytest.mark.parametrize(
@@ -839,32 +788,20 @@ def test_wrong_number_of_folds(points: gpd.GeoDataFrame, n_splits: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "test_size,validation_size",
-    [(-0.1, 0), (0.1, -0.1), (0.5, 0.5), (2000, 0), (1.0, 0), (0.1, 1.5)],
+    "test_size,match",
+    [(-0.1, "greater than 0"), (0, "greater than 0"), (1.0, "fraction"), (2000, "lower than")],
 )  # type: ignore
-def test_wrong_sizes(points: gpd.GeoDataFrame, test_size: float, validation_size: float) -> None:
-    """Test if wrong sizes raise an error."""
-    with pytest.raises(ValueError):
-        spatial_split_points(
-            points, 6, test_size=test_size, validation_size=validation_size, verbose=False
-        )
-
-
-def test_zero_test_size(points: gpd.GeoDataFrame) -> None:
-    """Test if test split can be skipped only in the function with named splits."""
-    splits = spatial_split_points(points, 6, test_size=0, verbose=False)
-    assert splits["test"] is None
-    assert splits["train"] is not None and len(splits["train"]) == len(points)
-
-    with pytest.raises(ValueError, match="test_size must be greater than 0"):
-        train_test_spatial_split(points, 6, test_size=0)
+def test_wrong_test_size(points: gpd.GeoDataFrame, test_size: float, match: str) -> None:
+    """Test if wrong test size raises an error."""
+    with pytest.raises(ValueError, match=match):
+        train_test_spatial_split(points, 6, test_size=test_size, verbose=False)
 
 
 def test_not_enough_regions() -> None:
     """Test if a split without any region raises an error."""
     points = [Point(0, 0), Point(0.0001, 0)]
     with pytest.raises(ValueError, match="2 splits from 1 region"):
-        train_test_spatial_split(points, parent_h3_resolution=3, verbose=False)
+        train_test_spatial_split(points, regions=3, verbose=False)
     with pytest.raises(ValueError, match="5 splits from 2 region"):
         spatial_kfold([*points, Point(10, 10)], 5, regions=3, verbose=False)
 
@@ -874,7 +811,7 @@ def test_splits_are_never_empty() -> None:
     for seed in range(20):
         train, test = train_test_spatial_split(
             [Point(i, 0) for i in range(3)],
-            parent_h3_resolution=6,
+            regions=6,
             test_size=0.01,
             random_state=seed,
             verbose=False,

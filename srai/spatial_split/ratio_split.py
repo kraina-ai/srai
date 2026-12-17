@@ -1,8 +1,9 @@
 """Spatial split into any number of splits."""
 
 from collections.abc import Sequence
-from typing import Optional
+from typing import Literal, Optional, Union, overload
 
+import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 
@@ -18,6 +19,7 @@ from srai.spatial_split._inputs import (
 )
 
 
+@overload
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
@@ -27,7 +29,35 @@ def spatial_split(
     categorical: bool = False,
     random_state: Optional[int] = None,
     verbose: bool = True,
-) -> list[npt.NDArray[np.intp]]:
+    return_points: Literal[False] = False,
+) -> list[npt.NDArray[np.intp]]: ...
+
+
+@overload
+def spatial_split(
+    points: PointsInput,
+    ratios: Sequence[float],
+    regions: RegionsInput,
+    target: Optional[TargetInput] = None,
+    n_bins: int = 7,
+    categorical: bool = False,
+    random_state: Optional[int] = None,
+    verbose: bool = True,
+    return_points: Literal[True] = True,
+) -> list[gpd.GeoDataFrame]: ...
+
+
+def spatial_split(
+    points: PointsInput,
+    ratios: Sequence[float],
+    regions: RegionsInput,
+    target: Optional[TargetInput] = None,
+    n_bins: int = 7,
+    categorical: bool = False,
+    random_state: Optional[int] = None,
+    verbose: bool = True,
+    return_points: bool = False,
+) -> Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]:
     """
     Split points into any number of splits, without sharing regions between them.
 
@@ -50,9 +80,13 @@ def spatial_split(
             Target must be specified in this case. Defaults to False.
         random_state (Optional[int], optional): Random state for reproducibility. Defaults to None.
         verbose (bool, optional): Print the progress and report output. Defaults to True.
+        return_points (bool, optional): Return the points in each split instead of their positions.
+            Defaults to False.
 
     Returns:
-        list[npt.NDArray[np.intp]]: Sorted positions of the points in each split.
+        Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]: Sorted positions of the points
+            in each split or, with `return_points`, the points (GeoDataFrame, or GeoSeries if the
+            input isn't a GeoDataFrame).
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
@@ -72,6 +106,12 @@ def spatial_split(
         ...     gdf, [0.7, 0.1, 0.2], regions=3, target="price", random_state=0, verbose=False
         ... )
         >>> train_gdf = gdf.iloc[train]
+
+        Get the points instead of their positions:
+
+        >>> train_gdf, test_gdf = spatial_split(
+        ...     gdf, [0.8, 0.2], regions=3, random_state=0, verbose=False, return_points=True
+        ... )
     """
     if len(ratios) < 2 or not all(ratio > 0 for ratio in ratios) or not np.isclose(sum(ratios), 1):
         raise ValueError("At least two ratios greater than 0 that sum up to 1 must be provided.")
@@ -87,4 +127,6 @@ def spatial_split(
         random_state=random_state,
         verbose=verbose,
     )
+    if return_points:
+        return [points.iloc[positions].copy() for positions in splits.values()]
     return list(splits.values())
