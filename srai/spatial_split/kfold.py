@@ -21,7 +21,8 @@ def spatial_kfold(
     points: PointsInput,
     n_splits: int = 5,
     *,
-    regions: RegionsInput,
+    regions: Optional[RegionsInput] = None,
+    h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
     categorical: bool = False,
@@ -40,10 +41,12 @@ def spatial_kfold(
             or an iterable of Shapely points or (longitude, latitude) pairs. If CRS is not defined,
             WGS84 is assumed.
         n_splits (int, optional): Number of folds. Defaults to 5.
-        regions (RegionsInput): Regions used to group the points - H3 resolution or geometries
-            (for example, result of any regionalizer). All points must be covered by the geometries.
+        regions (Optional[RegionsInput], optional): Geometries used to group the points (for
+            example, result of any regionalizer). All points must be covered by the geometries.
             Geometries cannot overlap, but can share borders - points lying on them are assigned
-            to the first geometry.
+            to the first geometry. Use either `regions` or `h3_resolution`. Defaults to None.
+        h3_resolution (Optional[int], optional): Resolution of the H3 cells used to group
+            the points. Use either `regions` or `h3_resolution`. Defaults to None.
         target (Optional[TargetInput], optional): Target used to stratify the data distribution.
             Name of the column if points are a GeoDataFrame, or values in the same order as points
             (index is ignored). If None, split is generated based on the number of points within
@@ -61,8 +64,8 @@ def spatial_kfold(
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
-            infinite values, regions overlap, points are outside of the regions or there are fewer
-            regions than folds.
+            infinite values, regions overlap, points are outside of the regions, both or none of
+            `regions` and `h3_resolution` are provided or there are fewer regions than folds.
     """
     if n_splits < 2:
         raise ValueError("n_splits must be at least 2.")
@@ -70,7 +73,7 @@ def spatial_kfold(
     points = to_geopandas(points)
 
     splits, _ = split_groups(
-        groups=get_groups(parse_points(points.geometry), regions),
+        groups=get_groups(parse_points(points.geometry), regions, h3_resolution),
         target=parse_target(points, target, categorical),
         ratios={f"fold_{i}": 1 / n_splits for i in range(n_splits)},
         n_bins=n_bins,

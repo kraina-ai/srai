@@ -46,6 +46,9 @@ def split_groups(
         tuple[dict[str, npt.NDArray[np.intp]], pd.DataFrame]: Sorted positions of the rows in each
             split and the summary per bucket.
     """
+    if not categorical and n_bins < 1:
+        raise ValueError("n_bins must be at least 1.")
+
     stats = _get_group_stats(groups, target, n_bins, categorical)
     stats = stats.sample(frac=1, random_state=random_state)
 

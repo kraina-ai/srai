@@ -23,7 +23,9 @@ from srai.spatial_split._inputs import (
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
-    regions: RegionsInput,
+    *,
+    regions: Optional[RegionsInput] = None,
+    h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
     categorical: bool = False,
@@ -37,20 +39,24 @@ def spatial_split(
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
-    regions: RegionsInput,
+    *,
+    regions: Optional[RegionsInput] = None,
+    h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
     categorical: bool = False,
     random_state: Optional[int] = None,
     verbose: bool = True,
-    return_points: Literal[True] = True,
+    return_points: Literal[True],
 ) -> list[gpd.GeoDataFrame]: ...
 
 
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
-    regions: RegionsInput,
+    *,
+    regions: Optional[RegionsInput] = None,
+    h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
     categorical: bool = False,
@@ -66,10 +72,12 @@ def spatial_split(
             or an iterable of Shapely points or (longitude, latitude) pairs. If CRS is not defined,
             WGS84 is assumed.
         ratios (Sequence[float]): Expected sizes of the splits. Must sum up to 1.
-        regions (RegionsInput): Regions used to group the points - H3 resolution or geometries
-            (for example, result of any regionalizer). All points must be covered by the geometries.
+        regions (Optional[RegionsInput], optional): Geometries used to group the points (for
+            example, result of any regionalizer). All points must be covered by the geometries.
             Geometries cannot overlap, but can share borders - points lying on them are assigned
-            to the first geometry.
+            to the first geometry. Use either `regions` or `h3_resolution`. Defaults to None.
+        h3_resolution (Optional[int], optional): Resolution of the H3 cells used to group
+            the points. Use either `regions` or `h3_resolution`. Defaults to None.
         target (Optional[TargetInput], optional): Target used to stratify the data distribution.
             Name of the column if points are a GeoDataFrame, or values in the same order as points
             (index is ignored). If None, split is generated based on the number of points within
@@ -90,8 +98,9 @@ def spatial_split(
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
-            infinite values, regions overlap, points are outside of the regions, ratios are wrong or
-            there are fewer regions than splits.
+            infinite values, regions overlap, points are outside of the regions, ratios are wrong,
+            both or none of `regions` and `h3_resolution` are provided or there are fewer regions
+            than splits.
 
     Examples:
         Split into train, validation and test datasets using H3 cells:
@@ -103,14 +112,14 @@ def spatial_split(
         ...     geometry=gpd.points_from_xy(range(100), [0] * 100, crs=4326),
         ... )
         >>> train, validation, test = spatial_split(
-        ...     gdf, [0.7, 0.1, 0.2], regions=3, target="price", random_state=0, verbose=False
+        ...     gdf, [0.7, 0.1, 0.2], h3_resolution=3, target="price", random_state=0, verbose=False
         ... )
         >>> train_gdf = gdf.iloc[train]
 
         Get the points instead of their positions:
 
         >>> train_gdf, test_gdf = spatial_split(
-        ...     gdf, [0.8, 0.2], regions=3, random_state=0, verbose=False, return_points=True
+        ...     gdf, [0.8, 0.2], h3_resolution=3, random_state=0, verbose=False, return_points=True
         ... )
     """
     if len(ratios) < 2 or not all(ratio > 0 for ratio in ratios) or not np.isclose(sum(ratios), 1):
@@ -119,7 +128,7 @@ def spatial_split(
     points = to_geopandas(points)
 
     splits, _ = split_groups(
-        groups=get_groups(parse_points(points.geometry), regions),
+        groups=get_groups(parse_points(points.geometry), regions, h3_resolution),
         target=parse_target(points, target, categorical),
         ratios={f"split_{i}": ratio for i, ratio in enumerate(ratios)},
         n_bins=n_bins,

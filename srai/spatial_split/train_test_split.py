@@ -22,7 +22,7 @@ COUNT_COLUMN_NAME = "count"
 
 def train_test_spatial_split(
     input_gdf: PointsInput,
-    regions: RegionsInput,
+    h3_resolution: Optional[int] = None,
     geometry_column: str = GEOMETRY_COLUMN,
     target_column: Optional[TargetInput] = None,
     n_bins: int = 7,
@@ -30,6 +30,7 @@ def train_test_spatial_split(
     test_size: Union[float, int] = 0.2,
     random_state: Optional[int] = None,
     verbose: bool = True,
+    regions: Optional[RegionsInput] = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
     """
     Split points into train and test datasets, without sharing regions between them.
@@ -41,10 +42,8 @@ def train_test_spatial_split(
         input_gdf (PointsInput): Points to be split - GeoDataFrame, GeoSeries or an iterable
             of Shapely points or (longitude, latitude) pairs. If CRS is not defined, WGS84 is
             assumed.
-        regions (RegionsInput): Regions used to group the points - H3 resolution or geometries
-            (for example, result of any regionalizer). All points must be covered by the geometries.
-            Geometries cannot overlap, but can share borders - points lying on them are assigned
-            to the first geometry.
+        h3_resolution (Optional[int], optional): Resolution of the H3 cells used to group
+            the points. Use either `regions` or `h3_resolution`. Defaults to None.
         geometry_column (str, optional): Name of the geometry column. If GeoDataFrame doesn't have
             the default column, active geometry is used. Defaults to "geometry".
         target_column (Optional[TargetInput], optional): Target column name, or values in the same
@@ -58,6 +57,10 @@ def train_test_spatial_split(
             Can be a fraction (0-1 range) or a total number of rows. Defaults to 0.2.
         random_state (Optional[int], optional): Random state for reproducibility. Defaults to None.
         verbose (bool, optional): Print the progress and report output. Defaults to True.
+        regions (Optional[RegionsInput], optional): Geometries used to group the points (for
+            example, result of any regionalizer). All points must be covered by the geometries.
+            Geometries cannot overlap, but can share borders - points lying on them are assigned
+            to the first geometry. Use either `regions` or `h3_resolution`. Defaults to None.
 
     Returns:
         tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]: Train and test GeoDataFrames (or GeoSeries, if
@@ -65,8 +68,8 @@ def train_test_spatial_split(
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
-            infinite values, regions overlap, points are outside of the regions, test size is wrong
-            or there is only one region.
+            infinite values, regions overlap, points are outside of the regions, test size is wrong,
+            both or none of `regions` and `h3_resolution` are provided or there is only one region.
     """
     input_gdf = to_geopandas(input_gdf)
     points = parse_points(_get_geometry(input_gdf, geometry_column))
@@ -91,7 +94,7 @@ def train_test_spatial_split(
         target_column = None
 
     positions, _ = split_groups(
-        groups=get_groups(points, regions),
+        groups=get_groups(points, regions, h3_resolution),
         target=parse_target(input_gdf, target_column, categorical),
         ratios={"train": 1 - test_size, "test": test_size},
         n_bins=n_bins,

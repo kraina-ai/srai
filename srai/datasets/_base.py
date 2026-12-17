@@ -277,7 +277,7 @@ class PointDataset(HuggingFaceDataset):
 
         train, test = train_test_spatial_split(
             gdf_,
-            regions=resolution,
+            h3_resolution=resolution,
             target_column=target_column,
             test_size=test_size,
             n_bins=n_bins,
