@@ -16,7 +16,7 @@ from srai.constants import WGS84_CRS
 
 PointsInput = Union[gpd.GeoDataFrame, gpd.GeoSeries, Iterable[Union[Point, Sequence[float]]]]
 TargetInput = Union[str, Sequence[Any], npt.NDArray[Any], pd.Series]
-RegionsInput = Union[gpd.GeoSeries, gpd.GeoDataFrame]
+RegionsInput = Union[int, gpd.GeoSeries, gpd.GeoDataFrame]
 
 # Neighbouring geometries can overlap a bit because of the limited precision of the coordinates
 MAX_OVERLAP = 1e-6
@@ -135,7 +135,7 @@ def get_groups(
 
     Args:
         points (gpd.GeoSeries): Parsed points.
-        regions (Optional[RegionsInput]): Geometries used to group points.
+        regions (Optional[RegionsInput]): H3 resolution or geometries used to group points.
         h3_resolution (Optional[int]): H3 resolution used to group points.
 
     Returns:
@@ -144,26 +144,22 @@ def get_groups(
     if (regions is None) == (h3_resolution is None):
         raise ValueError("Exactly one of regions and h3_resolution must be provided.")
 
-    if h3_resolution is not None:
-        if (
-            isinstance(h3_resolution, bool)
-            or not isinstance(h3_resolution, (int, np.integer))
-            or not 0 <= h3_resolution <= 15
-        ):
-            raise ValueError(
-                f"h3_resolution must be an integer from 0 to 15, not {h3_resolution!r}."
-            )
-        return _get_h3_cells(points, int(h3_resolution))
-
     if isinstance(regions, (gpd.GeoSeries, gpd.GeoDataFrame)):
         geometries = _ensure_crs(regions.geometry)
         _check_overlaps(geometries)
         return _get_first_matching_regions(points, geometries)
 
-    raise TypeError(
-        f"Parameter regions must be a GeoSeries or GeoDataFrame, not {type(regions).__name__}."
-        " Use h3_resolution to group points by H3 cells."
-    )
+    resolution = regions if h3_resolution is None else h3_resolution
+    if (
+        isinstance(resolution, bool)
+        or not isinstance(resolution, (int, np.integer))
+        or not 0 <= resolution <= 15
+    ):
+        raise ValueError(
+            "Expected geometries (GeoSeries or GeoDataFrame) in regions or an H3 resolution"
+            f" (integer from 0 to 15) in regions or h3_resolution, not {resolution!r}."
+        )
+    return _get_h3_cells(points, int(resolution))
 
 
 def _get_h3_cells(points: gpd.GeoSeries, resolution: int) -> npt.NDArray[Any]:

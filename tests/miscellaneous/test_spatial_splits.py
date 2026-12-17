@@ -428,10 +428,20 @@ def test_points_outside_regions(points: gpd.GeoDataFrame) -> None:
         spatial_split(points, [0.5, 0.5], regions=get_grid_regions().iloc[:50], verbose=False)
 
 
-def test_wrong_regions_type(points: gpd.GeoDataFrame) -> None:
-    """Test if unknown regions type raises an error."""
-    with pytest.raises(TypeError, match="regions"):
-        spatial_split(points, [0.5, 0.5], regions="8", verbose=False)
+def test_h3_resolution_as_regions(points: gpd.GeoDataFrame) -> None:
+    """Test if H3 resolution can be passed positionally as regions."""
+    params: dict[str, Any] = dict(random_state=0, verbose=False)
+    assert are_equal(
+        spatial_split(points, [0.8, 0.2], 6, **params),
+        spatial_split(points, [0.8, 0.2], h3_resolution=6, **params),
+    )
+    assert are_equal(
+        [test for _, test in spatial_kfold(points, 3, 6, **params)],
+        [test for _, test in spatial_kfold(points, 3, h3_resolution=6, **params)],
+    )
+    train, _ = train_test_spatial_split(points, 6, **params)
+    expected, _ = train_test_spatial_split(points, h3_resolution=6, **params)
+    assert train.index.equals(expected.index)
 
 
 @pytest.mark.parametrize(
@@ -439,6 +449,9 @@ def test_wrong_regions_type(points: gpd.GeoDataFrame) -> None:
     [
         {},
         {"regions": get_grid_regions(), "h3_resolution": 6},
+        {"regions": 6, "h3_resolution": 6},
+        {"regions": "8"},
+        {"regions": True},
         {"h3_resolution": True},
         {"h3_resolution": 16},
         {"h3_resolution": 6.0},

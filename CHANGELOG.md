@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
 - `max_meters_between_points` of the `VoronoiRegionalizer` has to be positive and is checked when the regionalizer is created (a negative value kept only the ends of every edge)
-- `parent_h3_resolution` parameter of the `train_test_spatial_split` function renamed to `h3_resolution`; custom geometries can be passed with the new `regions` parameter instead
+- `parent_h3_resolution` parameter of the `train_test_spatial_split` function replaced by `regions`, which takes an H3 resolution or custom geometries, and the keyword-only `h3_resolution` alternative
 - `train_test_spatial_split` assigns regions to the splits in the same way as `spatial_split`, which keeps the expected sizes closer with few regions: splits for a given `random_state` differ from the previous versions
 - Spatial splitting raises an error for missing or infinite target values, a non-numerical target without `categorical=True`, `n_bins` lower than 1, sizes given as a float greater or equal to 1, and if there are fewer regions than splits
 

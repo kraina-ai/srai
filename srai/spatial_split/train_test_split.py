@@ -22,7 +22,7 @@ COUNT_COLUMN_NAME = "count"
 
 def train_test_spatial_split(
     input_gdf: PointsInput,
-    h3_resolution: Optional[int] = None,
+    regions: Optional[RegionsInput] = None,
     geometry_column: str = GEOMETRY_COLUMN,
     target_column: Optional[TargetInput] = None,
     n_bins: int = 7,
@@ -30,7 +30,8 @@ def train_test_spatial_split(
     test_size: Union[float, int] = 0.2,
     random_state: Optional[int] = None,
     verbose: bool = True,
-    regions: Optional[RegionsInput] = None,
+    *,
+    h3_resolution: Optional[int] = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
     """
     Split points into train and test datasets, without sharing regions between them.
@@ -42,8 +43,11 @@ def train_test_spatial_split(
         input_gdf (PointsInput): Points to be split - GeoDataFrame, GeoSeries or an iterable
             of Shapely points or (longitude, latitude) pairs. If CRS is not defined, WGS84 is
             assumed.
-        h3_resolution (Optional[int], optional): Resolution of the H3 cells used to group
-            the points. Use either `regions` or `h3_resolution`. Defaults to None.
+        regions (Optional[RegionsInput], optional): Regions used to group the points - H3
+            resolution or geometries (for example, result of any regionalizer). All points must be
+            covered by the geometries. Geometries cannot overlap, but can share borders - points
+            lying on them are assigned to the first geometry. Use either `regions` or
+            `h3_resolution`. Defaults to None.
         geometry_column (str, optional): Name of the geometry column. If GeoDataFrame doesn't have
             the default column, active geometry is used. Defaults to "geometry".
         target_column (Optional[TargetInput], optional): Target column name, or values in the same
@@ -57,10 +61,8 @@ def train_test_spatial_split(
             Can be a fraction (0-1 range) or a total number of rows. Defaults to 0.2.
         random_state (Optional[int], optional): Random state for reproducibility. Defaults to None.
         verbose (bool, optional): Print the progress and report output. Defaults to True.
-        regions (Optional[RegionsInput], optional): Geometries used to group the points (for
-            example, result of any regionalizer). All points must be covered by the geometries.
-            Geometries cannot overlap, but can share borders - points lying on them are assigned
-            to the first geometry. Use either `regions` or `h3_resolution`. Defaults to None.
+        h3_resolution (Optional[int], optional): H3 resolution used to group the points, the same
+            as passing it as `regions`. Use either `regions` or `h3_resolution`. Defaults to None.
 
     Returns:
         tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]: Train and test GeoDataFrames (or GeoSeries, if

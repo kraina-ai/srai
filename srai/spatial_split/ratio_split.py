@@ -23,8 +23,8 @@ from srai.spatial_split._inputs import (
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
-    *,
     regions: Optional[RegionsInput] = None,
+    *,
     h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
@@ -39,8 +39,8 @@ def spatial_split(
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
-    *,
     regions: Optional[RegionsInput] = None,
+    *,
     h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
@@ -54,8 +54,8 @@ def spatial_split(
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
-    *,
     regions: Optional[RegionsInput] = None,
+    *,
     h3_resolution: Optional[int] = None,
     target: Optional[TargetInput] = None,
     n_bins: int = 7,
@@ -72,12 +72,13 @@ def spatial_split(
             or an iterable of Shapely points or (longitude, latitude) pairs. If CRS is not defined,
             WGS84 is assumed.
         ratios (Sequence[float]): Expected sizes of the splits. Must sum up to 1.
-        regions (Optional[RegionsInput], optional): Geometries used to group the points (for
-            example, result of any regionalizer). All points must be covered by the geometries.
-            Geometries cannot overlap, but can share borders - points lying on them are assigned
-            to the first geometry. Use either `regions` or `h3_resolution`. Defaults to None.
-        h3_resolution (Optional[int], optional): Resolution of the H3 cells used to group
-            the points. Use either `regions` or `h3_resolution`. Defaults to None.
+        regions (Optional[RegionsInput], optional): Regions used to group the points - H3
+            resolution or geometries (for example, result of any regionalizer). All points must be
+            covered by the geometries. Geometries cannot overlap, but can share borders - points
+            lying on them are assigned to the first geometry. Use either `regions` or
+            `h3_resolution`. Defaults to None.
+        h3_resolution (Optional[int], optional): H3 resolution used to group the points, the same
+            as passing it as `regions`. Use either `regions` or `h3_resolution`. Defaults to None.
         target (Optional[TargetInput], optional): Target used to stratify the data distribution.
             Name of the column if points are a GeoDataFrame, or values in the same order as points
             (index is ignored). If None, split is generated based on the number of points within
@@ -119,7 +120,7 @@ def spatial_split(
         Get the points instead of their positions:
 
         >>> train_gdf, test_gdf = spatial_split(
-        ...     gdf, [0.8, 0.2], h3_resolution=3, random_state=0, verbose=False, return_points=True
+        ...     gdf, [0.8, 0.2], 3, random_state=0, verbose=False, return_points=True
         ... )
     """
     if len(ratios) < 2 or not all(ratio > 0 for ratio in ratios) or not np.isclose(sum(ratios), 1):
