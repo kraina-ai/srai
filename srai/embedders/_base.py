@@ -135,7 +135,11 @@ def spatial_validation_mask(
 
     if regions_gdf.crs is None:  # areas and H3 cells need to know what the coordinates are
         return None
-    area = regions_gdf.geometry.to_crs(regions_gdf.estimate_utm_crs()).area.median()
+    try:
+        utm_crs = regions_gdf.estimate_utm_crs()
+    except RuntimeError:  # no UTM zone, e.g. all regions north of 84°N
+        return None
+    area = regions_gdf.geometry.to_crs(utm_crs).area.median()
     resolution = min(range(16), key=lambda r: abs(np.log(h3.average_hexagon_area(r, "m^2") / area)))
     # stratified by group only: counts of regions per block need not vary
     points = gpd.GeoDataFrame(
@@ -205,6 +209,7 @@ def adaptive_lr_callback(monitor: str, patience: int = 2, floor_fraction: float 
                     patience=patience,
                     threshold=1e-3,
                     min_lr=floor_fraction * optimizer.param_groups[0]["lr"],
+                    eps=0,  # the default 1e-8 would stop small rates above their floor
                 )
             at_floor = optimizer.param_groups[0]["lr"] <= self.scheduler.min_lrs[0] * (1 + 1e-6)
             best = self.scheduler.best

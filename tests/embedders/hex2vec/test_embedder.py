@@ -375,7 +375,8 @@ def test_adaptive_holds_out_validation_blocks(mocker: Any) -> None:
     assert [type(c).__name__ for c in trainer_kwargs["callbacks"]] == ["AdaptiveLearningRate"]
 
 
-def test_adaptive_stops_at_the_floor() -> None:
+@pytest.mark.parametrize("learning_rate", [0.01, 1e-6])  # type: ignore
+def test_adaptive_stops_at_the_floor(learning_rate: float) -> None:
     """Adaptive training lowers the rate to 1% and stops before the epoch limit."""
     regions_gdf, features_gdf, joint_gdf = _test_case_gdfs()
     seed_everything(42)
@@ -385,12 +386,12 @@ def test_adaptive_stops_at_the_floor() -> None:
         features_gdf,
         joint_gdf,
         H3Neighbourhood(regions_gdf),
-        learning_rate=0.01,
+        learning_rate=learning_rate,
         trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 500},
     )
     trainer = embedder._model.trainer  # type: ignore[union-attr]
     assert trainer.current_epoch < 500
-    assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(0.01 * 0.01)
+    assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(learning_rate * 0.01)
 
 
 def test_adaptive_falls_back_to_cosine_without_validation() -> None:
@@ -507,6 +508,8 @@ def test_spatial_validation_mask_crs() -> None:
     assert mask is not None
     assert (spatial_validation_mask(regions_gdf.to_crs(3857)) == mask).all()
     assert spatial_validation_mask(regions_gdf.set_crs(None, allow_override=True)) is None
+    arctic = regions_gdf.translate(yoff=34.5)  # north of 84°N, outside all UTM zones
+    assert spatial_validation_mask(arctic) is None
 
 
 def _cells_case(cells: list[str]) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
@@ -532,7 +535,9 @@ def _cells_case(cells: list[str]) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, g
     return regions_gdf, features_gdf, IntersectionJoiner().transform(regions_gdf, features_gdf)
 
 
-@pytest.mark.parametrize("held_out", ["isolated_cell", "group_far_regions"])  # type: ignore
+@pytest.mark.parametrize(  # type: ignore
+    "held_out", ["isolated_cell", "group_far_regions", "all_training_pairs"]
+)
 def test_adaptive_falls_back_when_holdout_is_unusable(held_out: str, mocker: Any) -> None:
     """
     Unusable held-out blocks: all regions train with the cosine schedule.
@@ -542,9 +547,10 @@ def test_adaptive_falls_back_when_holdout_is_unusable(held_out: str, mocker: Any
     """
     import h3
 
-    near = list(h3.grid_disk("891e2040807ffff", 1 if held_out == "group_far_regions" else 3))
+    near_size = {"isolated_cell": 3, "group_far_regions": 1, "all_training_pairs": 0}[held_out]
+    near = list(h3.grid_disk("891e2040807ffff", near_size))
     far = list(h3.grid_disk(h3.cell_to_center_child(h3.cell_to_parent(near[0], 5), 9), 0))
-    if held_out == "group_far_regions":
+    if held_out != "isolated_cell":
         far = list(h3.grid_disk(far[0], 3))  # a validation set with pairs and negatives
     cells = near + far
     regions_gdf, features_gdf, joint_gdf = _cells_case(cells)

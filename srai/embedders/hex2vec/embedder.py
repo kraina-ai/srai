@@ -248,6 +248,8 @@ class Hex2VecEmbedder(CountEmbedder):
                 if "no negative candidates" not in str(error):
                     raise
                 validation = None
+        if train is not None and len(train) == 0:
+            validation = None  # the held-out blocks kept every training pair
         # without a usable validation set: all regions and the cosine fallback (with a warning)
         lr_schedule = resolve_lr_schedule(lr_schedule, validation is not None)
         if train is None or validation is None:
