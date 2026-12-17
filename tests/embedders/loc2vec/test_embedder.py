@@ -126,3 +126,58 @@ def test_fit_options(monaco_tiles: gpd.GeoDataFrame) -> None:
         Loc2VecEmbedder(**SMALL).fit(monaco_tiles, min_occupancy=0.9, **FIT)
     with pytest.raises(ValueError, match="needs positives"):
         Loc2VecEmbedder(**SMALL).fit(monaco_tiles.drop(columns="positives"), **FIT)
+
+
+def _scattered_tiles(count: int = 120, seed: int = 0) -> gpd.GeoDataFrame:
+    """Get random tiles of 48 pixels, 3 positives each, of squares of 200 m over some 40 km."""
+    rng = np.random.default_rng(seed)
+
+    def tile() -> bytes:
+        return encode_tile(np.packbits(rng.random((12, 48, 48)) < 0.3, axis=-1))
+
+    lon, lat = rng.uniform(-0.3, 0.3, count), rng.uniform(51.3, 51.6, count)
+    return gpd.GeoDataFrame(
+        {
+            "tile": [tile() for _ in range(count)],
+            "positives": [[tile() for _ in range(3)] for _ in range(count)],
+            "occupancy": 0.3,
+        },
+        geometry=[box(x - 0.0014, y - 0.0009, x + 0.0014, y + 0.0009) for x, y in zip(lon, lat)],
+        crs=WGS84_CRS,
+    )
+
+
+def test_fit_adaptive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test validation on held-out blocks with the adaptive schedule, and the fallback without."""
+    import pytorch_lightning as pl
+
+    class Metrics(pl.Callback):  # type: ignore[misc]
+        def on_fit_end(self, trainer: pl.Trainer, module: Any) -> None:
+            self.metrics = dict(trainer.callback_metrics)
+            self.callbacks = [type(c).__name__ for c in trainer.callbacks]
+
+    seed_everything(0)
+    tiles = _scattered_tiles()
+    metrics = Metrics()
+    kwargs = {**FIT["trainer_kwargs"], "max_epochs": 2, "callbacks": metrics}
+    embedder = Loc2VecEmbedder(**SMALL)
+    embedder.fit(tiles, learning_rate=0.002, trainer_kwargs=kwargs)
+    assert {"val_loss", "val_positive_closer"} <= set(metrics.metrics)
+    assert "AdaptiveLearningRate" in metrics.callbacks and "Metrics" in metrics.callbacks
+    assert embedder._model is not None and embedder._model.learning_rate == 0.002
+
+    # The validation loss of a model does not change: same positives, same negatives.
+    model = embedder._model
+    model.eval()
+    batch = (
+        torch.rand(4, 12, 48, 48, generator=torch.Generator().manual_seed(1)),
+        torch.rand(4, 3, 12, 48, 48, generator=torch.Generator().manual_seed(2)),
+    )
+    monkeypatch.setattr(model, "log", lambda *args, **kwargs: None)
+    assert model.validation_step(batch, 3) == model.validation_step(batch, 3)
+
+    # Tiles without geometry, or too few regions to hold some out: all train, with a warning.
+    with pytest.warns(UserWarning, match="No spatial validation"):
+        Loc2VecEmbedder(**SMALL).fit(pd.DataFrame(tiles.drop(columns="geometry")), **FIT)
+    with pytest.warns(UserWarning, match="No spatial validation"):
+        Loc2VecEmbedder(**SMALL).fit(tiles.iloc[:3], **FIT)

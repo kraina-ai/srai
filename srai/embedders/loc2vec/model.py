@@ -9,7 +9,7 @@ References:
        Descriptors, https://arxiv.org/abs/1601.05030
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import Model
@@ -33,7 +33,10 @@ _ADAM_EPSILON = 1e-7
 
 
 def soft_pn_loss(
-    anchors: "torch.Tensor", positives: "torch.Tensor", temperature: float = 1.0
+    anchors: "torch.Tensor",
+    positives: "torch.Tensor",
+    temperature: float = 1.0,
+    generator: Optional["torch.Generator"] = None,
 ) -> tuple["torch.Tensor", "torch.Tensor"]:
     """
     Calculate the SoftPN loss of triplets with random negatives of the batch.
@@ -51,6 +54,9 @@ def soft_pn_loss(
         anchors (torch.Tensor): Embeddings of anchors of B locations, of shape (B, size).
         positives (torch.Tensor): Embeddings of K positives of each, of shape (B, K, size).
         temperature (float, optional): Distances are divided by it. Defaults to 1: Loc2Vec.
+        generator (Optional[torch.Generator], optional): Generator of the CPU that draws the
+            negatives, for the same negatives every time (validation). Defaults to None: the
+            global generator of the device of the embeddings.
 
     Returns:
         tuple[torch.Tensor, torch.Tensor]: Mean loss of the B * K triplets, and the share of
@@ -70,7 +76,11 @@ def soft_pn_loss(
 
     own = torch.arange(locations, device=anchors.device)[:, None]
     pair = torch.arange(per_location, device=anchors.device)[None]
-    shift = torch.randint(1, locations, (locations, per_location), device=anchors.device)
+    if generator is None:
+        shift = torch.randint(1, locations, (locations, per_location), device=anchors.device)
+    else:
+        shift = torch.randint(1, locations, (locations, per_location), generator=generator)
+        shift = shift.to(anchors.device)
     negative = (own + shift) % locations
 
     anchor_positive = of_positives[own, pair, own]
@@ -253,6 +263,37 @@ class Loc2VecModel(Model):
         # their norm and the share of triplets that are already in order tell how training goes.
         self.log("embedding_norm", embeddings.detach().norm(dim=-1).mean(), on_epoch=True)
         self.log("positive_closer", closer, on_epoch=True)
+        return loss
+
+    def validation_step(
+        self, batch: tuple["torch.Tensor", "torch.Tensor"], batch_idx: int
+    ) -> "torch.Tensor":
+        """
+        Calculate the loss of a batch of validation locations.
+
+        Positives are not disabled and negatives are drawn by a generator seeded with the number
+        of the batch: with the same positives in every validation, the loss changes only with the
+        model. Not in Loc2Vec, which does not describe a validation.
+
+        Args:
+            batch (tuple[torch.Tensor, torch.Tensor]): Anchors and positives, as in
+                `training_step`.
+            batch_idx (int): Batch index.
+
+        Returns:
+            torch.Tensor: The SoftPN loss of the batch.
+        """
+        anchors, positives = batch
+        locations, per_location = positives.shape[:2]
+        embeddings = self(torch.cat([anchors, positives.flatten(0, 1)]))
+        loss, closer = soft_pn_loss(
+            embeddings[:locations],
+            embeddings[locations:].view(locations, per_location, -1),
+            self.temperature if self.normalize_embeddings else 1.0,
+            torch.Generator().manual_seed(batch_idx),
+        )
+        self.log("val_loss", loss, on_epoch=True, sync_dist=True)
+        self.log("val_positive_closer", closer, on_epoch=True, sync_dist=True)
         return loss
 
     def configure_optimizers(self) -> "torch.optim.Optimizer":
