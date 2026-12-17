@@ -28,57 +28,49 @@ from srai.neighbourhoods import Neighbourhood
 from srai.neighbourhoods._base import IndexType
 
 
-class ContextualCountEmbedder(CountEmbedder):
-    """ContextualCountEmbedder."""
+class ContextualEmbedderMixin:
+    """
+    Mixin adding neighbourhood context to the embedding of another embedder.
 
-    def __init__(
+    Put it before an embedder in the base classes, e.g.
+    `class ContextualCountEmbedder(ContextualEmbedderMixin, CountEmbedder)`, and call
+    `_init_context` in `__init__`. The `transform` method takes the embedding returned by the
+    next `transform` in the method resolution order and aggregates it over the neighbours of each
+    region, so the same contextualization works for any embedder returning numeric columns.
+    """
+
+    def _init_context(
         self,
         neighbourhood: Neighbourhood[IndexType],
         neighbourhood_distance: int,
-        concatenate_vectors: bool = False,
-        expected_output_features: Optional[
-            Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter]
-        ] = None,
-        count_subcategories: bool = False,
-        aggregation_function: Literal["average", "median", "sum", "min", "max"] = "average",
-        num_of_multiprocessing_workers: int = -1,
-        multiprocessing_activation_threshold: Optional[int] = None,
+        concatenate_vectors: bool,
+        aggregation_function: Literal["average", "median", "sum", "min", "max"],
+        num_of_multiprocessing_workers: int,
+        multiprocessing_activation_threshold: Optional[int],
     ) -> None:
         """
-        Init ContextualCountEmbedder.
+        Set the contextualization parameters.
 
         Args:
             neighbourhood (Neighbourhood[T]): Neighbourhood object used to get neighbours for
                 the contextualization.
             neighbourhood_distance (int): How many neighbours levels should be included in
                 the embedding.
-            concatenate_vectors (bool, optional): Whether to sum all neighbours into a single vector
-                with the same width as `CountEmbedder`, or to concatenate them to the wide format
-                and keep all neighbour levels separate. Defaults to False.
-            expected_output_features
-                (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
-                The features that are expected to be found in the resulting embedding.
-                If not None, the missing features are added and filled with 0.
-                The unexpected features are removed. The resulting columns are sorted accordingly.
-                Defaults to None.
-            count_subcategories (bool, optional): Whether to count all subcategories individually
-                or count features only on the highest level based on features column name.
-                Defaults to False.
-            aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
-                Function used to aggregate data from the neighbours. Defaults to average.
-            num_of_multiprocessing_workers (int, optional): Number of workers used for
-                multiprocessing. Defaults to -1 which results in a total number of available
-                cpu threads. `0` and `1` values disable multiprocessing.
-                Similar to `n_jobs` parameter from `scikit-learn` library.
+            concatenate_vectors (bool): Whether to sum all neighbours into a single vector
+                with the same width as the base embedding, or to concatenate them to the wide
+                format and keep all neighbour levels separate.
+            aggregation_function (Literal["average", "median", "sum", "min", "max"]):
+                Function used to aggregate data from the neighbours.
+            num_of_multiprocessing_workers (int): Number of workers used for multiprocessing.
+                -1 results in a total number of available cpu threads. `0` and `1` values disable
+                multiprocessing. Similar to `n_jobs` parameter from `scikit-learn` library.
             multiprocessing_activation_threshold (int, optional): Number of seeds required to start
                 processing on multiple processes. Activating multiprocessing for a small
-                amount of points might not be feasible. Defaults to 100.
+                amount of points might not be feasible. None results in 100.
 
         Raises:
             ValueError: If `neighbourhood_distance` is negative.
         """
-        super().__init__(expected_output_features, count_subcategories)
-
         self.neighbourhood = neighbourhood
         self.neighbourhood_distance = neighbourhood_distance
         self.concatenate_vectors = concatenate_vectors
@@ -103,15 +95,14 @@ class ContextualCountEmbedder(CountEmbedder):
         """
         Embed a given GeoDataFrame.
 
-        Creates region embeddings by counting the frequencies of each feature value and applying
-        a contextualization based on neighbours of regions. For each region, features will be
-        altered based on the neighbours either by adding aggregated values dimished based on
-        distance, or by adding new separate columns with neighbour distance postfix.
-        Expects features_gdf to be in wide format with each column being a separate type of
-        feature (e.g. amenity, leisure) and rows to hold values of these features for each object.
-        The rows will hold numbers of this type of feature in each region. Numbers can be
-        fractional because neighbourhoods are aggregated to represent a single value from
-        all neighbours on a given level.
+        Creates region embeddings with the base embedder (e.g. counting the frequencies of each
+        feature value) and applies a contextualization based on neighbours of regions. For each
+        region, features will be altered based on the neighbours either by adding aggregated values
+        dimished based on distance, or by adding new separate columns with neighbour distance
+        postfix. Expects features_gdf to be in wide format with each column being a separate type
+        of feature (e.g. amenity, leisure) and rows to hold values of these features for each
+        object. Numbers can be fractional because neighbourhoods are aggregated to represent
+        a single value from all neighbours on a given level.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -127,7 +118,9 @@ class ContextualCountEmbedder(CountEmbedder):
             ValueError: If joint_gdf.index is not of type pd.MultiIndex or doesn't have 2 levels.
             ValueError: If index levels in gdfs don't overlap correctly.
         """
-        counts_df = super().transform(regions_gdf, features_gdf, joint_gdf)
+        counts_df: pd.DataFrame = super().transform(  # type: ignore[misc]
+            regions_gdf, features_gdf, joint_gdf
+        )
 
         result_df: pd.DataFrame
         if self.concatenate_vectors:
@@ -305,6 +298,66 @@ class ContextualCountEmbedder(CountEmbedder):
                 aggregated_values_stacked = np.stack(values_to_stack)
 
                 yield distance, aggregated_values_stacked
+
+
+class ContextualCountEmbedder(ContextualEmbedderMixin, CountEmbedder):
+    """CountEmbedder with counts aggregated over the neighbours of each region."""
+
+    def __init__(
+        self,
+        neighbourhood: Neighbourhood[IndexType],
+        neighbourhood_distance: int,
+        concatenate_vectors: bool = False,
+        expected_output_features: Optional[
+            Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter]
+        ] = None,
+        count_subcategories: bool = False,
+        aggregation_function: Literal["average", "median", "sum", "min", "max"] = "average",
+        num_of_multiprocessing_workers: int = -1,
+        multiprocessing_activation_threshold: Optional[int] = None,
+    ) -> None:
+        """
+        Init ContextualCountEmbedder.
+
+        Args:
+            neighbourhood (Neighbourhood[T]): Neighbourhood object used to get neighbours for
+                the contextualization.
+            neighbourhood_distance (int): How many neighbours levels should be included in
+                the embedding.
+            concatenate_vectors (bool, optional): Whether to sum all neighbours into a single vector
+                with the same width as `CountEmbedder`, or to concatenate them to the wide format
+                and keep all neighbour levels separate. Defaults to False.
+            expected_output_features
+                (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
+                The features that are expected to be found in the resulting embedding.
+                If not None, the missing features are added and filled with 0.
+                The unexpected features are removed. The resulting columns are sorted accordingly.
+                Defaults to None.
+            count_subcategories (bool, optional): Whether to count all subcategories individually
+                or count features only on the highest level based on features column name.
+                Defaults to False.
+            aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
+                Function used to aggregate data from the neighbours. Defaults to average.
+            num_of_multiprocessing_workers (int, optional): Number of workers used for
+                multiprocessing. Defaults to -1 which results in a total number of available
+                cpu threads. `0` and `1` values disable multiprocessing.
+                Similar to `n_jobs` parameter from `scikit-learn` library.
+            multiprocessing_activation_threshold (int, optional): Number of seeds required to start
+                processing on multiple processes. Activating multiprocessing for a small
+                amount of points might not be feasible. Defaults to 100.
+
+        Raises:
+            ValueError: If `neighbourhood_distance` is negative.
+        """
+        super().__init__(expected_output_features, count_subcategories)
+        self._init_context(
+            neighbourhood,
+            neighbourhood_distance,
+            concatenate_vectors,
+            aggregation_function,
+            num_of_multiprocessing_workers,
+            multiprocessing_activation_threshold,
+        )
 
 
 def _parse_num_of_multiprocessing_workers(num_of_multiprocessing_workers: int) -> int:

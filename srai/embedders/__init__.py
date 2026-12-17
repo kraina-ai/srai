@@ -13,12 +13,15 @@ from .geovex import GeoVexEmbedder
 from .gtfs2vec import GTFS2VecEmbedder
 from .hex2vec import Hex2VecEmbedder
 from .highway2vec import Highway2VecEmbedder
+from .measure_embedder import ContextualMeasureEmbedder, MeasureEmbedder
 from .s2vec import S2VecEmbedder
 
 __all__ = [
     "Embedder",
     "CountEmbedder",
     "ContextualCountEmbedder",
+    "MeasureEmbedder",
+    "ContextualMeasureEmbedder",
     "GTFS2VecEmbedder",
     "Hex2VecEmbedder",
     "Highway2VecEmbedder",
