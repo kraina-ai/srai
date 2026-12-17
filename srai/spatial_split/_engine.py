@@ -232,15 +232,15 @@ def _get_ratio_differences(
 
 def _get_summary(stats: pd.DataFrame, ratios: dict[str, float]) -> pd.DataFrame:
     """Get number of points and ratios for each bucket."""
-    # Type is compared first, because values of different types might not be comparable
-    buckets = sorted(stats[BUCKET_COLUMN_NAME].unique(), key=lambda x: (type(x).__name__, x))
-    points = stats.groupby([BUCKET_COLUMN_NAME, SPLIT_COLUMN_NAME], observed=True)[
-        POINTS_COLUMN_NAME
-    ].sum()
+    points = (
+        stats.groupby([BUCKET_COLUMN_NAME, SPLIT_COLUMN_NAME], observed=True)[POINTS_COLUMN_NAME]
+        .sum()
+        .unstack(fill_value=0)
+    )
 
     summary_data = []
-    for bucket in buckets:
-        bucket_points = {split: int(points.get((bucket, split), 0)) for split in ratios}
+    for bucket, *row in points[list(ratios)].itertuples(name=None):
+        bucket_points = dict(zip(ratios, row))
         bucket_total = sum(bucket_points.values())
         bucket_ratios = {split: round(bucket_points[split] / bucket_total, 5) for split in ratios}
         summary_data.append(

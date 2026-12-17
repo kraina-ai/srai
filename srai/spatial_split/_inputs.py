@@ -8,20 +8,36 @@ import h3
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import shapely
 from shapely import Point, STRtree
+from shapely.geometry.base import BaseGeometry
 
 from srai.constants import WGS84_CRS
 
-PointsInput = Union[gpd.GeoDataFrame, gpd.GeoSeries, Iterable[Point]]
+PointsInput = Union[gpd.GeoDataFrame, gpd.GeoSeries, Iterable[Union[Point, Sequence[float]]]]
 TargetInput = Union[str, Sequence[Any], npt.NDArray[Any], pd.Series]
 RegionsInput = Union[int, gpd.GeoSeries, gpd.GeoDataFrame]
 
+# Neighbouring geometries can overlap a bit because of the limited precision of the coordinates
+MAX_OVERLAP = 1e-6
+
 
 def to_geopandas(points: PointsInput) -> Union[gpd.GeoDataFrame, gpd.GeoSeries]:
-    """Change an iterable of points to the GeoSeries."""
+    """Change an iterable of points or pairs of coordinates to the GeoSeries."""
     if isinstance(points, (gpd.GeoDataFrame, gpd.GeoSeries)):
         return points
-    return gpd.GeoSeries(list(points), crs=getattr(points, "crs", None))
+
+    values = list(points)
+    if not values or values[0] is None or isinstance(values[0], BaseGeometry):
+        return gpd.GeoSeries(values, crs=getattr(points, "crs", None))
+
+    try:
+        longitudes, latitudes = np.asarray(values, dtype="float64").reshape(len(values), 2).T
+    except (TypeError, ValueError) as ex:
+        raise ValueError(
+            "Points must be either Shapely points or (longitude, latitude) pairs."
+        ) from ex
+    return gpd.GeoSeries(gpd.points_from_xy(longitudes, latitudes, crs=WGS84_CRS))
 
 
 def parse_points(points: gpd.GeoSeries) -> gpd.GeoSeries:
@@ -104,7 +120,8 @@ def parse_target(
             "Target isn't numerical. Set categorical to True to stratify by categories."
         )
 
-    if not categorical and pd.api.types.is_float_dtype(values) and np.isinf(values).any():
+    # Cast - Arrow data types don't support values of other types
+    if values.astype(object).isin([np.inf, -np.inf]).any():
         raise ValueError("Found infinite values in the target.")
 
     return values
@@ -125,7 +142,9 @@ def get_groups(points: gpd.GeoSeries, regions: RegionsInput) -> npt.NDArray[Any]
         return _get_h3_cells(points, int(regions))
 
     if isinstance(regions, (gpd.GeoSeries, gpd.GeoDataFrame)):
-        return _get_first_matching_regions(points, _ensure_crs(regions.geometry))
+        regions = _ensure_crs(regions.geometry)
+        _check_overlaps(regions)
+        return _get_first_matching_regions(points, regions)
 
     raise TypeError(
         "Parameter regions must be an H3 resolution (int), GeoSeries or GeoDataFrame,"
@@ -135,13 +154,31 @@ def get_groups(points: gpd.GeoSeries, regions: RegionsInput) -> npt.NDArray[Any]
 
 def _get_h3_cells(points: gpd.GeoSeries, resolution: int) -> npt.NDArray[Any]:
     points = points.to_crs(WGS84_CRS)
-    # Longitudes in the 0-360 range are properly wrapped by the H3
+    # Some datasets use longitudes from 0 to 360 instead of from -180 to 180. H3 returns the same
+    # cell for both notations (for example, 190 and -170 are the same meridian).
     if not (points.y.abs().le(90) & points.x.abs().le(360)).all():
         raise ValueError(
             "Coordinates of the points are outside of the WGS84 bounds."
             " Make sure that the CRS of the points is defined."
         )
     return np.array([h3.latlng_to_cell(y, x, resolution) for x, y in zip(points.x, points.y)])
+
+
+def _check_overlaps(regions: gpd.GeoSeries) -> None:
+    geometries = shapely.make_valid(regions.to_numpy())
+    areas = shapely.area(geometries)
+
+    left, right = STRtree(geometries).query(geometries, predicate="intersects")
+    pairs = left < right
+    left, right = left[pairs], right[pairs]
+
+    overlaps = shapely.area(shapely.intersection(geometries[left], geometries[right]))
+    overlapping = overlaps > MAX_OVERLAP * np.minimum(areas[left], areas[right])
+    if overlapping.any():
+        raise ValueError(
+            "Regions cannot overlap. Found overlapping regions at positions:"
+            f" {left[overlapping][0]} and {right[overlapping][0]}."
+        )
 
 
 def _get_first_matching_regions(

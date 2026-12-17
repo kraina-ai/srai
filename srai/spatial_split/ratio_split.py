@@ -33,11 +33,13 @@ def spatial_split(
 
     Args:
         points (PointsInput): Points to be split - GeoDataFrame (active geometry is used), GeoSeries
-            or an iterable of Shapely points. If CRS is not defined, WGS84 is assumed.
+            or an iterable of Shapely points or (longitude, latitude) pairs. If CRS is not defined,
+            WGS84 is assumed.
         ratios (Sequence[float]): Expected sizes of the splits. Must sum up to 1.
         regions (RegionsInput): Regions used to group the points - H3 resolution or geometries
-            (for example, result of any regionalizer). If a point intersects multiple geometries,
-            the first one is used. All points must be covered by the geometries.
+            (for example, result of any regionalizer). All points must be covered by the geometries.
+            Geometries cannot overlap, but can share borders - points lying on them are assigned
+            to the first geometry.
         target (Optional[TargetInput], optional): Target used to stratify the data distribution.
             Name of the column if points are a GeoDataFrame, or values in the same order as points
             (index is ignored). If None, split is generated based on the number of points within
@@ -54,8 +56,8 @@ def spatial_split(
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
-            infinite values, points are outside of the regions, ratios are wrong or there are fewer
-            regions than splits.
+            infinite values, regions overlap, points are outside of the regions, ratios are wrong or
+            there are fewer regions than splits.
 
     Examples:
         Split into train, validation and test datasets using H3 cells:

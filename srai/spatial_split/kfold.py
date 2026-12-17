@@ -31,16 +31,19 @@ def spatial_kfold(
     """
     Split points into K folds, without sharing regions between train and test datasets.
 
-    Points are split into K equal parts. Each part is used once as a test dataset, while remaining
-    ones form a train dataset. Returned folds can be used as a `cv` parameter in the scikit-learn.
+    Points are split into K parts of similar size. Parts are not equal, because regions are never
+    divided. Each part is used once as a test dataset, while remaining ones form a train dataset.
+    Returned folds can be used as a `cv` parameter in the scikit-learn.
 
     Args:
         points (PointsInput): Points to be split - GeoDataFrame (active geometry is used), GeoSeries
-            or an iterable of Shapely points. If CRS is not defined, WGS84 is assumed.
+            or an iterable of Shapely points or (longitude, latitude) pairs. If CRS is not defined,
+            WGS84 is assumed.
         n_splits (int, optional): Number of folds. Defaults to 5.
         regions (RegionsInput): Regions used to group the points - H3 resolution or geometries
-            (for example, result of any regionalizer). If a point intersects multiple geometries,
-            the first one is used. All points must be covered by the geometries.
+            (for example, result of any regionalizer). All points must be covered by the geometries.
+            Geometries cannot overlap, but can share borders - points lying on them are assigned
+            to the first geometry.
         target (Optional[TargetInput], optional): Target used to stratify the data distribution.
             Name of the column if points are a GeoDataFrame, or values in the same order as points
             (index is ignored). If None, split is generated based on the number of points within
@@ -58,8 +61,8 @@ def spatial_kfold(
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
-            infinite values, points are outside of the regions or there are fewer regions
-            than folds.
+            infinite values, regions overlap, points are outside of the regions or there are fewer
+            regions than folds.
     """
     if n_splits < 2:
         raise ValueError("n_splits must be at least 2.")

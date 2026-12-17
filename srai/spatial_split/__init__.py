@@ -2,8 +2,8 @@
 Module for spatially splitting input data.
 
 Points are grouped together by the region they are in, and whole regions are assigned to the splits.
-This way the splits don't cover the same areas. Additionally, the distribution of the points or of
-the target is kept similar in all splits.
+Regions can't overlap, so the splits don't cover the same areas. Additionally, the distribution of
+the points or of the target is kept similar in all splits.
 """
 
 from .kfold import spatial_kfold

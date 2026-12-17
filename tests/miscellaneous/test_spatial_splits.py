@@ -2,6 +2,7 @@
 
 import hashlib
 import warnings
+from enum import Enum
 from itertools import starmap
 from typing import Any, Optional, Union
 
@@ -10,7 +11,8 @@ import h3
 import numpy as np
 import pandas as pd
 import pytest
-from shapely import Point, box
+from shapely import GeometryCollection, LineString, MultiPolygon, Point, Polygon, box
+from shapely.geometry.base import BaseGeometry
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import cross_val_score
 
@@ -83,7 +85,14 @@ def get_folds_or_splits(function_name: str, points: Any, **params: Any) -> list[
 
 def are_equal(first: list[np.ndarray], second: list[np.ndarray]) -> bool:
     """Check if all splits are the same."""
-    return all(starmap(np.array_equal, zip(first, second)))
+    return len(first) == len(second) and all(starmap(np.array_equal, zip(first, second)))
+
+
+class Level(Enum):
+    """Categories that cannot be compared."""
+
+    LOW = 1
+    HIGH = 2
 
 
 @pytest.fixture  # type: ignore
@@ -195,21 +204,30 @@ def test_spatial_splits(
     assert (table_summary_df.filter(like="_ratio_difference").abs() < 0.01).all(axis=None)
 
 
-@pytest.mark.parametrize("as_list", [True, False])  # type: ignore
-def test_named_splits_accept_any_points_and_target(points: gpd.GeoDataFrame, as_list: bool) -> None:
+@pytest.mark.parametrize("input_type", ["series", "list", "coordinates"])  # type: ignore
+def test_named_splits_accept_any_points_and_target(
+    points: gpd.GeoDataFrame, input_type: str
+) -> None:
     """Test if the output doesn't depend on the type of the input."""
     params: dict[str, Any] = dict(parent_h3_resolution=6, random_state=42, verbose=False)
     expected_train, expected_test = train_test_spatial_split(
         points, target_column="target", **params
     )
 
-    train, test = train_test_spatial_split(
-        points.geometry.to_list() if as_list else points.geometry,
-        target_column=points["target"].to_list() if as_list else points["target"].to_numpy(),
-        **params,
-    )
+    points_input: Any = {
+        "series": points.geometry,
+        "list": points.geometry.to_list(),
+        "coordinates": list(zip(points.geometry.x, points.geometry.y)),
+    }[input_type]
+    target: Any = points["target"].to_numpy()
+    if input_type != "series":
+        target = target.tolist()
+    train, test = train_test_spatial_split(points_input, target_column=target, **params)
 
     assert isinstance(train, gpd.GeoSeries)
+    assert train.to_list() == expected_train.geometry.to_list()
+    if input_type == "coordinates":
+        assert train.crs == WGS84_CRS
     assert train.index.equals(expected_train.index)
     assert test.index.equals(expected_test.index)
 
@@ -217,7 +235,9 @@ def test_named_splits_accept_any_points_and_target(points: gpd.GeoDataFrame, as_
 # Splits into N datasets
 
 
-@pytest.mark.parametrize("input_type", ["gdf", "series", "list", "generator"])  # type: ignore
+@pytest.mark.parametrize(
+    "input_type", ["gdf", "series", "list", "generator", "tuples", "lists", "array", "zip"]
+)  # type: ignore
 @pytest.mark.parametrize("target_type", [None, "list", "numpy", "series"])  # type: ignore
 @pytest.mark.parametrize("ratios", [[0.8, 0.2], [0.7, 0.1, 0.2], [0.25] * 4])  # type: ignore
 def test_spatial_split(
@@ -229,6 +249,10 @@ def test_spatial_split(
         "series": points.geometry,
         "list": points.geometry.to_list(),
         "generator": iter(points.geometry),
+        "tuples": list(zip(points.geometry.x, points.geometry.y)),
+        "lists": points.get_coordinates().to_numpy().tolist(),
+        "array": points.get_coordinates().to_numpy(),
+        "zip": zip(points.geometry.x, points.geometry.y),
     }[input_type]
     target: Any = {
         None: None,
@@ -376,13 +400,60 @@ def test_custom_regions(
     assert are_equal(splits, expected)
 
 
-def test_overlapping_regions_use_first_match() -> None:
-    """Test if point within multiple regions is assigned to the first one."""
-    points = [Point(0.5, 0.5), Point(0.5, 0.4), Point(1.5, 0.5), Point(1, 0.5)]
-    # Points 0, 1 and 3 intersect both regions
-    regions = gpd.GeoSeries([box(0, 0, 1, 1), box(0, 0, 2, 1)], crs=WGS84_CRS)
+def test_points_on_shared_border() -> None:
+    """Test if points intersecting multiple regions are assigned to the first one."""
+    points = [Point(0.5, 0.5), Point(1, 0.5), Point(1.5, 0.5), Point(1, 1)]
+    regions = gpd.GeoSeries([box(0, 0, 1, 1), box(1, 0, 2, 1)], crs=WGS84_CRS)
     splits = spatial_split(points, [0.5, 0.5], regions, random_state=0, verbose=False)
     assert sorted(split.tolist() for split in splits) == [[0, 1, 3], [2]]
+
+
+@pytest.mark.parametrize(
+    "other_region",
+    [
+        pytest.param(box(0, 0, 1, 1), id="duplicate"),
+        pytest.param(box(0.2, 0.2, 0.4, 0.4), id="contained"),
+        pytest.param(box(0.2, 0.2, 0.2005, 0.2005), id="small"),
+        pytest.param(box(-5, -5, 5, 5), id="containing"),
+        pytest.param(box(0.9, 0.9, 5, 5), id="overlapping"),
+        pytest.param(MultiPolygon([box(8, 8, 9, 9), box(0.9, 0, 2, 1)]), id="multipolygon"),
+        pytest.param(
+            GeometryCollection([Point(8, 8), LineString([(5, 5), (6, 6)]), box(0.9, 0, 2, 1)]),
+            id="collection",
+        ),
+        pytest.param(Polygon([(0.5, 0), (3, 2), (3, 0), (0.5, 2)]), id="invalid"),
+    ],
+)  # type: ignore
+@pytest.mark.parametrize("function_name", ["spatial_split", "spatial_kfold"])  # type: ignore
+def test_overlapping_regions(other_region: BaseGeometry, function_name: str) -> None:
+    """Test if overlapping regions raise an error, even if there are no points in common."""
+    regions = gpd.GeoSeries([box(6, 6, 7, 7), box(0, 0, 1, 1), other_region], crs=WGS84_CRS)
+    points = [region.representative_point() for region in regions]
+    with pytest.raises(ValueError, match="overlapping regions at positions: 1 and 2"):
+        get_folds_or_splits(function_name, points, regions=regions)
+
+
+@pytest.mark.parametrize(
+    "other_region",
+    [
+        pytest.param(box(1, 0, 2, 1), id="border"),
+        pytest.param(box(1, 1, 2, 2), id="corner"),
+        pytest.param(box(1 - 1e-9, 0, 2, 1), id="limited precision"),
+        pytest.param(box(-1, -1, 2, 2) - box(0, 0, 1, 1), id="hole"),
+        pytest.param(Polygon([(1, 0), (2, 1), (2, 0), (1, 1)]), id="invalid"),
+        pytest.param(
+            GeometryCollection([LineString([(0, 0), (1, 1)]), box(1, 0, 2, 1)]), id="collection"
+        ),
+        pytest.param(None, id="missing"),
+        pytest.param(Polygon(), id="empty"),
+    ],
+)  # type: ignore
+def test_disjoint_regions(other_region: Optional[BaseGeometry]) -> None:
+    """Test if regions that only share borders can be used."""
+    regions = gpd.GeoSeries([box(0, 0, 1, 1), other_region, box(6, 6, 7, 7)], crs=WGS84_CRS)
+    points = [Point(0.5, 0.2), Point(6.5, 6.5)]
+    splits = spatial_split(points, [0.5, 0.5], regions, random_state=0, verbose=False)
+    assert sorted(split.tolist() for split in splits) == [[0], [1]]
 
 
 def test_points_outside_regions(points: gpd.GeoDataFrame) -> None:
@@ -507,6 +578,29 @@ def test_infinite_target_values(points: gpd.GeoDataFrame, value: float, dtype: s
         spatial_split(points, [0.5, 0.5], 6, target=points["target"].astype(dtype), verbose=False)
 
 
+@pytest.mark.parametrize("dtype", ["float64", "object", "Float64", "category"])  # type: ignore
+@pytest.mark.parametrize("value", [np.inf, -np.inf])  # type: ignore
+def test_infinite_categories(points: gpd.GeoDataFrame, dtype: str, value: float) -> None:
+    """Test if infinite values raise an error also for the categorical target."""
+    target = pd.Series(np.where(points["target"] > 2, 1.0, value)).astype(dtype)
+    with pytest.raises(ValueError, match="infinite"):
+        spatial_split(points, [0.5, 0.5], 6, target=target, categorical=True, verbose=False)
+
+
+@pytest.mark.parametrize("dtype", ["bool", "string"])  # type: ignore
+def test_arrow_categories(points: gpd.GeoDataFrame, dtype: str) -> None:
+    """Test if finite categories of the Arrow types can be used."""
+    pytest.importorskip("pyarrow")
+    target = points["target_cat"] == "high"
+    if dtype == "string":
+        target = target.map({True: "inf", False: "low"})
+    target = target.astype(f"{dtype}[pyarrow]")
+    splits = spatial_split(
+        points, [0.5, 0.5], 6, target=target, categorical=True, random_state=0, verbose=False
+    )
+    assert_partition(splits, len(points))
+
+
 def test_invalid_values_in_nullable_types(points: gpd.GeoDataFrame) -> None:
     """Test if NaN values not reported as missing raise an error."""
     zeros = pd.Series([0.0] * 10 + [1.0] * (len(points) - 10), dtype="Float64")
@@ -522,6 +616,18 @@ def test_invalid_values_in_nullable_types(points: gpd.GeoDataFrame) -> None:
 
     with pytest.raises(ValueError, match="10 missing"):
         spatial_split(points, [0.5, 0.5], 6, target=targets[1], categorical=True, verbose=False)
+
+
+def test_bucket_in_single_split() -> None:
+    """Test if splits without any points from the bucket are properly counted in the summary."""
+    target = pd.Series(["x", "x", "y"])
+    _, summary = split_groups(
+        np.array([0, 0, 1]), target, {"a": 0.6, "b": 0.4}, 7, True, random_state=0, verbose=False
+    )
+    assert sorted(summary[["a_points", "b_points"]].to_numpy().tolist()) in (
+        [[0, 1], [2, 0]],
+        [[0, 2], [1, 0]],
+    )
 
 
 def test_rows_are_never_lost() -> None:
@@ -564,6 +670,13 @@ def test_returned_data_can_be_modified(points: gpd.GeoDataFrame) -> None:
     assert "new" not in points.columns
 
 
+def test_longitudes_above_180() -> None:
+    """Test if longitudes from the 0-360 range are in the same regions as the negative ones."""
+    points = [(190.0, 0.0), (-170.0, 0.0), (10.0, 0.0)]
+    splits = spatial_split(points, [0.5, 0.5], 6, random_state=0, verbose=False)
+    assert sorted(split.tolist() for split in splits) == [[0, 1], [2]]
+
+
 def test_projected_points_without_crs(points: gpd.GeoDataFrame) -> None:
     """Test if coordinates outside of the WGS84 bounds raise an error."""
     coordinates = points.to_crs(3857).geometry.to_list()
@@ -592,6 +705,16 @@ def test_categorical_dtype(points: gpd.GeoDataFrame) -> None:
     target = pd.Categorical(points["target_cat"], categories=["high", "low", "unused"])
     splits = spatial_split(points, [0.8, 0.2], 6, target=target, **params)
     assert np.array_equal(splits[0], expected[0])
+
+
+def test_unorderable_categories(points: gpd.GeoDataFrame) -> None:
+    """Test if order of the categories is used if values cannot be compared."""
+    levels = points["target_cat"].map({"high": Level.HIGH, "low": Level.LOW})
+    target = pd.Categorical(levels, categories=[Level.LOW, Level.HIGH], ordered=True)
+    _, table = spatial_split_points(
+        points, 6, target_column=target, categorical=True, return_split_stats=True, verbose=False
+    )
+    assert table["bucket"].to_list() == [Level.LOW, Level.HIGH]
 
 
 def test_mixed_categories(points: gpd.GeoDataFrame) -> None:
@@ -658,8 +781,20 @@ def test_other_geometry_columns(points: gpd.GeoDataFrame) -> None:
     [
         ([], "empty"),
         ([Point(0, 0), None], "missing or empty"),
+        ([None, Point(0, 0)], "missing or empty"),
         ([Point(0, 0), Point()], "missing or empty"),
         ([Point(0, 0), box(0, 0, 1, 1)], "Only point geometries"),
+        ([0.0, 1.0], "pairs"),
+        ([(0.0,), (1.0,)], "pairs"),
+        ([(0.0, 1.0, 2.0)] * 2, "pairs"),
+        ([(0.0, 1.0, 2.0)] * 3, "pairs"),
+        ([(0.0, 1.0), (0.0,)], "pairs"),
+        ([(0.0, 1.0), Point(0, 0)], "pairs"),
+        (["first", "second"], "pairs"),
+        ([{"lon": 0.0, "lat": 1.0}] * 2, "pairs"),
+        ([(0.0, 1.0), (np.nan, 0.0)], "WGS84 bounds|missing or empty"),
+        # swapped coordinates
+        ([(0.0, 1.0), (52.2, 121.0)], "WGS84 bounds"),
     ],
 )  # type: ignore
 def test_wrong_points(wrong_points: list[Any], match: str) -> None:
@@ -681,6 +816,10 @@ def test_wrong_target(points: gpd.GeoDataFrame) -> None:
         spatial_split(points, target="target_cat", **params)
     with pytest.raises(KeyError):
         spatial_split(points, target="other", **params)
+    # Alias of the number of points works only for the GeoDataFrame
+    for other_points in (points.geometry, points.geometry.to_list()):
+        with pytest.raises(ValueError, match="GeoDataFrame"):
+            spatial_split_points(other_points, 6, target_column="count", verbose=False)
 
 
 @pytest.mark.parametrize(

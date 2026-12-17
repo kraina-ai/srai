@@ -36,7 +36,8 @@ def train_test_spatial_split(
 
     Args:
         input_gdf (PointsInput): Points to be split - GeoDataFrame, GeoSeries or an iterable
-            of Shapely points. If CRS is not defined, WGS84 is assumed.
+            of Shapely points or (longitude, latitude) pairs. If CRS is not defined, WGS84 is
+            assumed.
         parent_h3_resolution (int): H3 resolution used to split the data.
         geometry_column (str, optional): Name of the geometry column. If GeoDataFrame doesn't have
             the default column, active geometry is used. Defaults to "geometry".
@@ -102,8 +103,7 @@ def spatial_split_points(
     test_size: Union[float, int] = 0.2,
     validation_size: Union[float, int] = 0,
     random_state: Optional[int] = None,
-    *,
-    return_split_stats: Literal[True],
+    return_split_stats: Literal[True] = True,
     verbose: bool = True,
 ) -> tuple[dict[str, Optional[gpd.GeoDataFrame]], pd.DataFrame]: ...
 
@@ -129,7 +129,8 @@ def spatial_split_points(
 
     Args:
         input_gdf (PointsInput): Points to be split - GeoDataFrame, GeoSeries or an iterable
-            of Shapely points. If CRS is not defined, WGS84 is assumed.
+            of Shapely points or (longitude, latitude) pairs. If CRS is not defined, WGS84 is
+            assumed.
         parent_h3_resolution (int): H3 resolution used to split the data.
         geometry_column (str, optional): Name of the geometry column. If GeoDataFrame doesn't have
             the default column, active geometry is used. Defaults to "geometry".
@@ -174,7 +175,8 @@ def spatial_split_points(
     if (
         isinstance(target_column, str)
         and target_column == COUNT_COLUMN_NAME
-        and COUNT_COLUMN_NAME not in getattr(input_gdf, "columns", [])
+        and isinstance(input_gdf, gpd.GeoDataFrame)
+        and COUNT_COLUMN_NAME not in input_gdf.columns
     ):
         target_column = None
 

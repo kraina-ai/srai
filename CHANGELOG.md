@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
-- Functions `spatial_split` and `spatial_kfold` for splitting points into any number of splits or folds using H3 cells or custom geometries [#546](https://github.com/kraina-ai/srai/issues/546)
-- Option to pass GeoSeries or list of points with a list of target values to the `train_test_spatial_split` and `spatial_split_points` functions [#546](https://github.com/kraina-ai/srai/issues/546)
+- Functions `spatial_split` and `spatial_kfold` for splitting points into any number of splits or folds using H3 cells or custom non-overlapping geometries [#546](https://github.com/kraina-ai/srai/issues/546)
+- Option to pass GeoSeries, list of points or list of (longitude, latitude) pairs with a list of target values to the `train_test_spatial_split` and `spatial_split_points` functions [#546](https://github.com/kraina-ai/srai/issues/546)
 
 ### Changed
 
