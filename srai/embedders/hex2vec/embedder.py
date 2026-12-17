@@ -229,7 +229,29 @@ class Hex2VecEmbedder(CountEmbedder):
             except ValueError as error:  # a few validation regions all within k hops
                 if "no negative candidates" not in str(error):
                     raise
+        if validation is not None and len(validation) == 0:
+            validation = None  # no validation pair to score
+
+        def pairs(rows: np.ndarray) -> NeighbourDataset[T]:
+            return NeighbourDataset(
+                non_empty_counts_df[rows],
+                neighbourhood,
+                negative_sample_k_distance,
+                None if groups is None else groups[rows],
+            )
+
+        train = None
+        if validation is not None and is_validation is not None:
+            try:
+                train = pairs(~is_validation)
+            except ValueError as error:  # the held-out blocks took a group's only far regions
+                if "no negative candidates" not in str(error):
+                    raise
+                validation = None
+        # without a usable validation set: all regions and the cosine fallback (with a warning)
         lr_schedule = resolve_lr_schedule(lr_schedule, validation is not None)
+        if train is None or validation is None:
+            train = pairs(np.ones(len(non_empty_counts_df), dtype=bool))
         trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, lr_schedule)
 
         num_features = len(self.expected_output_features)
@@ -240,23 +262,10 @@ class Hex2VecEmbedder(CountEmbedder):
             lr_schedule=lr_schedule,
         )
 
-        def pairs(rows: np.ndarray) -> NeighbourDataset[T]:
-            return NeighbourDataset(
-                non_empty_counts_df[rows],
-                neighbourhood,
-                negative_sample_k_distance,
-                None if groups is None else groups[rows],
-            )
-
-        if validation is None or is_validation is None:
-            train_loader = DataLoader(
-                pairs(np.ones(len(non_empty_counts_df), dtype=bool)),
-                batch_size=batch_size,
-                shuffle=True,
-            )
+        train_loader = DataLoader(train, batch_size=batch_size, shuffle=True)
+        if validation is None:
             pl.Trainer(**trainer_kwargs).fit(self._model, train_loader)
         else:
-            train_loader = DataLoader(pairs(~is_validation), batch_size=batch_size, shuffle=True)
             validation_loader = DataLoader(validation, batch_size=batch_size)
             trainer_kwargs["callbacks"] = [
                 *trainer_kwargs.get("callbacks", []),

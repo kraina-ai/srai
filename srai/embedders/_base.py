@@ -133,6 +133,8 @@ def spatial_validation_mask(
 
     from srai.spatial_split import train_test_spatial_split
 
+    if regions_gdf.crs is None:  # areas and H3 cells need to know what the coordinates are
+        return None
     area = regions_gdf.geometry.to_crs(regions_gdf.estimate_utm_crs()).area.median()
     resolution = min(range(16), key=lambda r: abs(np.log(h3.average_hexagon_area(r, "m^2") / area)))
     # stratified by group only: counts of regions per block need not vary
@@ -141,7 +143,7 @@ def spatial_validation_mask(
         geometry=regions_gdf.representative_point(),
         crs=regions_gdf.crs,
         index=regions_gdf.index,
-    )
+    ).to_crs(4326)  # H3 indexes longitude and latitude
     for parent in (resolution - 3, resolution - 2):
         if parent < 0:
             continue
@@ -167,8 +169,9 @@ def resolve_lr_schedule(lr_schedule: LrSchedule, has_validation: bool) -> LrSche
         )
     if lr_schedule == "adaptive" and not has_validation:
         warnings.warn(
-            "Too few regions to hold out a spatial validation set for lr_schedule='adaptive';"
-            " training with lr_schedule='cosine' instead.",
+            "No spatial validation set for lr_schedule='adaptive' (too few regions, no CRS, or"
+            " held-out blocks without usable pairs); training on all regions with"
+            " lr_schedule='cosine' instead.",
             stacklevel=3,
         )
         return "cosine"

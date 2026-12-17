@@ -183,8 +183,8 @@ class Hex2VecModel(Model):
 
         loss = F.binary_cross_entropy_with_logits(scores, y)
         f_score = f1(F.sigmoid(scores), y.int(), task="binary")
-        self.log("val_loss", loss, on_step=True, on_epoch=True)
-        self.log("val_f1", f_score, on_step=True, on_epoch=True)
+        self.log("val_loss", loss, on_step=True, on_epoch=True, sync_dist=True)
+        self.log("val_f1", f_score, on_step=True, on_epoch=True, sync_dist=True)
         return loss
 
     def configure_optimizers(self) -> Any:

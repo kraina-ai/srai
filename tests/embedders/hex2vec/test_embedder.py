@@ -486,3 +486,82 @@ def test_spatial_validation_mask_per_connected_part() -> None:
     assert mask is not None
     assert 0.05 < mask[~is_small].mean() < 0.3
     assert 0.05 < mask[is_small].mean() < 0.3
+
+
+def test_spatial_validation_mask_crs() -> None:
+    """Projected regions give the same blocks as in degrees; regions without a CRS give none."""
+    from shapely.geometry import box
+
+    from srai.embedders._base import spatial_validation_mask
+
+    step = 0.003
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=[
+            box(17.0 + i * step, 51.1 + j * step, 17.0 + (i + 1) * step, 51.1 + (j + 1) * step)
+            for i in range(40)
+            for j in range(40)
+        ],
+        crs="EPSG:4326",
+    )
+    mask = spatial_validation_mask(regions_gdf)
+    assert mask is not None
+    assert (spatial_validation_mask(regions_gdf.to_crs(3857)) == mask).all()
+    assert spatial_validation_mask(regions_gdf.set_crs(None, allow_override=True)) is None
+
+
+def _cells_case(cells: list[str]) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """Regions of the given H3 cells with one feature each."""
+    import h3
+    from shapely.geometry import Point
+
+    from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+    from srai.h3 import h3_to_geoseries
+    from srai.joiners import IntersectionJoiner
+
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=h3_to_geoseries(cells).to_numpy(),
+        index=pd.Index(cells, name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    features_gdf = gpd.GeoDataFrame(
+        {"amenity": "cafe"},
+        geometry=[Point(*h3.cell_to_latlng(cell)[::-1]) for cell in cells],
+        index=pd.Index(range(len(cells)), name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    return regions_gdf, features_gdf, IntersectionJoiner().transform(regions_gdf, features_gdf)
+
+
+@pytest.mark.parametrize("held_out", ["isolated_cell", "group_far_regions"])  # type: ignore
+def test_adaptive_falls_back_when_holdout_is_unusable(held_out: str, mocker: Any) -> None:
+    """
+    Unusable held-out blocks: all regions train with the cosine schedule.
+
+    Blocks without validation pairs, or that leave training without negatives, would otherwise
+    never lower the rate or fail the fit.
+    """
+    import h3
+
+    near = list(h3.grid_disk("891e2040807ffff", 1 if held_out == "group_far_regions" else 3))
+    far = list(h3.grid_disk(h3.cell_to_center_child(h3.cell_to_parent(near[0], 5), 9), 0))
+    if held_out == "group_far_regions":
+        far = list(h3.grid_disk(far[0], 3))  # a validation set with pairs and negatives
+    cells = near + far
+    regions_gdf, features_gdf, joint_gdf = _cells_case(cells)
+    mocker.patch(
+        "srai.embedders.hex2vec.embedder.spatial_validation_mask",
+        return_value=regions_gdf.index.isin(far),
+    )
+    fit = mocker.patch("pytorch_lightning.Trainer.fit")
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    with pytest.warns(UserWarning, match="lr_schedule='cosine'"):
+        embedder.fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 2},
+        )
+    assert len(fit.call_args.args) == 2  # no validation loader
+    assert len(fit.call_args.args[1].dataset._data) == len(cells)
+    assert embedder._model.lr_schedule == "cosine"  # type: ignore[union-attr]
