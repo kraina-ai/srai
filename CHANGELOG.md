@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VectorTiles` reading vector tiles of areas from VersaTiles containers, local or remote (downloaded with range requests and kept in an MBTiles file), and local PMTiles and MBTiles files, by default from VersaTiles' planet of OpenStreetMap
 - `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
-- `Loc2VecEmbedder` learning embeddings of regions from map tiles with a triplet network (SoftPN loss), after the Loc2Vec post of Sentiance (2018): 12 binary channels rendered from Shortbread vector tiles by `Loc2VecTileRenderer`, training on frames of several cities with batches of one city each, opt-in L2 normalization of embeddings
+- `Loc2VecEmbedder` learning embeddings of regions from map tiles with a triplet network (SoftPN loss), after the Loc2Vec post of Sentiance (2018): 12 binary channels rendered from Shortbread vector tiles by `Loc2VecTileRenderer`, training on frames of several cities with batches of one city each, opt-in L2 normalization of embeddings; `fit` stops on its own on a spatial validation split, like hex2vec and GeoVeX
 - `LOC2VEC_CHANNELS` and `LOC2VEC_CHANNEL_GEOMETRY` OSM filters with the channels of Loc2Vec tiles
 
 ### Changed
