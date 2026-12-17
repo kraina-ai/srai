@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functions `spatial_split` and `spatial_kfold` for splitting points into any number of splits or folds using H3 cells or custom non-overlapping geometries [#546](https://github.com/kraina-ai/srai/issues/546)
 - Option to pass GeoSeries, list of points or list of (longitude, latitude) pairs with a list of target values to the `train_test_spatial_split` function [#546](https://github.com/kraina-ai/srai/issues/546)
 - `return_points` parameter in the `spatial_split` function to get the points of each split instead of their positions
+- `keep_clusters` and `cluster_distance` parameters in the spatial splitting functions, keeping clusters of close points in a single split
+- Example notebooks for the spatial splitting functions in the `examples/use_cases/spatial_split` directory, with the spatial splitting tutorial moved there
 
 ### Changed
 
