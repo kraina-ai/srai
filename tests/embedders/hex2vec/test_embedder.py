@@ -470,6 +470,21 @@ def test_spatial_validation_mask_crs() -> None:
     assert spatial_validation_mask(arctic) is None
 
 
+def test_fit_without_pairs_keeps_the_old_model() -> None:
+    """Non-empty regions with no non-empty neighbour: fit raises before replacing the model."""
+    import h3
+
+    ring = h3.grid_ring("891e2040807ffff", 5)
+    regions_gdf, features_gdf, joint_gdf = _cells_case([ring[0], ring[10], ring[20]])
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    old_model = embedder._model = object()  # type: ignore[assignment]
+    embedder._is_fitted = True
+    with pytest.raises(ValueError, match="No training pairs"):
+        embedder.fit(regions_gdf, features_gdf, joint_gdf, H3Neighbourhood(regions_gdf))
+    assert embedder._is_fitted
+    assert embedder._model is old_model
+
+
 def _cells_case(cells: list[str]) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
     """Regions of the given H3 cells with one feature each."""
     import h3

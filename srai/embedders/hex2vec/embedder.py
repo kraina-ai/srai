@@ -251,6 +251,8 @@ class Hex2VecEmbedder(CountEmbedder):
             warn_no_validation()
         if train is None or validation is None:
             train = pairs(np.ones(len(non_empty_counts_df), dtype=bool))
+        if len(train) == 0:  # checked before the current model is replaced
+            raise ValueError("No training pairs: no non-empty region has a non-empty neighbour.")
         trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, validation is not None)
 
         num_features = len(self.expected_output_features)
