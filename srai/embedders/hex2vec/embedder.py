@@ -196,8 +196,6 @@ class Hex2VecEmbedder(CountEmbedder):
         import pytorch_lightning as pl
         from torch.utils.data import DataLoader
 
-        self._is_fitted = False  # a failed refit must not leave an untrained model usable
-
         counts_df = self._get_counts(regions_gdf, features_gdf, joint_gdf)
 
         self.expected_output_features: Optional[pd.Series]
@@ -256,6 +254,7 @@ class Hex2VecEmbedder(CountEmbedder):
         trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, validation is not None)
 
         num_features = len(self.expected_output_features)
+        self._is_fitted = False  # a failed training must not leave the new model usable
         self._model = Hex2VecModel(
             layer_sizes=[num_features, *self._encoder_sizes],
             learning_rate=learning_rate,
@@ -267,8 +266,11 @@ class Hex2VecEmbedder(CountEmbedder):
             pl.Trainer(**trainer_kwargs).fit(self._model, train_loader)
         else:
             validation_loader = DataLoader(validation, batch_size=batch_size)
+            callbacks = (
+                trainer_kwargs.get("callbacks") or []
+            )  # Lightning takes None or one callback
             trainer_kwargs["callbacks"] = [
-                *trainer_kwargs.get("callbacks", []),
+                *(callbacks if isinstance(callbacks, list) else [callbacks]),
                 adaptive_lr_callback("val_loss_epoch"),
             ]
             pl.Trainer(**trainer_kwargs).fit(self._model, train_loader, validation_loader)
