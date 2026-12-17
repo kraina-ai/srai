@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Union, cast
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 import torch
@@ -116,12 +117,13 @@ def test_embedder() -> None:
             neighbourhood,
             trainer_kwargs=TRAINER_KWARGS,
             learning_rate=0.001,
+            lr_schedule="cosine",
         )
         result_df.columns = result_df.columns.astype(str)
         print(result_df.head())
         print(expected.head())
         assert_frame_equal(result_df, expected, atol=1e-4)
-        assert cast("GeoVexModel", embedder._model).trainer.lr_scheduler_configs  # cosine_lr
+        assert cast("GeoVexModel", embedder._model).trainer.lr_scheduler_configs  # cosine
 
         # BatchNorm runs on training statistics in transform, so batches do not affect results
         embedder._batch_size = 3
@@ -184,6 +186,7 @@ def test_embedder_save_load() -> None:
             neighbourhood,
             trainer_kwargs=TRAINER_KWARGS,
             learning_rate=0.001,
+            lr_schedule="cosine",
         )
 
         tmp_models_dir = Path(__file__).parent / "test_files" / "tmp_models"
@@ -215,3 +218,98 @@ def test_embedder_save_load() -> None:
         (tmp_models_dir / "test_model" / "config.json").unlink()
         os.rmdir(tmp_models_dir / "test_model")
         os.rmdir(tmp_models_dir)
+
+
+def _disk_gdfs(radius: int) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """H3 res 9 cells around one cell, each with one to three cafes or bars."""
+    import h3
+    from shapely.geometry import Point
+
+    from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+    from srai.h3 import h3_to_geoseries
+    from srai.joiners import IntersectionJoiner
+
+    cells = sorted(h3.grid_disk("891e2040887ffff", radius))
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=h3_to_geoseries(cells).to_numpy(),
+        index=pd.Index(cells, name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    rows = [
+        (cell, "cafe" if i % 3 else "bar") for i, cell in enumerate(cells) for _ in range(i % 3 + 1)
+    ]
+    features_gdf = gpd.GeoDataFrame(
+        {"amenity": [kind for _, kind in rows]},
+        geometry=[Point(*h3.cell_to_latlng(cell)[::-1]) for cell, _ in rows],
+        index=pd.Index(range(len(rows)), name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
+    return regions_gdf, features_gdf, joint_gdf
+
+
+def _small_embedder() -> GeoVexEmbedder:
+    return GeoVexEmbedder(
+        target_features=["amenity_cafe", "amenity_bar"],
+        batch_size=16,
+        neighbourhood_radius=2,
+        embedding_size=4,
+        convolutional_layers=2,
+        convolutional_layer_size=2,
+    )
+
+
+def test_adaptive_holds_out_validation_blocks(mocker: Any) -> None:
+    """Adaptive: disjoint train and validation cells, the lr callback and 100 epochs at most."""
+    regions_gdf, features_gdf, joint_gdf = _disk_gdfs(14)
+    trainer_class = mocker.patch("pytorch_lightning.Trainer")
+    embedder = _small_embedder()
+    embedder.fit(regions_gdf, features_gdf, joint_gdf, H3Neighbourhood(regions_gdf))
+
+    _, train_loader, validation_loader = trainer_class.return_value.fit.call_args.args
+    train, validation = set(train_loader.dataset.indices), set(validation_loader.dataset.indices)
+    assert train and validation and not train & validation
+    assert len(train | validation) == len(train_loader.dataset.dataset)
+    assert cast("GeoVexModel", embedder._model).lr_schedule == "adaptive"
+    trainer_kwargs = trainer_class.call_args.kwargs
+    assert trainer_kwargs["max_epochs"] == 100
+    assert [type(c).__name__ for c in trainer_kwargs["callbacks"]] == ["AdaptiveLearningRate"]
+
+
+def test_adaptive_falls_back_to_cosine_without_validation() -> None:
+    """Too few cells for a spatial validation set: a warning and the cosine schedule."""
+    regions_gdf, features_gdf, joint_gdf = _disk_gdfs(3)
+    embedder = _small_embedder()
+    with pytest.warns(UserWarning, match="lr_schedule='cosine'"):
+        embedder.fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 2},
+        )
+    model = cast("GeoVexModel", embedder._model)
+    assert model.lr_schedule == "cosine"
+    assert model.trainer.lr_scheduler_configs
+
+
+def test_spatial_validation_mask_per_connected_part() -> None:
+    """Two separate grids of different size (two cities): each gives about 15% of its regions."""
+    from shapely.geometry import box
+
+    from srai.embedders._base import connected_parts, spatial_validation_mask
+
+    step = 0.003
+    big = [(17.0 + i * step, 51.1 + j * step) for i in range(60) for j in range(60)]
+    small = [(21.0 + i * step, 52.2 + j * step) for i in range(25) for j in range(25)]
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=[box(x, y, x + step, y + step) for x, y in big + small], crs="EPSG:4326"
+    )
+    is_small = np.arange(len(regions_gdf)) >= len(big)
+    parts = connected_parts(regions_gdf)
+    assert len(set(parts[~is_small])) == len(set(parts[is_small])) == 1
+    assert parts[0] != parts[-1]
+    mask = spatial_validation_mask(regions_gdf)
+    assert mask is not None
+    assert 0.05 < mask[~is_small].mean() < 0.3
+    assert 0.05 < mask[is_small].mean() < 0.3

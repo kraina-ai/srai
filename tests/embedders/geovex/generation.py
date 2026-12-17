@@ -87,6 +87,7 @@ def generate_test_case(
         neighbourhood=neighbourhood,
         trainer_kwargs=TRAINER_KWARGS,
         learning_rate=0.001,
+        lr_schedule="cosine",
     )
 
     results_df.columns = results_df.columns.astype(str)

@@ -1,10 +1,12 @@
 """Base class for embedders and models."""
 
 import abc
+import warnings
 from pathlib import Path
-from typing import Any, TypeVar, Union
+from typing import Any, Literal, TypeVar, Union
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 
 from srai.constants import GEOMETRY_COLUMN
@@ -82,12 +84,134 @@ def cosine_lr_schedule(
     if not math.isfinite(total_steps):
         raise ValueError(
             "The cosine learning rate schedule needs a finite training length: set max_epochs or"
-            " max_steps in trainer_kwargs (hex2vec, GeoVeX: or pass cosine_lr=False)."
+            " max_steps in trainer_kwargs (or pass lr_schedule='adaptive' or 'constant')."
         )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=max(1, int(total_steps)), eta_min=final_fraction * learning_rate
     )
     return {"scheduler": scheduler, "interval": "step"}
+
+
+LrSchedule = Literal["adaptive", "cosine", "constant"]
+VALIDATION_FRACTION = 0.15
+ADAPTIVE_MAX_EPOCHS = 100
+
+
+def connected_parts(regions_gdf: gpd.GeoDataFrame) -> np.ndarray:
+    """Label of the connected part (regions linked by touching) each region belongs to."""
+    geometries = gpd.GeoDataFrame(geometry=regions_gdf.geometry.to_numpy(), crs=regions_gdf.crs)
+    pairs = gpd.sjoin(geometries, geometries, predicate="intersects")
+    parent = np.arange(len(geometries))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return int(i)
+
+    for a, b in zip(pairs.index.to_numpy(), pairs["index_right"].to_numpy()):
+        parent[root(a)] = root(b)
+    return np.array([root(i) for i in range(len(geometries))])
+
+
+def spatial_validation_mask(
+    regions_gdf: gpd.GeoDataFrame,
+    fraction: float = VALIDATION_FRACTION,
+    seed: int = 0,
+    groups: "np.ndarray | None" = None,
+) -> "np.ndarray | None":
+    """
+    Mark whole blocks of regions for validation, so they do not interleave with training regions.
+
+    Blocks are H3 cells three resolutions coarser than the regions (from their median area, so
+    any regions work), two coarser for small areas. Every group (by default each connected part
+    of the regions, e.g. one per city) gives about `fraction` of its regions, so a small city
+    does not lose most of its regions to one block. Returns None when the regions are too few
+    to split.
+    """
+    import h3
+
+    from srai.spatial_split import train_test_spatial_split
+
+    area = regions_gdf.geometry.to_crs(regions_gdf.estimate_utm_crs()).area.median()
+    resolution = min(range(16), key=lambda r: abs(np.log(h3.average_hexagon_area(r, "m^2") / area)))
+    # stratified by group only: counts of regions per block need not vary
+    points = gpd.GeoDataFrame(
+        {"block": connected_parts(regions_gdf) if groups is None else np.asarray(groups)},
+        geometry=regions_gdf.representative_point(),
+        crs=regions_gdf.crs,
+        index=regions_gdf.index,
+    )
+    for parent in (resolution - 3, resolution - 2):
+        if parent < 0:
+            continue
+        _, validation = train_test_spatial_split(
+            points,
+            parent,
+            target_column="block",
+            categorical=True,
+            test_size=fraction,
+            random_state=seed,
+            verbose=False,
+        )
+        if validation is not None and 0 < len(validation) < len(points):
+            return regions_gdf.index.isin(validation.index)
+    return None
+
+
+def resolve_lr_schedule(lr_schedule: LrSchedule, has_validation: bool) -> LrSchedule:
+    """The schedule to train with: "adaptive" needs validation regions, else "cosine"."""
+    if lr_schedule not in ("adaptive", "cosine", "constant"):
+        raise ValueError(
+            f"lr_schedule must be 'adaptive', 'cosine' or 'constant', got {lr_schedule}"
+        )
+    if lr_schedule == "adaptive" and not has_validation:
+        warnings.warn(
+            "Too few regions to hold out a spatial validation set for lr_schedule='adaptive';"
+            " training with lr_schedule='cosine' instead.",
+            stacklevel=3,
+        )
+        return "cosine"
+    return lr_schedule
+
+
+def adaptive_lr_callback(monitor: str, patience: int = 2, floor_fraction: float = 0.01) -> Any:
+    """
+    Halve the learning rate when the validation loss stops improving, stop training at the floor.
+
+    After `patience` validations without a new best the rate halves (ReduceLROnPlateau); once it
+    reaches `floor_fraction` x the initial rate and the loss still does not improve for `patience`
+    validations, training stops. The data decide the length; max_epochs is only an upper bound.
+    """
+    import pytorch_lightning as pl
+    import torch
+
+    class AdaptiveLearningRate(pl.Callback):  # type: ignore[misc]
+        def __init__(self) -> None:
+            self.scheduler: Any = None
+            self.flat = 0  # validations at the floor without a new best
+
+        def on_validation_epoch_end(self, trainer: Any, module: Any) -> None:
+            if trainer.sanity_checking or monitor not in trainer.callback_metrics:
+                return
+            optimizer = trainer.optimizers[0]
+            if self.scheduler is None:
+                self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+                    optimizer,
+                    factor=0.5,
+                    patience=patience,
+                    threshold=1e-3,
+                    min_lr=floor_fraction * optimizer.param_groups[0]["lr"],
+                )
+            at_floor = optimizer.param_groups[0]["lr"] <= self.scheduler.min_lrs[0] * (1 + 1e-6)
+            best = self.scheduler.best
+            self.scheduler.step(float(trainer.callback_metrics[monitor]))
+            # ReduceLROnPlateau resets its own counter at the floor, so count here
+            self.flat = self.flat + 1 if at_floor and self.scheduler.best == best else 0
+            if self.flat > patience:
+                trainer.should_stop = True
+
+    return AdaptiveLearningRate()
 
 
 class Embedder(abc.ABC):
