@@ -50,6 +50,8 @@ def test_dataset() -> None:
 
     with pytest.raises(ValueError, match="positives of each"):
         Loc2VecDataset(tiles, positives[:2])
+    with pytest.raises(ValueError, match="needs 5 positives or more"):
+        Loc2VecDataset(tiles, [list(own)[:4] for own in positives])
 
 
 def test_dataset_of_anchors() -> None:
@@ -114,3 +116,8 @@ def test_group_batch_sampler() -> None:
     # With weights, locations of weight 0 are never drawn.
     weighted = GroupBatchSampler([7, 3, 1], batch_size=3, weights=[1] * 6 + [0] + [1] * 4)
     assert all(6 not in b for _ in range(20) for b in weighted)
+    # Weighted draws repeat locations: a batch keeps each once, or it would be its own negative.
+    skewed = GroupBatchSampler([4, 3], batch_size=4, weights=[100, 1, 1, 1, 0, 0, 0])
+    batches = [b for _ in range(50) for b in skewed]
+    assert batches and all(len(b) == len(set(b)) and set(b) <= {0, 1, 2, 3} for b in batches)
+    assert len(skewed) == 1  # the group of zero weights makes no batch

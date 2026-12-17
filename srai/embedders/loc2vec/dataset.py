@@ -53,6 +53,10 @@ class Loc2VecDataset(Dataset["torch.Tensor"]):  # type: ignore
                 each location, as in the `positives` column. Defaults to None: items are anchors.
             positives_per_item (int, optional): Number of positives drawn of a location, without
                 replacement. Loc2Vec draws 5 of 20. Defaults to 5.
+
+        Raises:
+            ValueError: If there are positives of another number of locations, or fewer than
+                positives_per_item of a location.
         """
         import_optional_dependencies(dependency_group="torch", modules=["torch"])
         self._tiles = tiles
@@ -62,6 +66,11 @@ class Loc2VecDataset(Dataset["torch.Tensor"]):  # type: ignore
             raise ValueError(
                 f"There must be positives of each of {len(tiles)} locations,"
                 f" not of {len(positives)}."
+            )
+        if positives is not None and any(len(own) < positives_per_item for own in positives):
+            raise ValueError(
+                f"Every location needs {positives_per_item} positives or more: draw more of them"
+                " (positives_per_location) or fewer into a batch (positives_per_batch)."
             )
 
     def __len__(self) -> int:
@@ -105,8 +114,9 @@ class GroupBatchSampler:
     Negatives of a location are the other locations of its batch: in batches of one city, they are
     of its city. Groups are consecutive ranges of locations, as datasets of a `ConcatDataset`.
     Every epoch, the locations of each group are shuffled, or drawn in proportion to weights with
-    replacement, and cut into batches; batches of all groups come in random order. A batch of one
-    location is left out, as it has no negative.
+    replacement, and cut into batches; batches of all groups come in random order. A location
+    drawn twice into a batch is kept once there, as it would be its own negative. A batch of one
+    location is left out, as it has no negative, and so is a group of weights that are all zero.
     """
 
     def __init__(
@@ -138,16 +148,19 @@ class GroupBatchSampler:
         import torch
 
         batches = []
-        start = 0
-        for size in self._group_sizes:
+        for start, size in zip(self._starts(), self._sizes()):
+            if size == 0:
+                continue
             if self._weights is None:
                 order = torch.randperm(size)
             else:
                 weights = torch.tensor(self._weights[start : start + size], dtype=torch.double)
                 order = torch.multinomial(weights, size, replacement=True)
             indices = (order + start).tolist()
-            batches += [indices[i : i + self._batch_size] for i in range(0, size, self._batch_size)]
-            start += size
+            batches += [
+                list(dict.fromkeys(indices[i : i + self._batch_size]))
+                for i in range(0, size, self._batch_size)
+            ]
         batches = [batch for batch in batches if len(batch) > 1]
         for i in torch.randperm(len(batches)).tolist():
             yield batches[i]
@@ -160,5 +173,17 @@ class GroupBatchSampler:
             int: Number of batches.
         """
         return sum(
-            size // self._batch_size + (size % self._batch_size > 1) for size in self._group_sizes
+            size // self._batch_size + (size % self._batch_size > 1) for size in self._sizes()
         )
+
+    def _starts(self) -> list[int]:
+        return [sum(self._group_sizes[:i]) for i in range(len(self._group_sizes))]
+
+    def _sizes(self) -> list[int]:
+        """Group sizes, 0 for a group whose weights are all zero: no location of it is drawn."""
+        if self._weights is None:
+            return self._group_sizes
+        return [
+            size if any(self._weights[start : start + size]) else 0
+            for start, size in zip(self._starts(), self._group_sizes)
+        ]
