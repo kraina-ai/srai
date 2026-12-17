@@ -1,9 +1,11 @@
 """CountEmbedder tests."""
 
 from contextlib import nullcontext as does_not_raise
-from typing import TYPE_CHECKING, Any, Union, cast
+from pathlib import Path
+from typing import Any, Union, cast
 from unittest import TestCase
 
+import geopandas as gpd
 import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
@@ -11,9 +13,6 @@ from pandas.testing import assert_frame_equal
 from srai.constants import REGIONS_INDEX
 from srai.embedders import CountEmbedder
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
-
-if TYPE_CHECKING:  # pragma: no cover
-    import geopandas as gpd
 
 ut = TestCase()
 
@@ -471,3 +470,15 @@ def test_osm_tags_filter_parsing(
         ut.assertCountEqual(
             cast("pd.Series", embedder.expected_output_features), expected_output_features
         )
+
+
+def test_output_follows_regions_order() -> None:
+    """Test that the output rows follow the order of the regions_gdf."""
+    files = Path(__file__).parent / "hex2vec" / "test_files"
+    regions_gdf = gpd.read_parquet(files / "wro_9_regions.parquet").sample(frac=1, random_state=0)
+    features_gdf = gpd.read_parquet(files / "wro_9_features.parquet")
+    joint_gdf = pd.read_parquet(files / "wro_9_joint.parquet")
+
+    result_df = CountEmbedder().transform(regions_gdf, features_gdf, joint_gdf)
+
+    pd.testing.assert_index_equal(result_df.index, regions_gdf.index)

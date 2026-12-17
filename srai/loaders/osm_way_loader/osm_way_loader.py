@@ -16,6 +16,7 @@ from functional import seq
 from tqdm.auto import tqdm
 
 from srai._optional import import_optional_dependencies
+from srai._osmnx import retry_osmnx_request
 from srai.constants import FEATURES_INDEX, FORCE_TERMINAL, GEOMETRY_COLUMN, WGS84_CRS
 from srai.exceptions import LoadedDataIsEmptyException
 from srai.loaders import Loader
@@ -208,8 +209,14 @@ class OSMWayLoader(Loader):
 
             response_error = EmptyOverpassResponse
 
+        from osmnx import _errors
+
+        # Error responses are subclasses of ValueError, not available in osmnx < 1.6.0
+        status_code_error = getattr(_errors, "ResponseStatusCodeError", ())
         try:
-            return self._graph_from_polygon(polygon)
+            return retry_osmnx_request(lambda: self._graph_from_polygon(polygon))
+        except status_code_error:
+            raise
         except (response_error, ValueError):
             return gpd.GeoDataFrame(), gpd.GeoDataFrame()
 

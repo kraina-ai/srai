@@ -177,7 +177,7 @@ from srai.regionalizers import geocode_to_region_gdf
 
 area = geocode_to_region_gdf("Vienna, Austria")
 gtfs_file = Path("vienna_gtfs.zip")
-download_file("https://transitfeeds.com/p/stadt-wien/888/latest/download", gtfs_file.as_posix())
+download_file("https://files.mobilitydatabase.org/mdb-648/latest.zip", gtfs_file.as_posix())
 loader = GTFSLoader()
 
 features = loader.load(gtfs_file)
