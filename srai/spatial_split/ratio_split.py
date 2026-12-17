@@ -31,6 +31,8 @@ def spatial_split(
     categorical: bool = False,
     random_state: Optional[int] = None,
     verbose: bool = True,
+    keep_clusters: bool = True,
+    cluster_distance: Optional[float] = None,
     return_points: Literal[False] = False,
 ) -> list[npt.NDArray[np.intp]]: ...
 
@@ -47,6 +49,8 @@ def spatial_split(
     categorical: bool = False,
     random_state: Optional[int] = None,
     verbose: bool = True,
+    keep_clusters: bool = True,
+    cluster_distance: Optional[float] = None,
     return_points: Literal[True],
 ) -> list[gpd.GeoDataFrame]: ...
 
@@ -62,6 +66,8 @@ def spatial_split(
     categorical: bool = False,
     random_state: Optional[int] = None,
     verbose: bool = True,
+    keep_clusters: bool = True,
+    cluster_distance: Optional[float] = None,
     return_points: bool = False,
 ) -> Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]:
     """
@@ -89,6 +95,17 @@ def spatial_split(
             Target must be specified in this case. Defaults to False.
         random_state (Optional[int], optional): Random state for reproducibility. Defaults to None.
         verbose (bool, optional): Print the progress and report output. Defaults to True.
+        keep_clusters (bool, optional): Keep clusters of close points in a single split. Borders
+            of the regions can cut a cluster of points (for example, flats in one building), so its
+            parts can end up in different splits and test points get very close train points. With
+            this option, points closer than a distance form a cluster, and the whole cluster is
+            moved to the region with most of its points. The distance is selected automatically
+            from the distances between the points, so that no cluster is larger than the largest
+            region or 10% of the smallest split. Defaults to True.
+        cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
+            the automatic one, in meters (or in the units of the projected CRS of the points).
+            Points from different splits are always further apart. Keeps clusters together even if
+            `keep_clusters` is False. Defaults to None.
         return_points (bool, optional): Return the points in each split instead of their positions.
             Defaults to False.
 
@@ -129,7 +146,15 @@ def spatial_split(
     points = to_geopandas(points)
 
     splits, _ = split_groups(
-        groups=get_groups(parse_points(points.geometry), regions, h3_resolution),
+        groups=get_groups(
+            parse_points(points.geometry),
+            regions,
+            h3_resolution,
+            keep_clusters=keep_clusters,
+            cluster_distance=cluster_distance,
+            smallest_ratio=min(ratios),
+            verbose=verbose,
+        ),
         target=parse_target(points, target, categorical),
         ratios={f"split_{i}": ratio for i, ratio in enumerate(ratios)},
         n_bins=n_bins,

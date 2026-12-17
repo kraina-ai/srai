@@ -32,6 +32,8 @@ def train_test_spatial_split(
     verbose: bool = True,
     *,
     h3_resolution: Optional[int] = None,
+    keep_clusters: bool = True,
+    cluster_distance: Optional[float] = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
     """
     Split points into train and test datasets, without sharing regions between them.
@@ -63,6 +65,17 @@ def train_test_spatial_split(
         verbose (bool, optional): Print the progress and report output. Defaults to True.
         h3_resolution (Optional[int], optional): H3 resolution used to group the points, the same
             as passing it as `regions`. Use either `regions` or `h3_resolution`. Defaults to None.
+        keep_clusters (bool, optional): Keep clusters of close points in a single split. Borders
+            of the regions can cut a cluster of points (for example, flats in one building), so its
+            parts can end up in different splits and test points get very close train points. With
+            this option, points closer than a distance form a cluster, and the whole cluster is
+            moved to the region with most of its points. The distance is selected automatically
+            from the distances between the points, so that no cluster is larger than the largest
+            region or 10% of the smallest split. Defaults to True.
+        cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
+            the automatic one, in meters (or in the units of the projected CRS of the points).
+            Points from different splits are always further apart. Keeps clusters together even if
+            `keep_clusters` is False. Defaults to None.
 
     Returns:
         tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]: Train and test GeoDataFrames (or GeoSeries, if
@@ -96,7 +109,15 @@ def train_test_spatial_split(
         target_column = None
 
     positions, _ = split_groups(
-        groups=get_groups(points, regions, h3_resolution),
+        groups=get_groups(
+            points,
+            regions,
+            h3_resolution,
+            keep_clusters=keep_clusters,
+            cluster_distance=cluster_distance,
+            smallest_ratio=min(test_size, 1 - test_size),
+            verbose=verbose,
+        ),
         target=parse_target(input_gdf, target_column, categorical),
         ratios={"train": 1 - test_size, "test": test_size},
         n_bins=n_bins,

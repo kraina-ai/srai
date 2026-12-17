@@ -1,5 +1,6 @@
 """Parsing of the points, target and regions to the positional values."""
 
+import warnings
 from collections.abc import Iterable, Sequence
 from typing import Any, Optional, Union
 
@@ -20,6 +21,14 @@ RegionsInput = Union[int, gpd.GeoSeries, gpd.GeoDataFrame]
 
 # Neighbouring geometries can overlap a bit because of the limited precision of the coordinates
 MAX_OVERLAP = 1e-6
+# Automatic cluster distance: twice the quantile of the distances to the nearest neighbour.
+# The quantile is lowered until no cluster is larger than the largest region or than the share
+# of the smallest split, so that the clusters don't change the sizes of the splits much.
+CLUSTER_DISTANCE_MULTIPLIER = 2
+CLUSTER_DISTANCE_QUANTILES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
+MAX_CLUSTER_SHARE_OF_SPLIT = 0.1
+# Number of points used to estimate the distances to the nearest neighbour
+NEAREST_NEIGHBOUR_SAMPLE = 100_000
 
 
 def to_geopandas(points: PointsInput) -> Union[gpd.GeoDataFrame, gpd.GeoSeries]:
@@ -128,7 +137,14 @@ def parse_target(
 
 
 def get_groups(
-    points: gpd.GeoSeries, regions: Optional[RegionsInput], h3_resolution: Optional[int]
+    points: gpd.GeoSeries,
+    regions: Optional[RegionsInput],
+    h3_resolution: Optional[int],
+    *,
+    keep_clusters: bool,
+    cluster_distance: Optional[float],
+    smallest_ratio: float,
+    verbose: bool,
 ) -> npt.NDArray[Any]:
     """
     Get a label of the region for each point.
@@ -137,13 +153,36 @@ def get_groups(
         points (gpd.GeoSeries): Parsed points.
         regions (Optional[RegionsInput]): H3 resolution or geometries used to group points.
         h3_resolution (Optional[int]): H3 resolution used to group points.
+        keep_clusters (bool): Move clusters of close points to the region with most of their points.
+        cluster_distance (Optional[float]): Maximal distance in meters between points of a cluster.
+            If None, it is selected automatically. If set, clusters are kept together even if
+            keep_clusters is False.
+        smallest_ratio (float): Expected ratio of the smallest split, limits the size of clusters.
+        verbose (bool): Print the selected distance and the number of moved points.
 
     Returns:
         npt.NDArray[Any]: H3 cells or positions of the geometries.
     """
     if (regions is None) == (h3_resolution is None):
         raise ValueError("Exactly one of regions and h3_resolution must be provided.")
+    if cluster_distance is not None and not cluster_distance > 0:
+        raise ValueError(f"cluster_distance must be greater than 0, not {cluster_distance!r}.")
 
+    groups = _get_regions(points, regions, h3_resolution)
+    if keep_clusters or cluster_distance is not None:
+        max_cluster_size = max(
+            pd.Series(groups).value_counts().iloc[0],
+            MAX_CLUSTER_SHARE_OF_SPLIT * smallest_ratio * len(groups),
+        )
+        groups = _keep_clusters_together(
+            points, groups, cluster_distance, max_cluster_size, verbose
+        )
+    return groups
+
+
+def _get_regions(
+    points: gpd.GeoSeries, regions: Optional[RegionsInput], h3_resolution: Optional[int]
+) -> npt.NDArray[Any]:
     if isinstance(regions, (gpd.GeoSeries, gpd.GeoDataFrame)):
         geometries = _ensure_crs(regions.geometry)
         _check_overlaps(geometries)
@@ -160,6 +199,102 @@ def get_groups(
             f" (integer from 0 to 15) in regions or h3_resolution, not {resolution!r}."
         )
     return _get_h3_cells(points, int(resolution))
+
+
+def _keep_clusters_together(
+    points: gpd.GeoSeries,
+    groups: npt.NDArray[Any],
+    distance: Optional[float],
+    max_cluster_size: float,
+    verbose: bool,
+) -> npt.NDArray[Any]:
+    """
+    Move each cluster of close points to the region with most of its points.
+
+    Points closer than the distance are in the same cluster (single linkage), so after the move
+    points from different regions are always further apart than the distance.
+    """
+    if points.crs.is_geographic:
+        points = points.to_crs(points.estimate_utm_crs())
+    coordinates, inverse = np.unique(
+        shapely.get_coordinates(points.to_numpy()), axis=0, return_inverse=True
+    )
+    inverse = inverse.reshape(-1)  # numpy 2 keeps the dimensions of the input
+    if len(coordinates) < 2:
+        return groups
+
+    unique_points = shapely.points(coordinates)
+    tree = STRtree(unique_points)
+    if distance is None:
+        sample = unique_points[:: max(1, len(unique_points) // NEAREST_NEIGHBOUR_SAMPLE)]
+        _, nearest = tree.query_nearest(
+            sample, exclusive=True, return_distance=True, all_matches=False
+        )
+        distances = np.unique(
+            CLUSTER_DISTANCE_MULTIPLIER * np.quantile(nearest, CLUSTER_DISTANCE_QUANTILES)
+        )[::-1]
+    else:
+        distances = np.array([distance])
+
+    left, right = tree.query(unique_points, predicate="dwithin", distance=distances[0])
+    pairs = left < right
+    left, right = left[pairs], right[pairs]
+    pair_distances = np.hypot(*(coordinates[left] - coordinates[right]).T)
+
+    for selected_distance in distances:
+        close = pair_distances <= selected_distance
+        clusters = _get_connected_components(len(coordinates), left[close], right[close])[inverse]
+        largest_cluster = np.bincount(clusters).max()
+        if largest_cluster <= max_cluster_size:
+            break
+        if distance is not None:
+            warnings.warn(
+                f"The largest cluster of points closer than {distance} m has {largest_cluster}"
+                f" points, more than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
+                " smallest split. Splits can be far from the expected ratios."
+                " Use a smaller cluster_distance.",
+                stacklevel=4,
+            )
+            break
+    else:
+        if verbose:
+            print(
+                "Clusters not kept together: at every tried distance, the largest cluster is"
+                f" larger than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
+                " smallest split.\n"
+            )
+        return groups
+
+    # The most common region in each cluster, the first one in case of a tie
+    counts = pd.DataFrame({"cluster": clusters, "group": groups}).value_counts(sort=False)
+    majority = counts.sort_values(ascending=False, kind="stable").reset_index()
+    majority = majority.drop_duplicates("cluster").set_index("cluster")["group"]
+    new_groups = majority.reindex(clusters).to_numpy()
+
+    if verbose:
+        moved = int((new_groups != groups).sum())
+        print(
+            f"Clusters of points closer than {selected_distance:.1f} m kept together:"
+            f" {moved} points ({moved / len(groups):.1%}) moved to another region.\n"
+        )
+    return new_groups
+
+
+def _get_connected_components(
+    size: int, left: npt.NDArray[np.intp], right: npt.NDArray[np.intp]
+) -> npt.NDArray[np.intp]:
+    """Label connected components of an undirected graph with the lowest node in each of them."""
+    parents = np.arange(size)
+    while len(left):
+        # Each node points to the root of its tree, roots are the lowest nodes in their trees
+        left_roots, right_roots = parents[left], parents[right]
+        lower, higher = np.minimum(left_roots, right_roots), np.maximum(left_roots, right_roots)
+        separate = lower != higher
+        np.minimum.at(parents, higher[separate], lower[separate])
+        while not np.array_equal(grandparents := parents[parents], parents):
+            parents = grandparents
+        left, right = left[separate], right[separate]
+    return parents
 
 
 def _get_h3_cells(points: gpd.GeoSeries, resolution: int) -> npt.NDArray[Any]:

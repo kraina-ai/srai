@@ -72,7 +72,8 @@ def assert_disjoint_groups(splits: list[np.ndarray], groups: np.ndarray) -> None
 
 def get_folds_or_splits(function_name: str, points: Any, **params: Any) -> list[np.ndarray]:
     """Get 4 equal splits from the selected function."""
-    params = {"random_state": 0, "verbose": False} | params
+    # Regions are checked directly, clusters are tested separately
+    params = {"random_state": 0, "verbose": False, "keep_clusters": False} | params
     if "regions" not in params:
         params["h3_resolution"] = 7
     if function_name == "spatial_split":
@@ -90,7 +91,15 @@ def get_summary(
 ) -> tuple[list[np.ndarray], pd.DataFrame]:
     """Get splits by H3 cells and the summary per bucket from the engine."""
     splits, summary = split_groups(
-        groups=get_groups(parse_points(points.geometry), None, H3_RESOLUTION),
+        groups=get_groups(
+            parse_points(points.geometry),
+            None,
+            H3_RESOLUTION,
+            keep_clusters=False,
+            cluster_distance=None,
+            smallest_ratio=min(ratios),
+            verbose=False,
+        ),
         target=parse_target(points, target, categorical),
         ratios={f"split_{i}": ratio for i, ratio in enumerate(ratios)},
         n_bins=n_bins,
@@ -216,7 +225,9 @@ def test_spatial_split(
         "series": points["target"].set_axis(points.index[::-1]),
     }[target_type]
 
-    params: dict[str, Any] = dict(h3_resolution=H3_RESOLUTION, random_state=42, verbose=False)
+    params: dict[str, Any] = dict(
+        h3_resolution=H3_RESOLUTION, random_state=42, verbose=False, keep_clusters=False
+    )
     splits = spatial_split(points_input, ratios, target=target, **params)
 
     assert len(splits) == len(ratios)
@@ -349,19 +360,36 @@ def test_custom_regions(
         regions = gpd.GeoDataFrame({"name": "x"}, index=regions.index, geometry=regions)
 
     splits = spatial_split(
-        points, [0.5, 0.3, 0.2], regions=regions, target="target", random_state=0, verbose=False
+        points,
+        [0.5, 0.3, 0.2],
+        regions=regions,
+        target="target",
+        random_state=0,
+        verbose=False,
+        keep_clusters=False,
     )
 
     assert_partition(splits, len(points))
     assert_disjoint_groups(splits, groups)
 
     expected = spatial_split(
-        points, [0.5, 0.3, 0.2], regions=grid, target="target", random_state=0, verbose=False
+        points,
+        [0.5, 0.3, 0.2],
+        regions=grid,
+        target="target",
+        random_state=0,
+        verbose=False,
+        keep_clusters=False,
     )
     assert are_equal(splits, expected)
 
     train, test = train_test_spatial_split(
-        points, regions=regions, target_column="target", random_state=0, verbose=False
+        points,
+        regions=regions,
+        target_column="target",
+        random_state=0,
+        verbose=False,
+        keep_clusters=False,
     )
     assert_disjoint_groups([train.index.to_numpy(), test.index.to_numpy()], groups)
 
@@ -484,6 +512,7 @@ def test_kfold(
         categorical=target == "target_cat",
         random_state=0,
         verbose=False,
+        keep_clusters=False,
     )
 
     assert len(folds) == n_splits
@@ -891,3 +920,71 @@ def test_verbose_report(points: gpd.GeoDataFrame, capsys: pytest.CaptureFixture[
 
     spatial_kfold(points, 3, h3_resolution=6)
     assert "Summary of the split" in capsys.readouterr().out
+
+
+# Clusters of close points
+
+
+def get_cluster_on_border() -> tuple[gpd.GeoSeries, gpd.GeoSeries, np.ndarray]:
+    """Get 4 square regions and points: a cluster cut by a border and one cluster per region."""
+    regions = gpd.GeoSeries(
+        [box(x, y, x + 1000, y + 1000) for x in (-1000, 0) for y in (-1000, 0)], crs=3857
+    )
+    rng = np.random.default_rng(0)
+    on_border = np.column_stack([rng.uniform(-10, 4, 20), rng.uniform(100, 110, 20)])
+    inside = np.concatenate(
+        [rng.normal(center, 5, (30, 2)) for center in [(-500, -500), (500, -500), (500, 500)]]
+    )
+    xy = np.concatenate([on_border, inside])
+    points = gpd.GeoSeries(gpd.points_from_xy(xy[:, 0], xy[:, 1]), crs=3857)
+    return points, regions, np.arange(len(xy)) < len(on_border)
+
+
+@pytest.mark.parametrize("keep_clusters", [True, False])  # type: ignore
+def test_keep_clusters(keep_clusters: bool) -> None:
+    """Test if a cluster cut by a border of the regions is kept in a single fold."""
+    points, regions, on_border = get_cluster_on_border()
+    folds = spatial_kfold(
+        points, 4, regions, keep_clusters=keep_clusters, random_state=0, verbose=False
+    )
+
+    folds_with_cluster = sum(
+        bool(np.isin(test, np.flatnonzero(on_border)).any()) for _, test in folds
+    )
+    assert folds_with_cluster == (1 if keep_clusters else 2)
+
+
+def test_cluster_distance(points: gpd.GeoDataFrame) -> None:
+    """Test if points from different splits are further apart than the cluster distance."""
+    for distance in (50, 100):
+        train, test = spatial_split(
+            points, [0.8, 0.2], 7, cluster_distance=distance, random_state=0, verbose=False
+        )
+        metric = points.geometry.to_crs(points.estimate_utm_crs())
+        assert metric.iloc[test].union_all().distance(metric.iloc[train].union_all()) > distance
+        assert len(test) / len(points) == pytest.approx(0.2, abs=0.02)
+
+
+def test_chained_clusters_warning(points: gpd.GeoDataFrame) -> None:
+    """Test if too large cluster distance raises a warning and the automatic one doesn't."""
+    with pytest.warns(UserWarning, match="The largest cluster"):
+        train_test_spatial_split(points, 7, cluster_distance=1000, verbose=False)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        train_test_spatial_split(points, 7, verbose=False)
+
+
+@pytest.mark.parametrize("distance", [0, -1, float("nan")])  # type: ignore
+def test_wrong_cluster_distance(points: gpd.GeoDataFrame, distance: float) -> None:
+    """Test if cluster distance must be positive."""
+    with pytest.raises(ValueError, match="cluster_distance must be greater than 0"):
+        spatial_split(points, [0.8, 0.2], 7, cluster_distance=distance, verbose=False)
+
+
+def test_cluster_distance_report(
+    points: gpd.GeoDataFrame, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test if the selected distance is reported."""
+    spatial_kfold(points, 3, h3_resolution=7)
+    assert "kept together" in capsys.readouterr().out
