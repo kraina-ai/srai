@@ -147,6 +147,7 @@ def generate_test_case_batches(
         embedding_size=EMBEDDING_SIZE,
         convolutional_layers=num_layers,
         convolutional_layer_size=convolutional_layer_size,
+        grid_augmentation=False,  # the stored losses are of the batches as they are
     )
 
     counts_df, dataloader, _ = embedder._prepare_dataset(

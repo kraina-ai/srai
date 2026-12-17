@@ -411,6 +411,32 @@ class GeoVeXZIP(nn.Module):  # type: ignore
         return clamped_pi, lambda_
 
 
+def grid_symmetries(radius: int) -> list[list[int]]:
+    """
+    Flat gather indices of the 12 symmetries of the hexagonal grid in a GeoVeX input.
+
+    6 rotations by 60 degrees, each also mirrored. HexagonalDataset puts the cell at local ij
+    (i, j) at row radius + i, column radius - j; a rotation maps (i, j) to (i - j, i), the mirror
+    to (j, i). Positions outside the hexagon read the last position, which is always padding.
+    """
+    size = 2 * radius + 2
+    padding = size * size - 1
+    tables = []
+    for mirrored in (False, True):
+        for turns in range(6):
+            source = [padding] * (size * size)
+            for i in range(-radius, radius + 1):
+                for j in range(-radius, radius + 1):
+                    if max(abs(i), abs(j), abs(i - j)) > radius:
+                        continue
+                    a, b = (j, i) if mirrored else (i, j)
+                    for _ in range(turns):
+                        a, b = a - b, a
+                    source[(radius + a) * size + (radius - b)] = (radius + i) * size + (radius - j)
+            tables.append(source)
+    return tables
+
+
 def too_few_features_message(num_features: int, conv_layer_size: int) -> str:
     """Error for inputs with fewer features than channels in the first convolution."""
     suggestion = 2 ** int(math.log2(num_features)) if num_features > 0 else 1
@@ -439,6 +465,7 @@ class GeoVexModel(Model):
         emb_size: int = 32,
         learning_rate: float = 1e-4,
         conv_layer_size: int = 256,
+        grid_augmentation: bool = True,
     ):
         """
         Initialize the GeoVeX model.
@@ -451,6 +478,11 @@ class GeoVexModel(Model):
             learning_rate (float, optional): The learning rate. Defaults to 1e-4, as in
                 GeoVexEmbedder.
             conv_layer_size (int, optional): The size of the initial convolutional layer.
+            grid_augmentation (bool, optional): Show each training input under a random symmetry
+                of the hexagonal grid (one of 6 rotations, mirrored or not). Not in the paper; the
+                directions on the grid carry no meaning, and without it the validation loss
+                starts rising early in training. Validation and embeddings use the inputs as they
+                are. Defaults to True.
         """
         if k_dim < conv_layer_size:
             raise ValueError(too_few_features_message(k_dim, conv_layer_size))
@@ -475,9 +507,14 @@ class GeoVexModel(Model):
         self.emb_size = emb_size
         self.conv_layer_size = conv_layer_size
         self.conv_layers = conv_layers
+        self.grid_augmentation = grid_augmentation
 
         # input size is 2R + 2
         self.M = get_shape(self.R)
+        # not persistent: models saved before it load unchanged
+        self.register_buffer(
+            "_grid_symmetries", torch.tensor(grid_symmetries(self.R)), persistent=False
+        )
 
         # grid size after each stride-2 conv (kernel 3) and after each transposed conv back
         ll_padding = 0 if self.R < 5 else 1
@@ -563,7 +600,7 @@ class GeoVexModel(Model):
         res: tuple[torch.Tensor, torch.Tensor] = self.decoder(self.encoder(x))
         return res[0], res[1]
 
-    def training_step(self, batch: list["torch.Tensor"], batch_idx: int) -> "torch.Tensor":
+    def training_step(self, batch: "torch.Tensor", batch_idx: int) -> "torch.Tensor":
         # sourcery skip: class-extract-method
         """
         Perform a training step. This is called by PyTorch Lightning.
@@ -571,12 +608,18 @@ class GeoVexModel(Model):
         One training step consists of a forward pass, a loss calculation, and a backward pass.
 
         Args:
-            batch (List[torch.Tensor]): The batch of data.
+            batch (torch.Tensor): The batch of data.
             batch_idx (int): The index of the batch.
 
         Returns:
             torch.Tensor: The loss value.
         """
+        if self.grid_augmentation:
+            n, channels, height, width = batch.shape
+            pick = torch.randint(len(self._grid_symmetries), (n,), device=batch.device)
+            source = self._grid_symmetries[pick][:, None, :].expand(n, channels, -1)
+            batch = batch.reshape(n, channels, -1).gather(2, source)
+            batch = batch.reshape(n, channels, height, width)
         loss = self._loss.forward(*self.forward(batch), batch)
         self.log("train_loss", loss, on_step=True, on_epoch=True)
         return loss
@@ -586,7 +629,7 @@ class GeoVexModel(Model):
         Perform a validation step. This is called by PyTorch Lightning.
 
         Args:
-            batch (List[torch.Tensor]): The batch of data.
+            batch (torch.Tensor): The batch of data.
             batch_idx (int): The index of the batch.
 
         Returns:
@@ -619,4 +662,5 @@ class GeoVexModel(Model):
             "emb_size": self.emb_size,
             "learning_rate": self.lr,
             "conv_layer_size": self.conv_layer_size,
+            "grid_augmentation": self.grid_augmentation,
         }

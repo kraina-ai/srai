@@ -107,6 +107,7 @@ def test_model_tensors() -> None:
             embedding_size=EMBEDDING_SIZE,
             convolutional_layers=test_case["num_layers"],  # type: ignore
             convolutional_layer_size=test_case["convolutional_layer_size"],  # type: ignore
+            grid_augmentation=False,  # the stored losses are of the batches as they are
         )
 
         counts_df, dataloader, _ = embedder._prepare_dataset(
@@ -181,3 +182,59 @@ def test_zip_layer_gradients_match_on_mps() -> None:
         (pi.log().sum() + lambda_.sum()).backward()
         grads[device] = torch.cat([p.grad.flatten().cpu() for p in layer.parameters()])
     assert torch.allclose(grads["cpu"], grads["mps"], rtol=1e-3, atol=1e-3)
+
+
+def test_grid_symmetries_rotate_the_map() -> None:
+    """12 distinct permutations of the hexagon; one turn moves every cell by 60 degrees."""
+    import h3
+    import numpy as np
+
+    from srai.embedders.geovex.model import grid_symmetries
+    from srai.h3 import get_local_ij_index
+
+    radius = 3
+    size = 2 * radius + 2
+    tables = np.array(grid_symmetries(radius))
+    assert len({tuple(t) for t in tables}) == 12
+    hexagon = set(tables[0].tolist()) - {size * size - 1}
+    assert all(set(t.tolist()) - {size * size - 1} == hexagon for t in tables)
+    assert all(sorted(t[sorted(hexagon)]) == sorted(hexagon) for t in tables)
+
+    origin = "891e2040887ffff"
+    cells = np.full(size * size, None, dtype=object)
+    for cell in h3.grid_disk(origin, radius):
+        i, j = get_local_ij_index(origin, cell)
+        cells[(radius + i) * size + (radius - j)] = cell  # as HexagonalDataset places them
+    lat0, lng0 = h3.cell_to_latlng(origin)
+
+    def angle(cell: str) -> float:
+        lat, lng = h3.cell_to_latlng(cell)
+        return float(np.degrees(np.arctan2(lat - lat0, (lng - lng0) * np.cos(np.radians(lat0)))))
+
+    turned = cells[tables[1]]
+    for position in sorted(hexagon):
+        if cells[position] == origin:
+            continue
+        difference = (angle(cells[position]) - angle(turned[position])) % 360
+        assert min(abs(difference - 60), abs(difference - 300)) < 6
+
+
+def test_grid_augmentation_only_in_training(mocker: Any) -> None:
+    """Training inputs are permuted grids of the batch; validation sees the batch as it is."""
+    from srai.embedders.geovex.model import GeoVexModel
+
+    model = GeoVexModel(k_dim=4, radius=2, conv_layers=2, emb_size=4, conv_layer_size=4)
+    from srai.embedders.geovex.model import grid_symmetries
+
+    batch = torch.rand(8, 4, 6, 6)
+    batch[:, :, -1, -1] = 0
+    identity = torch.tensor(grid_symmetries(2)[0])
+    batch = batch.flatten(2)[:, :, identity].reshape(8, 4, 6, 6)  # zero outside the hexagon
+    loss = mocker.patch.object(model._loss, "forward", return_value=torch.tensor(0.0))
+    mocker.patch.object(model, "log")
+    model.training_step(batch, 0)
+    seen = loss.call_args.args[-1]
+    assert not torch.equal(seen, batch)
+    assert torch.equal(seen.flatten(2).sort(2).values, batch.flatten(2).sort(2).values)
+    model.validation_step(batch, 0)
+    assert torch.equal(loss.call_args.args[-1], batch)

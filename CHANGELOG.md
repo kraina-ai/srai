@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
+- `grid_augmentation` parameter of `GeoVexEmbedder` and `GeoVexModel` (on by default, not in the paper): each training neighbourhood is shown under a random symmetry of the hexagonal grid (6 rotations, mirrored or not), which stops the model from overfitting; old saved models load unchanged
 
 ### Changed
 

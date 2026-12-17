@@ -52,6 +52,7 @@ class GeoVexEmbedder(CountEmbedder):
         convolutional_layers: int = 3,
         embedding_size: int = 32,
         convolutional_layer_size: int = 256,
+        grid_augmentation: bool = True,
     ) -> None:
         """
         Initialize GeoVex Embedder.
@@ -76,6 +77,10 @@ class GeoVexEmbedder(CountEmbedder):
                 load features for the extended area.
             embedding_size (int, optional): Size of the embedding. Defaults to 32.
             convolutional_layer_size (int, optional): Size of the first convolutional layer.
+            grid_augmentation (bool, optional): Train on each neighbourhood under a random
+                symmetry of the hexagonal grid (one of 6 rotations, mirrored or not). Not in the
+                paper; the directions on the grid carry no meaning, and without it the model
+                overfits early in training. Defaults to True.
         """
         import_optional_dependencies(
             dependency_group="torch", modules=["torch", "pytorch_lightning"]
@@ -97,6 +102,7 @@ class GeoVexEmbedder(CountEmbedder):
         self._embedding_size = embedding_size
         self._convolutional_layers = convolutional_layers
         self._convolutional_layer_size = convolutional_layer_size
+        self._grid_augmentation = grid_augmentation
 
         self._batch_size = batch_size
 
@@ -252,6 +258,7 @@ class GeoVexEmbedder(CountEmbedder):
                 learning_rate=learning_rate,
                 conv_layer_size=self._convolutional_layer_size,
             )
+        self._model.grid_augmentation = self._grid_augmentation
 
     def _prepare_dataset(
         self,
@@ -353,6 +360,7 @@ class GeoVexEmbedder(CountEmbedder):
         # convolutional_layers: int = 3,
         # embedding_size: int = 32,
         # convolutional_layer_size: int = 256,
+        # grid_augmentation: bool = True,
         embedder_config = {
             "target_features": cast("pd.Series[str]", self.expected_output_features).to_json(
                 orient="records"
@@ -362,6 +370,7 @@ class GeoVexEmbedder(CountEmbedder):
             "convolutional_layers": self._convolutional_layers,
             "embedding_size": self._embedding_size,
             "convolutional_layer_size": self._convolutional_layer_size,
+            "grid_augmentation": self._grid_augmentation,
         }
         self._save(path, embedder_config)
 
