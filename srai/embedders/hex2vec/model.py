@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import Model
-from srai.embedders._base import cosine_lr_schedule
+from srai.embedders._base import LrSchedule, cosine_lr_schedule
 
 if TYPE_CHECKING:  # pragma: no cover
     import torch
@@ -31,7 +31,7 @@ class Hex2VecModel(Model):
         layer_sizes: list[int],
         learning_rate: float = 0.001,
         weight_decay: float = 0.1,
-        cosine_lr: bool = True,
+        lr_schedule: LrSchedule = "adaptive",
     ):
         """
         Initialize Hex2VecModel.
@@ -43,9 +43,10 @@ class Hex2VecModel(Model):
             learning_rate (float, optional): Learning rate. Defaults to 0.001.
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
                 which uses Adam: 0 reproduces it. Defaults to 0.1, see `Hex2VecEmbedder.fit`.
-            cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
-                step, to 1% of `learning_rate` at the end of training. Not in the paper (constant
-                rate). Defaults to True, see `Hex2VecEmbedder.fit`.
+            lr_schedule (str, optional): "cosine" lowers the learning rate step by step to 1% of
+                `learning_rate` at the end of training; "adaptive" (driven by a callback that
+                `Hex2VecEmbedder.fit` adds) and "constant" keep the optimizer's own rate. Not in
+                the paper (constant rate). Defaults to "adaptive", see `Hex2VecEmbedder.fit`.
 
         Raises:
             ValueError: If layer_sizes contains less than 2 elements.
@@ -59,7 +60,7 @@ class Hex2VecModel(Model):
         self.layer_sizes = layer_sizes
         self.learning_rate = learning_rate
         self.weight_decay = weight_decay
-        self.cosine_lr = cosine_lr
+        self.lr_schedule = lr_schedule
 
         if len(layer_sizes) < 2:
             raise ValueError("layer_sizes must contain at least 2 elements")
@@ -187,14 +188,14 @@ class Hex2VecModel(Model):
         return loss
 
     def configure_optimizers(self) -> Any:
-        """Configure the optimizer and, with `cosine_lr`, its per-step learning rate schedule."""
+        """Configure the optimizer and, with lr_schedule="cosine", its per-step rate schedule."""
         import torch
 
         # AdamW with weight_decay=0 is the paper's Adam
         optimizer = torch.optim.AdamW(
             self.parameters(), lr=self.learning_rate, weight_decay=self.weight_decay
         )
-        if not self.cosine_lr:
+        if self.lr_schedule != "cosine":
             return optimizer
         return {
             "optimizer": optimizer,

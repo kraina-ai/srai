@@ -19,6 +19,13 @@ from shapely.geometry.base import BaseGeometry
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import CountEmbedder, ModelT
+from srai.embedders._base import (
+    ADAPTIVE_MAX_EPOCHS,
+    LrSchedule,
+    adaptive_lr_callback,
+    resolve_lr_schedule,
+    spatial_validation_mask,
+)
 from srai.embedders.hex2vec.model import Hex2VecModel
 from srai.embedders.hex2vec.neighbour_dataset import NeighbourDataset
 from srai.exceptions import ModelNotFitException
@@ -140,7 +147,7 @@ class Hex2VecEmbedder(CountEmbedder):
         learning_rate: float = 0.001,
         trainer_kwargs: Optional[dict[str, Any]] = None,
         weight_decay: float = 0.1,
-        cosine_lr: bool = True,
+        lr_schedule: LrSchedule = "adaptive",
         negative_sample_areas: Optional[NegativeSampleAreas] = None,
     ) -> None:
         """
@@ -161,10 +168,16 @@ class Hex2VecEmbedder(CountEmbedder):
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
                 which uses Adam (weight_decay=0); it keeps long runs from overfitting.
                 Defaults to 0.1.
-            cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
-                step, to 1% of `learning_rate` at the end of training. Not in the paper, which
-                keeps it constant: then the embedding does not settle however long it runs.
-                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
+            lr_schedule (str, optional): How the learning rate changes; not in the paper, which
+                keeps it constant ("constant"): then the embedding does not settle however long
+                it runs. "adaptive" holds out 15% of the regions in spatial blocks for validation
+                (blocks of H3 cells three resolutions coarser than the regions; 15% of every
+                `negative_sample_areas` group), halves the rate
+                when the validation loss stops improving and stops training once the rate is at
+                1% of `learning_rate`; `max_epochs` (default 100) is only an upper bound. With
+                too few regions for a validation set it falls back to "cosine" with a warning.
+                "cosine" lowers the rate step by step to 1% at the end of training and needs a
+                finite `max_epochs` or `max_steps` (default 3). Defaults to "adaptive".
             negative_sample_areas (Optional[NegativeSampleAreas], optional): Areas (a GeoSeries,
                 GeoDataFrame or list of shapely geometries) to sample negatives within: a region
                 gets negatives only from regions of its own group, the first area it intersects
@@ -184,7 +197,6 @@ class Hex2VecEmbedder(CountEmbedder):
         import pytorch_lightning as pl
         from torch.utils.data import DataLoader
 
-        trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs)
         self._is_fitted = False  # a failed refit must not leave an untrained model usable
 
         counts_df = self._get_counts(regions_gdf, features_gdf, joint_gdf)
@@ -193,26 +205,64 @@ class Hex2VecEmbedder(CountEmbedder):
         if self.expected_output_features is None:
             self.expected_output_features = pd.Series(counts_df.columns)
 
-        num_features = len(self.expected_output_features)
-        self._model = Hex2VecModel(
-            layer_sizes=[num_features, *self._encoder_sizes],
-            learning_rate=learning_rate,
-            weight_decay=weight_decay,
-            cosine_lr=cosine_lr,
-        )
         # as in the paper: empty regions would all share one embedding and act as noisy pairs
         non_empty_counts_df = counts_df[counts_df.sum(axis=1) > 0]
         groups = None
         if negative_sample_areas is not None:
             groups = _negative_sample_groups(regions_gdf, negative_sample_areas)
             groups = groups.reindex(non_empty_counts_df.index).to_numpy()
-        dataset = NeighbourDataset(
-            non_empty_counts_df, neighbourhood, negative_sample_k_distance, groups
-        )
-        dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+        is_validation, validation = None, None
+        if lr_schedule == "adaptive":
+            is_validation = spatial_validation_mask(
+                regions_gdf.loc[non_empty_counts_df.index], groups=groups
+            )
+        if is_validation is not None:
+            # negatives from all validation regions: a block cut by an area's border can leave
+            # a group with no region far enough; the loss only has to show when training settles
+            try:
+                validation = NeighbourDataset(
+                    non_empty_counts_df[is_validation],
+                    neighbourhood,
+                    negative_sample_k_distance,
+                    fixed_negatives_seed=0,
+                )
+            except ValueError as error:  # a few validation regions all within k hops
+                if "no negative candidates" not in str(error):
+                    raise
+        lr_schedule = resolve_lr_schedule(lr_schedule, validation is not None)
+        trainer_kwargs = self._prepare_trainer_kwargs(trainer_kwargs, lr_schedule)
 
-        trainer = pl.Trainer(**trainer_kwargs)
-        trainer.fit(self._model, dataloader)
+        num_features = len(self.expected_output_features)
+        self._model = Hex2VecModel(
+            layer_sizes=[num_features, *self._encoder_sizes],
+            learning_rate=learning_rate,
+            weight_decay=weight_decay,
+            lr_schedule=lr_schedule,
+        )
+
+        def pairs(rows: np.ndarray) -> NeighbourDataset[T]:
+            return NeighbourDataset(
+                non_empty_counts_df[rows],
+                neighbourhood,
+                negative_sample_k_distance,
+                None if groups is None else groups[rows],
+            )
+
+        if validation is None or is_validation is None:
+            train_loader = DataLoader(
+                pairs(np.ones(len(non_empty_counts_df), dtype=bool)),
+                batch_size=batch_size,
+                shuffle=True,
+            )
+            pl.Trainer(**trainer_kwargs).fit(self._model, train_loader)
+        else:
+            train_loader = DataLoader(pairs(~is_validation), batch_size=batch_size, shuffle=True)
+            validation_loader = DataLoader(validation, batch_size=batch_size)
+            trainer_kwargs["callbacks"] = [
+                *trainer_kwargs.get("callbacks", []),
+                adaptive_lr_callback("val_loss_epoch"),
+            ]
+            pl.Trainer(**trainer_kwargs).fit(self._model, train_loader, validation_loader)
         self._is_fitted = True
 
     def fit_transform(
@@ -226,7 +276,7 @@ class Hex2VecEmbedder(CountEmbedder):
         learning_rate: float = 0.001,
         trainer_kwargs: Optional[dict[str, Any]] = None,
         weight_decay: float = 0.1,
-        cosine_lr: bool = True,
+        lr_schedule: LrSchedule = "adaptive",
         negative_sample_areas: Optional[NegativeSampleAreas] = None,
     ) -> pd.DataFrame:
         """
@@ -247,10 +297,16 @@ class Hex2VecEmbedder(CountEmbedder):
             weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
                 which uses Adam (weight_decay=0); it keeps long runs from overfitting.
                 Defaults to 0.1.
-            cosine_lr (bool, optional): Lower the learning rate along a cosine curve, step by
-                step, to 1% of `learning_rate` at the end of training. Not in the paper, which
-                keeps it constant: then the embedding does not settle however long it runs.
-                Needs a finite `max_epochs` or `max_steps`. Defaults to True.
+            lr_schedule (str, optional): How the learning rate changes; not in the paper, which
+                keeps it constant ("constant"): then the embedding does not settle however long
+                it runs. "adaptive" holds out 15% of the regions in spatial blocks for validation
+                (blocks of H3 cells three resolutions coarser than the regions; 15% of every
+                `negative_sample_areas` group), halves the rate
+                when the validation loss stops improving and stops training once the rate is at
+                1% of `learning_rate`; `max_epochs` (default 100) is only an upper bound. With
+                too few regions for a validation set it falls back to "cosine" with a warning.
+                "cosine" lowers the rate step by step to 1% at the end of training and needs a
+                finite `max_epochs` or `max_steps` (default 3). Defaults to "adaptive".
             negative_sample_areas (Optional[NegativeSampleAreas], optional): Areas (a GeoSeries,
                 GeoDataFrame or list of shapely geometries) to sample negatives within: a region
                 gets negatives only from regions of its own group, the first area it intersects
@@ -280,16 +336,18 @@ class Hex2VecEmbedder(CountEmbedder):
             learning_rate,
             trainer_kwargs,
             weight_decay,
-            cosine_lr,
+            lr_schedule,
             negative_sample_areas,
         )
         return self.transform(regions_gdf, features_gdf, joint_gdf)
 
-    def _prepare_trainer_kwargs(self, trainer_kwargs: Optional[dict[str, Any]]) -> dict[str, Any]:
-        if trainer_kwargs is None:
-            trainer_kwargs = {}
+    def _prepare_trainer_kwargs(
+        self, trainer_kwargs: Optional[dict[str, Any]], lr_schedule: LrSchedule
+    ) -> dict[str, Any]:
+        trainer_kwargs = dict(trainer_kwargs or {})
         if "max_epochs" not in trainer_kwargs:
-            trainer_kwargs["max_epochs"] = 3
+            # adaptive: an upper bound, training stops when the validation loss settles
+            trainer_kwargs["max_epochs"] = ADAPTIVE_MAX_EPOCHS if lr_schedule == "adaptive" else 3
         return trainer_kwargs
 
     def _get_counts(

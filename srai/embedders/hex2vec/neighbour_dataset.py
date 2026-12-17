@@ -63,6 +63,7 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
         neighbourhood: Neighbourhood[T],
         negative_sample_k_distance: int = 2,
         negative_groups: Optional[np.ndarray] = None,
+        fixed_negatives_seed: Optional[int] = None,
     ):
         """
         Initialize NeighbourDataset.
@@ -77,6 +78,9 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
             negative_groups (Optional[np.ndarray]): Group label of every row of data. Negatives
                 of an anchor are sampled only from rows of its group; positive pairs use all rows.
                 Defaults to None (one group).
+            fixed_negatives_seed (Optional[int]): Draw every pair's negative once, with this seed,
+                instead of anew at each access: a validation set then gives the same loss for the
+                same model. Defaults to None (a new negative at each access).
 
         Raises:
             ValueError: If negative_sample_k_distance < 2.
@@ -108,6 +112,13 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
         }
 
         self._build_lookup_tables(data, neighbourhood)
+        self._fixed_negatives: Optional[np.ndarray] = None
+        if fixed_negatives_seed is not None:
+            rng = np.random.default_rng(fixed_negatives_seed)
+            self._fixed_negatives = np.array(
+                [self._get_random_negative_df_loc(a, rng) for a in self._anchor_df_locs_lookup],
+                dtype=int,
+            )
 
     def _build_lookup_tables(self, data: pd.DataFrame, neighbourhood: Neighbourhood[T]) -> None:
         anchor_df_locs_lookup: list[int] = []
@@ -173,7 +184,11 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
         """
         anchor_df_loc = self._anchor_df_locs_lookup[data_row_index]
         positive_df_loc = self._positive_df_locs_lookup[data_row_index]
-        negative_df_loc = self._get_random_negative_df_loc(anchor_df_loc)
+        negative_df_loc = (
+            self._get_random_negative_df_loc(anchor_df_loc)
+            if self._fixed_negatives is None
+            else self._fixed_negatives[data_row_index]
+        )
 
         anchor_region = self._data[anchor_df_loc]
         positive_region = self._data[positive_df_loc]
@@ -181,12 +196,15 @@ class NeighbourDataset(Dataset[NeighbourDatasetItem], Generic[T]):  # type: igno
 
         return NeighbourDatasetItem(anchor_region, positive_region, negative_region)
 
-    def _get_random_negative_df_loc(self, input_df_loc: int) -> int:
+    def _get_random_negative_df_loc(
+        self, input_df_loc: int, rng: Optional[np.random.Generator] = None
+    ) -> int:
         excluded_df_locs = self._excluded_from_negatives[input_df_loc]
         candidates = self._group_rows[self._groups[input_df_loc]]
-        negative_candidate = int(candidates[np.random.randint(len(candidates))])  # noqa: NPY002
+        draw = np.random.randint if rng is None else rng.integers  # noqa: NPY002
+        negative_candidate = int(candidates[draw(len(candidates))])
         while negative_candidate in excluded_df_locs:
-            negative_candidate = int(candidates[np.random.randint(len(candidates))])  # noqa: NPY002
+            negative_candidate = int(candidates[draw(len(candidates))])
         return negative_candidate
 
     def _assert_negative_sample_k_distance_correct(self, negative_sample_k_distance: int) -> None:

@@ -193,10 +193,13 @@ def test_log1p_counts(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(  # type: ignore
     "kwargs,weight_decay,final_lr",
-    [({}, 0.1, 0.01 * 0.001), ({"weight_decay": 0.0, "cosine_lr": False}, 0.0, 0.001)],
+    [
+        ({"lr_schedule": "cosine"}, 0.1, 0.01 * 0.001),
+        ({"weight_decay": 0.0, "lr_schedule": "constant"}, 0.0, 0.001),
+    ],
 )
 def test_optimizer(kwargs: dict[str, Any], weight_decay: float, final_lr: float) -> None:
-    """AdamW 0.1 with the rate down to 1% by the end; weight_decay=0, cosine_lr=False = paper."""
+    """AdamW 0.1, cosine down to 1% by the end; weight_decay=0 and a constant rate = paper."""
     test_files_path = Path(__file__).parent / "test_files"
     name = PREDEFINED_TEST_CASES[0]["test_case_name"]
     regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
@@ -223,13 +226,14 @@ def test_cosine_lr_needs_finite_training() -> None:
     regions_gdf = gpd.read_parquet(test_files_path / f"{name}_regions.parquet")
     features_gdf = gpd.read_parquet(test_files_path / f"{name}_features.parquet")
     joint_gdf = gpd.read_parquet(test_files_path / f"{name}_joint.parquet")
-    with pytest.raises(ValueError, match="cosine_lr=False"):
+    with pytest.raises(ValueError, match="lr_schedule"):
         Hex2VecEmbedder(encoder_sizes=ENCODER_SIZES).fit(
             regions_gdf,
             features_gdf,
             joint_gdf,
             H3Neighbourhood(regions_gdf),
             trainer_kwargs=TRAINER_KWARGS | {"max_epochs": -1},
+            lr_schedule="cosine",
         )
 
 
@@ -270,6 +274,7 @@ def test_negatives_within_areas(mocker: Any) -> None:
             H3Neighbourhood(regions_gdf),
             trainer_kwargs={"max_epochs": 1},
             negative_sample_areas=areas,
+            lr_schedule="cosine",  # no validation split: all pairs in one dataset
         )
         datasets.append(fit.call_args.args[1].dataset)
     plain, split = datasets
@@ -333,8 +338,151 @@ def test_failed_refit_leaves_embedder_unfitted(failure: str, tmp_path: Path) -> 
             H3Neighbourhood(regions_gdf),
             trainer_kwargs=trainer_kwargs,
             negative_sample_areas=regions_gdf.geometry if failure == "dataset_with_areas" else None,
+            lr_schedule="cosine",
         )
     with pytest.raises(ModelNotFitException):
         embedder.transform(regions_gdf, features_gdf, joint_gdf)
     with pytest.raises(ModelNotFitException):
         embedder.save(tmp_path / "model")
+
+
+def _test_case_gdfs() -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    test_files_path = Path(__file__).parent / "test_files"
+    name = PREDEFINED_TEST_CASES[0]["test_case_name"]
+    return tuple(
+        gpd.read_parquet(test_files_path / f"{name}_{part}.parquet")
+        for part in ("regions", "features", "joint")
+    )
+
+
+def test_adaptive_holds_out_validation_blocks(mocker: Any) -> None:
+    """Adaptive: train and validation pairs come from disjoint regions, with the lr callback."""
+    regions_gdf, features_gdf, joint_gdf = _test_case_gdfs()
+    trainer_class = mocker.patch("pytorch_lightning.Trainer")
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    embedder.fit(regions_gdf, features_gdf, joint_gdf, H3Neighbourhood(regions_gdf))
+
+    _, train_loader, validation_loader = trainer_class.return_value.fit.call_args.args
+    train, validation = train_loader.dataset, validation_loader.dataset
+    train_regions = set(train._df_loc_to_region_index.values())
+    validation_regions = set(validation._df_loc_to_region_index.values())
+    assert train_regions and validation_regions
+    assert not train_regions & validation_regions
+    assert validation._fixed_negatives is not None
+    assert embedder._model.lr_schedule == "adaptive"  # type: ignore[union-attr]
+    trainer_kwargs = trainer_class.call_args.kwargs
+    assert trainer_kwargs["max_epochs"] == 100
+    assert [type(c).__name__ for c in trainer_kwargs["callbacks"]] == ["AdaptiveLearningRate"]
+
+
+def test_adaptive_stops_at_the_floor() -> None:
+    """Adaptive training lowers the rate to 1% and stops before the epoch limit."""
+    regions_gdf, features_gdf, joint_gdf = _test_case_gdfs()
+    seed_everything(42)
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    embedder.fit(
+        regions_gdf,
+        features_gdf,
+        joint_gdf,
+        H3Neighbourhood(regions_gdf),
+        learning_rate=0.01,
+        trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 500},
+    )
+    trainer = embedder._model.trainer  # type: ignore[union-attr]
+    assert trainer.current_epoch < 500
+    assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(0.01 * 0.01)
+
+
+def test_adaptive_falls_back_to_cosine_without_validation() -> None:
+    """Too few regions for a spatial validation set: a warning and the cosine schedule."""
+    import h3
+    from shapely.geometry import Point
+
+    from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+    from srai.h3 import h3_to_geoseries
+    from srai.joiners import IntersectionJoiner
+
+    cells = list(h3.grid_disk("891e2040807ffff", 3))
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=h3_to_geoseries(cells).to_numpy(),
+        index=pd.Index(cells, name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    features_gdf = gpd.GeoDataFrame(
+        {"amenity": "cafe"},
+        geometry=[Point(*h3.cell_to_latlng(cell)[::-1]) for cell in cells],
+        index=pd.Index(range(len(cells)), name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
+    embedder = Hex2VecEmbedder(encoder_sizes=[4])
+    with pytest.warns(UserWarning, match="lr_schedule='cosine'"):
+        embedder.fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            trainer_kwargs=TRAINER_KWARGS | {"max_epochs": 2},
+        )
+    assert embedder._model.lr_schedule == "cosine"  # type: ignore[union-attr]
+
+
+def test_unknown_lr_schedule() -> None:
+    """A misspelt schedule is an error, not a silent constant rate."""
+    regions_gdf, features_gdf, joint_gdf = _test_case_gdfs()
+    with pytest.raises(ValueError, match="lr_schedule"):
+        Hex2VecEmbedder(encoder_sizes=[4]).fit(
+            regions_gdf,
+            features_gdf,
+            joint_gdf,
+            H3Neighbourhood(regions_gdf),
+            lr_schedule="cosinus",  # type: ignore[arg-type]
+        )
+
+
+def test_spatial_validation_mask_any_regions() -> None:
+    """Square regions (not H3): about 15% held out, in blocks of several regions."""
+    from shapely.geometry import box
+
+    from srai.embedders._base import spatial_validation_mask
+
+    step = 0.003  # ~200-300 m squares
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=[
+            box(17.0 + i * step, 51.1 + j * step, 17.0 + (i + 1) * step, 51.1 + (j + 1) * step)
+            for i in range(60)
+            for j in range(60)
+        ],
+        crs="EPSG:4326",
+    )
+    mask = spatial_validation_mask(regions_gdf)
+    assert mask is not None
+    assert 0.05 < mask.mean() < 0.3
+    # blocks: most held-out squares have a held-out square next to them
+    grid = mask.reshape(60, 60)
+    neighbours = np.zeros_like(grid)
+    neighbours[1:] |= grid[:-1]
+    neighbours[:-1] |= grid[1:]
+    assert (neighbours[grid]).mean() > 0.8
+
+
+def test_spatial_validation_mask_per_connected_part() -> None:
+    """Two separate grids of different size (two cities): each gives about 15% of its regions."""
+    from shapely.geometry import box
+
+    from srai.embedders._base import connected_parts, spatial_validation_mask
+
+    step = 0.003
+    big = [(17.0 + i * step, 51.1 + j * step) for i in range(60) for j in range(60)]
+    small = [(21.0 + i * step, 52.2 + j * step) for i in range(25) for j in range(25)]
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=[box(x, y, x + step, y + step) for x, y in big + small], crs="EPSG:4326"
+    )
+    is_small = np.arange(len(regions_gdf)) >= len(big)
+    parts = connected_parts(regions_gdf)
+    assert len(set(parts[~is_small])) == len(set(parts[is_small])) == 1
+    assert parts[0] != parts[-1]
+    mask = spatial_validation_mask(regions_gdf)
+    assert mask is not None
+    assert 0.05 < mask[~is_small].mean() < 0.3
+    assert 0.05 < mask[is_small].mean() < 0.3

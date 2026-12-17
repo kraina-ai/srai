@@ -128,3 +128,13 @@ def test_negative_groups_keep_positive_pairs(regions_data_df: pd.DataFrame) -> N
     assert (grouped._positive_df_locs_lookup == plain._positive_df_locs_lookup).all()
     for anchor in range(0, len(regions_data_df), 97):
         assert groups[grouped._get_random_negative_df_loc(anchor)] == groups[anchor]
+
+
+def test_fixed_negatives(regions_data_df: pd.DataFrame) -> None:
+    """With a seed every pair keeps one negative, the same for the same seed."""
+    neighbourhood = H3Neighbourhood(regions_data_df)
+    dataset = NeighbourDataset(regions_data_df, neighbourhood, fixed_negatives_seed=0)
+    same = NeighbourDataset(regions_data_df, neighbourhood, fixed_negatives_seed=0)
+    for i in range(len(dataset)):
+        assert dataset[i].X_negative.equal(dataset[i].X_negative)
+        assert dataset[i].X_negative.equal(same[i].X_negative)
