@@ -2,7 +2,7 @@
 Loc2Vec map tiles.
 
 This module makes the input of Loc2Vec [1]: views of vector tiles of a local archive, drawn one
-channel at a time by ml2drender [2] with `StyleRenderer`. A channel is a list of MapLibre style
+channel at a time by ml2drender [2] with `render_styles`. A channel is a list of MapLibre style
 layers [3], as those of `SHORTBREAD_CHANNELS` over vector tiles of OpenStreetMap.
 
 Loc2Vec's authors rasterized OpenStreetMap from PostGIS with Mapnik and a customized
@@ -29,7 +29,7 @@ from tqdm import tqdm
 from srai._optional import import_optional_dependencies
 from srai.constants import FORCE_TERMINAL
 from srai.embedders.loc2vec.channels import SHORTBREAD_CHANNELS
-from srai.loaders.vector_loaders import StyleRenderer, VectorTiles
+from srai.loaders.vector_loaders import VectorTiles, render_styles
 from srai.loaders.vector_loaders.vector_tiles import _run
 
 PixelEncoding = Literal["uint8", "bits"]
@@ -279,7 +279,7 @@ def _styles(channels: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     Return a MapLibre style per channel: its layers in white on a black background.
 
     Styles have no glyphs, sprites or symbols. Widths must stay constants: the zoom of a view
-    changes with its latitude. Their source `tiles` is the archive, added by `StyleRenderer`.
+    changes with its latitude. Their source `tiles` is the archive, added by `render_styles`.
     """
     white: dict[str, dict[str, Any]] = {
         "fill": {"fill-color": "#ffffff", "fill-antialias": False},
@@ -315,19 +315,22 @@ async def _render(
     """Render views (longitude, latitude, zoom, bearing) of vector tiles of one zoom."""
     from ml2drender import View
 
-    renderer = StyleRenderer(styles, {"tiles": vector_tiles_path}, zoom=zoom)
     tiles = np.empty((len(views), len(styles), tile_size, tile_size), dtype=np.uint8)
-    rendered = renderer.render(
-        View((longitude, latitude), view_zoom, tile_size, tile_size, bearing)
-        for longitude, latitude, view_zoom, bearing in views.tolist()
+    rendered = render_styles(
+        styles,
+        {"tiles": vector_tiles_path},
+        (
+            View((longitude, latitude), view_zoom, tile_size, tile_size, bearing)
+            for longitude, latitude, view_zoom, bearing in views.tolist()
+        ),
+        zoom=zoom,
     )
     number = 0
     async for channels in rendered:
-        for channel, rgba in enumerate(channels):
-            # White on black: the red channel is the image.
-            tiles[number, channel] = np.frombuffer(rgba, dtype=np.uint8)[::4].reshape(
-                tile_size, tile_size
-            )
+        # White on black: the red channel is the image.
+        tiles[number] = [
+            np.frombuffer(rgba, np.uint8)[::4].reshape(tile_size, -1) for rgba in channels
+        ]
         number += 1
     if bits:
         tiles = np.packbits(tiles >= 128, axis=-1)
