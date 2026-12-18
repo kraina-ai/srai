@@ -26,7 +26,7 @@ References:
 """
 
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
-from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
+from srai.loaders.osm_loaders.filters._popular_values import POPULAR_BUILDING_VALUES
 
 SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
     "water": {

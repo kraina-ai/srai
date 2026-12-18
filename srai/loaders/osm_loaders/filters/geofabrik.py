@@ -11,10 +11,11 @@ Note: `amenity=clinic` is added to the `health` group, although the document doe
 It's a de facto tag for medical centres bigger than a doctor's office that don't admit
 inpatients, used more often than `amenity=doctors`.
 Note: buildings definition has been altered to include only the most popular values from
-TagInfo, to filter out rare and erroneous values.
+TagInfo, to filter out rare and erroneous values. The `barrier=*` and `traffic_calming=*`
+classes of the `traffic` layer take the popular values the same way.
 Note: the filter selects features by tags only. Conditions combining multiple tags are
 simplified (e.g. `public_transport=stop_position` without the `train`, `tram` or `bus`
-condition) and geometry types aren't separated, so `barrier=*` in the `traffic` group also
+condition) and geometry types aren't separated, so `barrier` in the `traffic` group also
 takes the fences, walls and hedges of the `barriers` layer.
 
 References:
@@ -22,7 +23,10 @@ References:
 """
 
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
-from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
+from srai.loaders.osm_loaders.filters._popular_values import (
+    POPULAR_BUILDING_VALUES,
+    POPULAR_VALUES,
+)
 
 GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     "public": {
@@ -240,8 +244,8 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "stile",
         ],
         "railway": ["level_crossing"],
-        "barrier": True,
-        "traffic_calming": True,
+        "barrier": POPULAR_VALUES["barrier"].copy(),
+        "traffic_calming": POPULAR_VALUES["traffic_calming"].copy(),
     },
     "fuel_parking": {"amenity": ["fuel", "parking", "bicycle_parking"], "highway": ["services"]},
     "water_traffic": {
