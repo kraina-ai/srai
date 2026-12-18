@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remote PMTiles files in `VectorTiles`, read with HTTP range requests and kept in the same MBTiles cache as remote VersaTiles containers
 - `render_styles` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
 - `srai.loaders.vector_loaders` module with `VectorTiles` and `render_styles`
+- `VectorTilesLoader`, `ShortbreadLoader` and `ProtomapsLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders, without GDAL, kept in GeoParquet files; by default from VersaTiles' planet of OpenStreetMap and the latest build of the planet of Protomaps
+- `SHORTBREAD_TILES` and `PROTOMAPS_TILES` filters of vector tiles schemas, and `SHORTBREAD_TILES_MEASURES` and `PROTOMAPS_TILES_MEASURES` of their measures for `MeasureEmbedder`
 
 ### Changed
 
