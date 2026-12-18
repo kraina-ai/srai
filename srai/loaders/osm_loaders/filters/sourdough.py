@@ -16,15 +16,17 @@ group) and `natural=coastline`.
 Note: like the schema, the `highways` group excludes `highway=construction` and
 `highway=proposed`, although the reference implementation keeps them.
 Note: ocean polygons of the `water` layer are built from coastlines and aren't represented.
-Note: the `buildings` group takes the same `building` values as `GEOFABRIK_LAYERS`.
+Note: the `buildings` group takes the same `building` values as `GEOFABRIK_LAYERS`. It omits
+`building:part` and `entrance`, which Sourdough also puts in this layer: parts repeat their
+buildings and entrances are points on building outlines.
 Note: the reference implementation also puts objects with lifecycle-prefixed keys
 (e.g. `disused:shop`, `construction:highway`) in the `amenities`, `buildings`, `highways`,
 `railways` and `shops` layers. These keys are omitted, because they mark objects that don't
 exist yet or no longer work.
 Note: the `boundaries` layer (administrative borders and protected areas tagged `boundary=*`),
-the `places` layer (label points of settlements and other places) and the `routes` layer
-(lines of route relations) are omitted, because they aren't meaningful features for region
-embeddings.
+the `places` layer (label points of settlements and other places), the `routes` layer (lines
+of route relations) and the `pistes` layer (ski and sled runs) are omitted, because they aren't
+meaningful features for region embeddings.
 
 References:
     1. https://sourdough.osm.fyi/schema/
@@ -312,24 +314,7 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
             "yes",
         ]
     },
-    "buildings": {
-        "building": POPULAR_BUILDING_VALUES.copy(),
-        "building:part": ["balcony", "column", "porch", "roof", "steps", "yes"],
-        "entrance": [
-            "emergency",
-            "entrance",
-            "exit",
-            "garage",
-            "gate",
-            "home",
-            "main",
-            "secondary",
-            "service",
-            "shop",
-            "staircase",
-            "yes",
-        ],
-    },
+    "buildings": {"building": POPULAR_BUILDING_VALUES.copy()},
     "clubs": {"club": ["freemasonry", "music", "scout", "social", "sport"]},
     "craft": {
         "craft": [
@@ -946,20 +931,6 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
             "union",
             "university",
             "water_utility",
-            "yes",
-        ]
-    },
-    "pistes": {
-        "piste:type": [
-            "connection",
-            "downhill",
-            "fatbike",
-            "hike",
-            "nordic",
-            "ski_jump",
-            "skitour",
-            "sled",
-            "snow_park",
             "yes",
         ]
     },

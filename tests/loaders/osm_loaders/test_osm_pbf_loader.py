@@ -162,7 +162,7 @@ def test_pbf_to_geoparquet_parsing(explode_tags: bool, keep_all_tags: bool) -> N
             Path(__file__).parent / "test_files" / "monaco.osm.pbf",
             SOURDOUGH_LAYERS,
             "geofabrik",
-            1089,
+            1080,
             18,
             [
                 "advertising",
