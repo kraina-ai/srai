@@ -113,9 +113,10 @@ class VectorTilesLoader(Loader):
                 area to load features of.
 
         Returns:
-            gpd.GeoDataFrame: features intersecting the area, by ids `<layer>/<id in tiles>`, with
-                a column of each layer (of the tags, if given) and geometries in tiles touching
-                the area.
+            gpd.GeoDataFrame: features intersecting the area, by ids `<layer>/<id in tiles>`
+                (`<layer>/<id>/<value>` of points with the id of a line or polygon of another
+                value), with a column of each layer (of the tags, if given) and geometries in tiles
+                touching the area.
         """
         area_gdf = self._prepare_area_gdf(area)
         area_geometry = area_gdf.union_all()
@@ -202,9 +203,12 @@ class VectorTilesLoader(Loader):
         """Return features of pieces intersecting `area`, their pieces merged."""
         ids = pieces["mvt_layer"] + "/" + pieces["mvt_id"].astype(str)
         geometries = pieces["geometry"].to_numpy()
-        # points of a feature with lines or polygons are its labels (e.g. lakes of Protomaps)
+        # points of a feature with lines or polygons of its value are its labels (e.g. lakes of
+        # Protomaps); of another value, other features (e.g. addresses of buildings of Protomaps)
         is_point = np.isin(shapely.get_type_id(geometries), [0, 4])
-        label = is_point & ids.isin(ids[~is_point]).to_numpy()
+        valued = ids + "/" + pieces["value"]
+        label = is_point & valued.isin(valued[~is_point]).to_numpy()
+        ids = ids.where(~(is_point & ids.isin(ids[~is_point]).to_numpy()), valued)
         pieces, ids, geometries = pieces[~label], ids[~label], geometries[~label]
         pieces = pieces.assign(id=ids)[ids.isin(ids[shapely.intersects(geometries, area)])]
         geometries = pieces["geometry"].to_numpy()

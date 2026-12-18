@@ -132,7 +132,7 @@ def test_decode() -> None:
     [
         (SHORTBREAD_FILE, SHORTBREAD_TILES, 954),
         (SHORTBREAD_FILE, None, 972),
-        (PROTOMAPS_FILE, PROTOMAPS_TILES, 1134),
+        (PROTOMAPS_FILE, PROTOMAPS_TILES, 1251),
     ],
 )
 def test_local_file(
@@ -159,8 +159,9 @@ def test_pieces_merged(tmp_path: Path) -> None:
     loaded = ProtomapsLoader(PROTOMAPS_FILE, storage_path=tmp_path).load(TILE_AREA)
     buildings = loaded[loaded["buildings"].notna()]
 
-    # 820 pieces of buildings in the four tiles
-    assert len(buildings) == 684
+    # 820 pieces of buildings in the four tiles, with 117 addresses of the ids of their buildings
+    assert len(buildings) == 801
+    assert buildings.index.str.endswith("/address").sum() == 117
     # borders between the four tiles of zoom 15
     borders = [
         LineString([(16.973876953125, 51.19), (16.973876953125, 51.21)]),
@@ -261,20 +262,22 @@ def test_protomaps_loader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_label_points_dropped(tmp_path: Path) -> None:
-    """Test if points of a feature with a polygon are left out, and other points kept."""
+    """Test if points of a feature with a polygon of their value are left out, others kept."""
     lake = box(0, 0, 1, 1)
     pieces = pd.DataFrame(
         {
-            "mvt_layer": ["water", "water", "water"],
-            "mvt_id": [1, 1, 2],
-            "value": ["lake", "lake", "fountain"],
-            "geometry": [lake, Point(1.5, 0.5), Point(2, 2)],  # a label outside its piece
+            "mvt_layer": ["water", "water", "water", "water"],
+            "mvt_id": [1, 1, 2, 1],
+            "value": ["lake", "lake", "fountain", "fountain"],
+            # a label outside its piece, a fountain, and a fountain of the id of the lake
+            "geometry": [lake, Point(1.5, 0.5), Point(2, 2), Point(0.5, 0.5)],
         }
     )
-    loader = VectorTilesLoader(
-        SHORTBREAD_FILE, {"water": ["lake", "fountain"]}, storage_path=tmp_path
-    )
+    tags: OsmTagsFilter = {"water": ["lake", "fountain"]}
+    loader = VectorTilesLoader(SHORTBREAD_FILE, tags, storage_path=tmp_path)
     features = loader._features(pieces, box(-1, -1, 3, 3))
 
+    assert len(features) == 3
     assert features.loc["water/1", "geometry"].equals(lake)
     assert features.loc["water/2", "geometry"].equals(Point(2, 2))
+    assert features.loc["water/1/fountain", "water"] == "fountain"
