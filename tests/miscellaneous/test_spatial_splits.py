@@ -704,7 +704,9 @@ def test_projected_points(points: gpd.GeoDataFrame) -> None:
 
 def test_geometry_array_crs(points: gpd.GeoDataFrame) -> None:
     """Test if CRS is read from the array of geometries."""
-    params: dict[str, Any] = dict(h3_resolution=H3_RESOLUTION, random_state=0, verbose=False)
+    params: dict[str, Any] = dict(
+        h3_resolution=H3_RESOLUTION, keep_clusters=False, random_state=0, verbose=False
+    )
     expected = spatial_split(points, [0.8, 0.2], **params)
     assert are_equal(
         spatial_split(points.to_crs(3857).geometry.array, [0.8, 0.2], **params), expected
@@ -998,6 +1000,38 @@ def test_automatic_distance_keeps_regions_for_splits() -> None:
     assert all(len(split) for split in splits)
 
 
+@pytest.mark.parametrize(  # type: ignore
+    "params,joined",
+    [
+        ({"keep_clusters": False}, False),
+        ({}, True),
+        ({"cluster_distance": 0}, True),
+        ({"cluster_distance": 0, "cluster_neighbours": 1}, True),
+        ({"cluster_distance": 15, "cluster_neighbours": 0}, True),
+        ({"cluster_distance": 5, "cluster_neighbours": 0}, False),
+        ({"cluster_distance": 0, "cluster_neighbours": 0}, False),
+        ({"keep_clusters": False, "cluster_neighbours": 1}, True),
+    ],
+)
+def test_cluster_neighbours(params: dict[str, Any], joined: bool) -> None:
+    """Test if a point is joined with its nearest neighbour from another region, and 0 turns off."""
+    xy = [(-10, 0), (-12, 0), (1, 0), *((200 + 10 * i, 0) for i in range(5))]
+    points = gpd.GeoSeries.from_xy(*np.array(xy).T, crs=3857)
+    regions = gpd.GeoSeries([box(-50, -10, 0, 10), box(0, -10, 300, 10)], crs=3857)
+    first, second = spatial_split(
+        points, [0.5, 0.5], regions, random_state=0, verbose=False, **params
+    )
+    split_of = {position: i for i, split in enumerate((first, second)) for position in split}
+    assert (split_of[2] == split_of[0]) == joined
+
+
+@pytest.mark.parametrize("neighbours", [-1, 1.5, True])  # type: ignore
+def test_wrong_cluster_neighbours(points: gpd.GeoDataFrame, neighbours: Any) -> None:
+    """Test if cluster neighbours must be a non-negative integer."""
+    with pytest.raises(ValueError, match="cluster_neighbours must be an integer"):
+        spatial_split(points, [0.8, 0.2], 7, cluster_neighbours=neighbours, verbose=False)
+
+
 def test_too_many_close_pairs(points: gpd.GeoDataFrame, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test if too many close pairs skip the automatic distance and reject the given one."""
     monkeypatch.setattr(_inputs, "MAX_CLOSE_PAIRS", 10)
@@ -1008,10 +1042,10 @@ def test_too_many_close_pairs(points: gpd.GeoDataFrame, monkeypatch: pytest.Monk
     assert are_equal(automatic, plain)
 
 
-@pytest.mark.parametrize("distance", [0, -1, float("nan")])  # type: ignore
+@pytest.mark.parametrize("distance", [-1, float("nan")])  # type: ignore
 def test_wrong_cluster_distance(points: gpd.GeoDataFrame, distance: float) -> None:
-    """Test if cluster distance must be positive."""
-    with pytest.raises(ValueError, match="cluster_distance must be greater than 0"):
+    """Test if cluster distance can't be negative."""
+    with pytest.raises(ValueError, match="cluster_distance must be 0 or greater"):
         spatial_split(points, [0.8, 0.2], 7, cluster_distance=distance, verbose=False)
 
 
@@ -1020,4 +1054,8 @@ def test_cluster_distance_report(
 ) -> None:
     """Test if the selected distance is reported."""
     spatial_kfold(points, 3, h3_resolution=7)
-    assert re.search(r"closer than \d+\.\d m kept together", capsys.readouterr().out)
+    assert re.search(
+        r"Clusters of points closer than \d+\.\d m( and \d nearest neighbours of each point)?"
+        " kept together",
+        capsys.readouterr().out,
+    )

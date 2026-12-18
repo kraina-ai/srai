@@ -27,6 +27,8 @@ MAX_OVERLAP = 1e-6
 CLUSTER_DISTANCE_MULTIPLIER = 2
 CLUSTER_DISTANCE_QUANTILES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
 MAX_CLUSTER_SHARE_OF_SPLIT = 0.1
+# Automatic number of nearest neighbours joined with each point, tried from 0 up to this value
+MAX_CLUSTER_NEIGHBOURS = 3
 # Number of points used to estimate the distances to the nearest neighbour
 NEAREST_NEIGHBOUR_SAMPLE = 100_000
 # At most this many pairs of close points are kept in memory, also within a batch of the query
@@ -145,6 +147,7 @@ def get_groups(
     *,
     keep_clusters: bool,
     cluster_distance: Optional[float],
+    cluster_neighbours: Optional[int] = None,
     ratios: Sequence[float],
     verbose: bool,
 ) -> npt.NDArray[Any]:
@@ -158,7 +161,10 @@ def get_groups(
         keep_clusters (bool): Move clusters of close points to the region with most of their points.
         cluster_distance (Optional[float]): Maximal distance in meters between points of a cluster.
             If None, it is selected automatically. If set, clusters are kept together even if
-            keep_clusters is False.
+            keep_clusters is False. 0 turns off joining by distance.
+        cluster_neighbours (Optional[int]): Number of nearest neighbours joined with each point.
+            If None, it is selected automatically. If set, clusters are kept together even if
+            keep_clusters is False. 0 turns off joining by neighbours.
         ratios (Sequence[float]): Expected ratios of the splits. The smallest one limits the size of
             the clusters and automatic clustering keeps at least one region for each split.
         verbose (bool): Print the selected distance and the number of moved points.
@@ -168,17 +174,35 @@ def get_groups(
     """
     if (regions is None) == (h3_resolution is None):
         raise ValueError("Exactly one of regions and h3_resolution must be provided.")
-    if cluster_distance is not None and not cluster_distance > 0:
-        raise ValueError(f"cluster_distance must be greater than 0, not {cluster_distance!r}.")
+    if cluster_distance is not None and not cluster_distance >= 0:
+        raise ValueError(f"cluster_distance must be 0 or greater, not {cluster_distance!r}.")
+    if cluster_neighbours is not None and (
+        isinstance(cluster_neighbours, bool)
+        or not isinstance(cluster_neighbours, (int, np.integer))
+        or cluster_neighbours < 0
+    ):
+        raise ValueError(
+            f"cluster_neighbours must be an integer not lower than 0, not {cluster_neighbours!r}."
+        )
 
     groups = _get_regions(points, regions, h3_resolution)
-    if keep_clusters or cluster_distance is not None:
+    # 0 turns off joining by distance or by neighbours, None is automatic with keep_clusters
+    distance_off = cluster_distance == 0 or (cluster_distance is None and not keep_clusters)
+    neighbours_off = cluster_neighbours == 0 or (cluster_neighbours is None and not keep_clusters)
+    if not (distance_off and neighbours_off):
         max_cluster_size = max(
             pd.Series(groups).value_counts().iloc[0],
             MAX_CLUSTER_SHARE_OF_SPLIT * min(ratios) * len(groups),
         )
         groups = _keep_clusters_together(
-            points, groups, cluster_distance, max_cluster_size, len(ratios), verbose
+            points,
+            groups,
+            cluster_distance,
+            cluster_neighbours,
+            keep_clusters,
+            max_cluster_size,
+            len(ratios),
+            verbose,
         )
     return groups
 
@@ -208,6 +232,8 @@ def _keep_clusters_together(
     points: gpd.GeoSeries,
     groups: npt.NDArray[Any],
     distance: Optional[float],
+    neighbours: Optional[int],
+    automatic: bool,
     max_cluster_size: float,
     min_groups: int,
     verbose: bool,
@@ -215,8 +241,12 @@ def _keep_clusters_together(
     """
     Move each cluster of close points to the region with most of its points.
 
-    Points closer than the distance are in the same cluster (single linkage), so after the move
-    points from different regions are always further apart than the distance.
+    Points closer than the distance and each point with its nearest neighbours are in the same
+    cluster (single linkage), so after the move points from different regions are always further
+    apart than the distance and each point is in the region of its nearest neighbours. Missing
+    values are selected automatically (if `automatic`) or not used: the largest distance, and then
+    the largest number of neighbours, for which no cluster is larger than `max_cluster_size` and at
+    least `min_groups` regions are left. Given values are never changed.
     """
     if points.crs.is_geographic:
         points = points.to_crs(_get_metric_crs(points))
@@ -229,63 +259,116 @@ def _keep_clusters_together(
 
     unique_points = shapely.points(coordinates)
     tree = STRtree(unique_points)
-    if distance is None:
-        sample = unique_points[:: max(1, len(unique_points) // NEAREST_NEIGHBOUR_SAMPLE)]
-        _, nearest = tree.query_nearest(
-            sample, exclusive=True, return_distance=True, all_matches=False
-        )
-        distances = np.unique(
-            CLUSTER_DISTANCE_MULTIPLIER * np.quantile(nearest, CLUSTER_DISTANCE_QUANTILES)
-        )[::-1]
+    sample = unique_points[:: max(1, len(unique_points) // NEAREST_NEIGHBOUR_SAMPLE)]
+    _, nearest = tree.query_nearest(sample, exclusive=True, return_distance=True, all_matches=False)
+    automatic_distances = list(
+        np.unique(CLUSTER_DISTANCE_MULTIPLIER * np.quantile(nearest, CLUSTER_DISTANCE_QUANTILES))[
+            ::-1
+        ]
+    )
+    if distance is not None:
+        distances = [float(distance)]
+    elif automatic:
+        distances = automatic_distances + ([0.0] if neighbours is not None else [])
     else:
-        distances = np.array([distance])
+        distances = [0.0]
+    if neighbours is not None:
+        neighbours_options = [neighbours]
+    else:
+        neighbours_options = list(range(MAX_CLUSTER_NEIGHBOURS + 1)) if automatic else [0]
 
-    pairs: Optional[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]] = None
-    for selected_distance in distances:
-        if pairs is None:
-            pairs = _get_close_pairs(tree, unique_points, selected_distance)
-            if pairs is None:
-                if distance is not None:
-                    raise ValueError(
-                        f"More than {MAX_CLOSE_PAIRS} pairs of points are closer than {distance} m."
-                        " Use a smaller cluster_distance, or keep_clusters=False without"
-                        " cluster_distance."
-                    )
-                continue
+    # Neighbours are searched only up to the largest automatic distance
+    query_distances = sorted(
+        {*distances, *(automatic_distances if any(neighbours_options) else [])} - {0.0},
+        reverse=True,
+    )
+    left = right = pair_distances = np.array([], dtype=np.intp)
+    for query_distance in query_distances:
+        pairs = _get_close_pairs(tree, unique_points, query_distance)
+        if pairs is not None:
             left, right = pairs
             pair_distances = np.hypot(*(coordinates[left] - coordinates[right]).T)
-        close = pair_distances <= selected_distance
-        clusters = _get_connected_components(len(coordinates), left[close], right[close])[inverse]
-        largest_cluster = np.bincount(clusters).max()
-        if largest_cluster > max_cluster_size:
-            if distance is None:
-                continue
-            warnings.warn(
-                f"The largest cluster of points closer than {distance} m has {largest_cluster}"
-                f" points, more than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
-                " smallest split. Splits can be far from the expected ratios."
-                " Use a smaller cluster_distance.",
-                stacklevel=4,
-            )
-        new_groups = _get_majority_groups(clusters, groups)
-        if distance is not None or len(pd.unique(new_groups)) >= min_groups:
             break
     else:
-        if verbose:
-            print(
-                "Clusters not kept together: at every tried distance, the largest cluster is"
-                f" larger than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
-                " smallest split, or there are fewer regions than splits.\n"
-            )
-        return groups
+        query_distance = 0.0
+    if distance is not None and distance > query_distance:
+        raise ValueError(
+            f"More than {MAX_CLOSE_PAIRS} pairs of points are closer than {distance} m."
+            " Use a smaller cluster_distance, or keep_clusters=False without cluster_distance."
+        )
+    distances = [selected for selected in distances if selected <= query_distance]
+    neighbour_left, neighbour_right, neighbour_rank = _get_neighbour_ranks(
+        left, right, pair_distances
+    )
 
+    def get_clusters(selected_distance: float, selected_neighbours: int) -> npt.NDArray[np.intp]:
+        close = pair_distances <= selected_distance
+        near = neighbour_rank < selected_neighbours
+        return _get_connected_components(
+            len(coordinates),
+            np.concatenate([left[close], neighbour_left[near]]),
+            np.concatenate([right[close], neighbour_right[near]]),
+        )[inverse]
+
+    selected: Optional[tuple[float, int, npt.NDArray[Any]]] = None
+    for selected_distance in distances:
+        # Clusters only grow with more neighbours, so the first one that doesn't fit ends the search
+        for selected_neighbours in neighbours_options:
+            clusters = get_clusters(selected_distance, selected_neighbours)
+            if np.bincount(clusters).max() > max_cluster_size:
+                break
+            new_groups = _get_majority_groups(clusters, groups)
+            if len(pd.unique(new_groups)) < min_groups:
+                break
+            selected = (selected_distance, selected_neighbours, new_groups)
+        if selected is not None:
+            break
+
+    if selected is None:
+        if distance is neighbours is None:
+            if verbose:
+                print(
+                    "Clusters not kept together: at every tried distance, the largest cluster is"
+                    f" larger than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
+                    " smallest split, or there are fewer regions than splits.\n"
+                )
+            return groups
+        # Given values are kept, the automatic ones are not used
+        selected_distance, selected_neighbours = distances[-1], neighbours_options[0]
+        clusters = get_clusters(selected_distance, selected_neighbours)
+        largest_cluster = np.bincount(clusters).max()
+        if largest_cluster > max_cluster_size:
+            warnings.warn(
+                f"The largest cluster has {largest_cluster} points, more than the largest region"
+                f" and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the smallest split. Splits can be far"
+                " from the expected ratios. Use a smaller cluster_distance or cluster_neighbours.",
+                stacklevel=4,
+            )
+        selected = (selected_distance, selected_neighbours, _get_majority_groups(clusters, groups))
+
+    selected_distance, selected_neighbours, new_groups = selected
     if verbose:
         moved = int((new_groups != groups).sum())
+        joined = [f"points closer than {selected_distance:.1f} m"] if selected_distance else []
+        if selected_neighbours:
+            joined.append(f"{selected_neighbours} nearest neighbours of each point")
         print(
-            f"Clusters of points closer than {selected_distance:.1f} m kept together:"
+            f"Clusters of {' and '.join(joined)} kept together:"
             f" {moved} points ({moved / len(groups):.1%}) moved to another region.\n"
         )
     return new_groups
+
+
+def _get_neighbour_ranks(
+    left: npt.NDArray[np.intp], right: npt.NDArray[np.intp], distances: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+    """Get both directions of the pairs and the rank of each neighbour, 0 for the nearest one."""
+    source = np.concatenate([left, right])
+    target = np.concatenate([right, left])
+    order = np.lexsort((np.concatenate([distances, distances]), source))
+    source, target = source[order], target[order]
+    rank = np.arange(len(source)) - np.searchsorted(source, source)
+    return source, target, rank
 
 
 def _get_metric_crs(points: gpd.GeoSeries) -> Any:

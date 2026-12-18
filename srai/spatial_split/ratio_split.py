@@ -35,6 +35,7 @@ def spatial_split(
     verbose: bool = True,
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
+    cluster_neighbours: Optional[int] = None,
     return_points: Literal[False] = False,
 ) -> list[npt.NDArray[np.intp]]: ...
 
@@ -53,6 +54,7 @@ def spatial_split(
     verbose: bool = True,
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
+    cluster_neighbours: Optional[int] = None,
     return_points: Literal[True],
 ) -> list[GeoData]: ...
 
@@ -71,6 +73,7 @@ def spatial_split(
     verbose: bool = True,
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
+    cluster_neighbours: Optional[int] = None,
     return_points: bool,
 ) -> Union[list[npt.NDArray[np.intp]], list[GeoData]]: ...
 
@@ -88,6 +91,7 @@ def spatial_split(
     verbose: bool = True,
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
+    cluster_neighbours: Optional[int] = None,
     return_points: bool = False,
 ) -> Union[list[npt.NDArray[np.intp]], list[GeoData]]:
     """
@@ -118,16 +122,25 @@ def spatial_split(
         keep_clusters (bool, optional): Keep clusters of close points in a single split. Borders
             of the regions can cut a cluster of points (for example, flats in one building), so its
             parts can end up in different splits and test points get very close train points. With
-            this option, points closer than a distance form a cluster, and the whole cluster is
-            moved to the region with most of its points. The distance is selected automatically
-            from the distances between the points, so that no cluster is larger than the largest
-            region or 10% of the smallest split. If no tried distance fits, the regions are used
-            as they are. Moved points leave their region, so to keep the regions intact, set it to
-            False and leave `cluster_distance` empty. Defaults to True.
+            this option, points closer than a distance, and each point with its nearest
+            neighbours, form a cluster, and the whole cluster is moved to the region with most of
+            its points. The neighbours join points that are further apart, but still belong
+            together, like a building in the courtyard of a housing estate. The distance and the
+            number of neighbours (up to 3) are selected automatically: the largest distance, and
+            then the largest number of neighbours, for which no cluster is larger than the largest
+            region or 10% of the smallest split. If nothing fits, the regions are used as they
+            are. Moved points leave their region, so to keep the regions intact, set it to False
+            and leave `cluster_distance` and `cluster_neighbours` empty. Defaults to True.
         cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
             the automatic one, in meters (or in the units of the projected CRS of the points).
-            Points from different splits are always further apart. Keeps clusters together even if
+            Points from different splits are always further apart. 0 turns off joining by
+            distance, so only the nearest neighbours are joined. Keeps clusters together even if
             `keep_clusters` is False. Defaults to None.
+        cluster_neighbours (Optional[int], optional): Number of nearest neighbours joined with
+            each point instead of the automatic one. Neighbours further than twice the distance to
+            the nearest neighbour of 90% of the points aren't joined. 0 turns off joining by
+            neighbours, so only the points closer than the distance are joined. Keeps clusters
+            together even if `keep_clusters` is False. Defaults to None.
         return_points (bool, optional): Return the points in each split instead of their positions.
             Defaults to False.
 
@@ -174,6 +187,7 @@ def spatial_split(
             h3_resolution,
             keep_clusters=keep_clusters,
             cluster_distance=cluster_distance,
+            cluster_neighbours=cluster_neighbours,
             ratios=ratios,
             verbose=verbose,
         ),
