@@ -17,6 +17,7 @@ from srai.embedders import (
     ContextualMeasureEmbedder,
     CountEmbedder,
     MeasureEmbedder,
+    measure_embedder,
 )
 from srai.joiners import IntersectionJoiner
 from srai.neighbourhoods import H3Neighbourhood
@@ -213,6 +214,27 @@ def test_projected_input(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDat
     result = _embed(MeasureEmbedder(), regions_gdf.to_crs(3857), features_gdf.to_crs(3857))
 
     assert_frame_equal(result, _embed(MeasureEmbedder(), regions_gdf, features_gdf), rtol=1e-6)
+
+
+@pytest.mark.parametrize("crs", [WGS84_CRS, "EPSG:3857"])  # type: ignore
+def test_joint_with_intersections(
+    regions_gdf: gpd.GeoDataFrame,
+    features_gdf: gpd.GeoDataFrame,
+    crs: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that intersections from the joiner are measured instead of intersecting again."""
+    expected = _embed(MeasureEmbedder(), regions_gdf, features_gdf)
+    regions, features = regions_gdf.to_crs(crs), features_gdf.to_crs(crs)
+    joint = IntersectionJoiner().transform(regions, features, return_geom=True)
+
+    def _fail(*args: Any) -> None:
+        raise AssertionError("features were intersected again")
+
+    monkeypatch.setattr(measure_embedder, "_intersections", _fail)
+    result = MeasureEmbedder().transform(regions, features, joint)
+
+    assert_frame_equal(result, expected, rtol=1e-6)
 
 
 def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:

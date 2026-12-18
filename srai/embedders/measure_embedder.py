@@ -13,7 +13,7 @@ import polars as pl
 import pyproj
 import shapely
 
-from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
 from srai.embedders.contextual_count_embedder import ContextualEmbedderMixin
 from srai.embedders.count_embedder import CountEmbedder, _collect_streaming
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
@@ -91,6 +91,9 @@ class MeasureEmbedder(CountEmbedder):
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
             features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
             joint_gdf (gpd.GeoDataFrame): Joiner result with region-feature multi-index.
+                If it has a geometry column (`IntersectionJoiner` with `return_geom=True`), its
+                geometries are measured as the parts of features inside regions. Otherwise
+                features are intersected with regions here, after repairing invalid geometries.
 
         Returns:
             pd.DataFrame: Embedding for each region in regions_gdf.
@@ -111,19 +114,15 @@ class MeasureEmbedder(CountEmbedder):
             return pd.DataFrame(0, index=regions_gdf.index, columns=list(self._expected_columns()))
 
         regions = _to_wgs84(regions_gdf)
-        features = _to_wgs84(features_gdf)
-        valid_geometries = np.array(features)  # a copy, input geometries stay untouched
-        invalid = ~shapely.is_valid(valid_geometries)
-        valid_geometries[invalid] = shapely.make_valid(valid_geometries[invalid])
         region_ids = joint_gdf.index.get_level_values(0)
         feature_ids = joint_gdf.index.get_level_values(1)
-        region_geometries = regions.reindex(region_ids).to_numpy()
-        feature_geometries = (
-            pd.Series(valid_geometries, features.index).reindex(feature_ids).to_numpy()
-        )
+        # the measure follows the type of the whole feature, not of its part inside a region
+        dimensions = shapely.get_dimensions(features_gdf.geometry.reindex(feature_ids).to_numpy())
+        if GEOMETRY_COLUMN in joint_gdf.columns:
+            parts = _to_wgs84(joint_gdf).to_numpy()
+        else:
+            parts = _intersections(regions, _to_wgs84(features_gdf), region_ids, feature_ids)
 
-        parts = shapely.intersection(feature_geometries, region_geometries)
-        dimensions = shapely.get_dimensions(feature_geometries)
         measures = np.zeros(len(parts))
         measured = {
             "count": shapely.get_num_geometries,
@@ -167,7 +166,9 @@ class MeasureEmbedder(CountEmbedder):
             )
 
         if self.expected_output_features is None:
-            output_columns = self._present_columns(features, feature_encodings, feature_columns)
+            output_columns = self._present_columns(
+                features_gdf.geometry, feature_encodings, feature_columns
+            )
         else:
             output_columns = self._expected_columns()
 
@@ -289,6 +290,22 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
 def _to_wgs84(gdf: gpd.GeoDataFrame) -> gpd.GeoSeries:
     """Get geometries in WGS84, assuming WGS84 if the CRS is not set."""
     return gdf.geometry if gdf.crs is None else gdf.geometry.to_crs(WGS84_CRS)
+
+
+def _intersections(
+    regions: gpd.GeoSeries,
+    features: gpd.GeoSeries,
+    region_ids: pd.Index,
+    feature_ids: pd.Index,
+) -> np.ndarray:
+    """Intersect features with regions for every region-feature pair, repairing invalid features."""
+    valid_features = np.array(features)  # a copy, input geometries stay untouched
+    invalid = ~shapely.is_valid(valid_features)
+    valid_features[invalid] = shapely.make_valid(valid_features[invalid])
+    feature_geometries = pd.Series(valid_features, features.index).reindex(feature_ids)
+    return shapely.intersection(
+        feature_geometries.to_numpy(), regions.reindex(region_ids).to_numpy()
+    )
 
 
 def _measure_names(dimensions: np.ndarray) -> list[Optional[str]]:
