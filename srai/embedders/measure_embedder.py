@@ -61,7 +61,7 @@ class MeasureEmbedder(CountEmbedder):
         ] = None,
         count_subcategories: bool = True,
         normalize: bool = False,
-        measures: Optional[GroupedOsmTagsMeasures] = None,
+        expected_output_measures: Optional[GroupedOsmTagsMeasures] = None,
     ) -> None:
         """
         Init MeasureEmbedder.
@@ -71,8 +71,9 @@ class MeasureEmbedder(CountEmbedder):
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
                 The features that are expected to be found in the resulting embedding, named like
                 in the `CountEmbedder` (without the measure suffix). If not None, the output has
-                `_count`, `_length` and `_area` columns (or the ones set in `measures`) for every
-                expected feature, missing ones filled with 0, and no other columns.
+                `_count`, `_length` and `_area` columns (or the ones set in
+                `expected_output_measures`) for every expected feature, missing ones filled with 0,
+                and no other columns.
                 Defaults to None.
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
@@ -80,31 +81,32 @@ class MeasureEmbedder(CountEmbedder):
             normalize (bool, optional): Whether to divide counts by the region area in square
                 kilometres, lengths by the length of the region boundary and areas by the region
                 area. Regions with zero area or boundary length get 0. Defaults to False.
-            measures (GroupedOsmTagsMeasures, optional): Measures returned for given features,
-                one or several per feature, to skip geometry types that a feature has only on the
-                side. `"length"` measures only lines and `"area"` only polygons, while `"count"`
-                counts features of every geometry type, each once per region it intersects (like
-                the `CountEmbedder`, so a multipoint counts once). Keys are feature column names
-                (an OSM key, group or tile layer), e.g. `{"buildings": "area", "pois": "count",
-                "dams": ["length", "area"]}` for Shortbread layers. A key can map to a nested
-                level shaped like the filter: OSM keys of a group, then their values, e.g.
-                `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets
-                the measures of the level itself. Nested names are joined like `CountEmbedder`
-                columns (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can
-                also be given flat. A column gets the measures of all names nested in it, and a
-                subcategory without a name of its own gets the `"*"` measures of the closest
-                level above it. Features without measures get the default ones. Defaults to None.
+            expected_output_measures (GroupedOsmTagsMeasures, optional): Measures returned for given
+                features, one or several per feature, to skip geometry types that a feature has only
+                on the side. `"length"` measures only lines and `"area"` only polygons, while
+                `"count"` counts features of every geometry type, each once per region it intersects
+                (like the `CountEmbedder`, so a multipoint counts once). Keys are feature column
+                names (an OSM key, group or tile layer), e.g. `{"buildings": "area", "pois":
+                "count", "dams": ["length", "area"]}` for Shortbread layers. A key can map to a
+                nested level shaped like the filter: OSM keys of a group, then their values, e.g.
+                `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets the
+                measures of the level itself. Nested names are joined like `CountEmbedder` columns
+                (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
+                given flat. A column gets the measures of all names nested in it, and a subcategory
+                without a name of its own gets the `"*"` measures of the closest level above it.
+                Features without measures get the default ones. Defaults to None.
 
         Raises:
-            ValueError: If `measures` holds names other than "count", "length" and "area".
+            ValueError: If `expected_output_measures` holds names other than "count", "length"
+                and "area".
         """
         super().__init__(expected_output_features, count_subcategories)
         self.normalize = normalize
-        self.measures: dict[str, tuple[Measure, ...]] = {}
+        self.expected_output_measures: dict[str, tuple[Measure, ...]] = {}
         """Measures of feature names, with the measures of all nested names for each level."""
         self._own_measures: dict[str, tuple[Measure, ...]] = {}
         """Measures of feature names set directly, used for their unlisted subcategories."""
-        self._parse_measures(measures or {}, prefix="", depth=0)
+        self._parse_measures(expected_output_measures or {}, prefix="", depth=0)
 
     def transform(
         self,
@@ -115,22 +117,22 @@ class MeasureEmbedder(CountEmbedder):
         """
         Embed a given GeoDataFrame.
 
-        Creates region embeddings by measuring the intersections of features with regions.
-        Expects features_gdf to be in wide format with each column being a separate type of
-        feature (e.g. amenity, leisure) and rows to hold values of these features for each object,
-        like the `CountEmbedder`. Feature names are made like in the `CountEmbedder`
-        (e.g. amenity_pub or amenity) and get a suffix of the measure, chosen by the geometry
-        type of a feature: `_count` for points (number of points inside the region), `_length`
-        for lines (geodesic length on the WGS84 ellipsoid, in metres) and `_area` for polygons
-        (area in an equal-area projection, in square metres). A column holding features of
-        several geometry types (e.g. points and polygons of amenities) gives a column for each
-        of them. Without `expected_output_features` only the measures of geometry types present
-        in features_gdf are returned. `measures` replaces them with chosen measures for given
-        features. A geometry collection is split by the types of its parts, each measured like
-        a separate feature with the same values. Geometries are measured in WGS84, after
-        reprojecting them if needed, with edges taken as straight lines in WGS84 coordinates
-        like in the intersection: edges longer than 0.01 degree are densified before measuring,
-        so a feature cut into pieces gives the same sums as the whole feature.
+        Creates region embeddings by measuring the intersections of features with regions. Expects
+        features_gdf to be in wide format with each column being a separate type of feature (e.g.
+        amenity, leisure) and rows to hold values of these features for each object, like the
+        `CountEmbedder`. Feature names are made like in the `CountEmbedder` (e.g. amenity_pub or
+        amenity) and get a suffix of the measure, chosen by the geometry type of a feature: `_count`
+        for points (number of points inside the region), `_length` for lines (geodesic length on the
+        WGS84 ellipsoid, in metres) and `_area` for polygons (area in an equal-area projection, in
+        square metres). A column holding features of several geometry types (e.g. points and
+        polygons of amenities) gives a column for each of them. Without `expected_output_features`
+        only the measures of geometry types present in features_gdf are returned.
+        `expected_output_measures` replaces them with chosen measures for given features. A geometry
+        collection is split by the types of its parts, each measured like a separate feature with
+        the same values. Geometries are measured in WGS84, after reprojecting them if needed, with
+        edges taken as straight lines in WGS84 coordinates like in the intersection: edges longer
+        than 0.01 degree are densified before measuring, so a feature cut into pieces gives the same
+        sums as the whole feature.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -284,7 +286,7 @@ class MeasureEmbedder(CountEmbedder):
 
     def _measures_of(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
         """
-        Get the measures set in `measures` for a feature.
+        Get the measures set in `expected_output_measures` for a feature.
 
         Args:
             feature (str): Feature name without the measure suffix, e.g. `amenity_pub`.
@@ -294,8 +296,8 @@ class MeasureEmbedder(CountEmbedder):
             tuple[Measure, ...]: Measures of the feature key or, with `count_subcategories`,
             of the longest feature column name the feature starts with.
         """
-        if feature in self.measures:
-            return self.measures[feature]
+        if feature in self.expected_output_measures:
+            return self.expected_output_measures[feature]
         if self.count_subcategories:
             columns = [
                 col for col in self._own_measures if feature.startswith((f"{col}_", f"{col}="))
@@ -327,10 +329,12 @@ class MeasureEmbedder(CountEmbedder):
             else:
                 parsed = _parse_measure_spec(value, feature)
                 self._own_measures[feature] = parsed
-            self.measures[feature] = tuple(
-                m for m in MEASURES if m in parsed or m in self.measures.get(feature, ())
+            self.expected_output_measures[feature] = tuple(
+                m
+                for m in MEASURES
+                if m in parsed or m in self.expected_output_measures.get(feature, ())
             )
-            found.update(self.measures[feature])
+            found.update(self.expected_output_measures[feature])
         return tuple(m for m in MEASURES if m in found)
 
     def _output_columns(
@@ -339,8 +343,8 @@ class MeasureEmbedder(CountEmbedder):
         """
         List output features and measures, in the order of output columns.
 
-        Features without a key in `measures` get the measures found for them, or all measures if
-        `found` is None (expected output features).
+        Features without a key in `expected_output_measures` get the measures found for them, or
+        all measures if `found` is None (expected output features).
         """
         output_columns: list[tuple[str, Measure]] = []
         for feature in features:
@@ -388,7 +392,7 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
         ] = None,
         count_subcategories: bool = False,
         normalize: bool = False,
-        measures: Optional[GroupedOsmTagsMeasures] = None,
+        expected_output_measures: Optional[GroupedOsmTagsMeasures] = None,
         aggregation_function: Literal["average", "median", "sum", "min", "max"] = "average",
         num_of_multiprocessing_workers: int = -1,
         multiprocessing_activation_threshold: Optional[int] = None,
@@ -408,8 +412,9 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
                 The features that are expected to be found in the resulting embedding, named like
                 in the `CountEmbedder` (without the measure suffix). If not None, the output has
-                `_count`, `_length` and `_area` columns (or the ones set in `measures`) for every
-                expected feature, missing ones filled with 0, and no other columns.
+                `_count`, `_length` and `_area` columns (or the ones set in
+                `expected_output_measures`) for every expected feature, missing ones filled with 0,
+                and no other columns.
                 Defaults to None.
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
@@ -417,20 +422,20 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
             normalize (bool, optional): Whether to divide counts by the region area in square
                 kilometres, lengths by the length of the region boundary and areas by the region
                 area. Regions with zero area or boundary length get 0. Defaults to False.
-            measures (GroupedOsmTagsMeasures, optional): Measures returned for given features,
-                one or several per feature, to skip geometry types that a feature has only on the
-                side. `"length"` measures only lines and `"area"` only polygons, while `"count"`
-                counts features of every geometry type, each once per region it intersects (like
-                the `CountEmbedder`, so a multipoint counts once). Keys are feature column names
-                (an OSM key, group or tile layer), e.g. `{"buildings": "area", "pois": "count",
-                "dams": ["length", "area"]}` for Shortbread layers. A key can map to a nested
-                level shaped like the filter: OSM keys of a group, then their values, e.g.
-                `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets
-                the measures of the level itself. Nested names are joined like `CountEmbedder`
-                columns (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can
-                also be given flat. A column gets the measures of all names nested in it, and a
-                subcategory without a name of its own gets the `"*"` measures of the closest
-                level above it. Features without measures get the default ones. Defaults to None.
+            expected_output_measures (GroupedOsmTagsMeasures, optional): Measures returned for given
+                features, one or several per feature, to skip geometry types that a feature has only
+                on the side. `"length"` measures only lines and `"area"` only polygons, while
+                `"count"` counts features of every geometry type, each once per region it intersects
+                (like the `CountEmbedder`, so a multipoint counts once). Keys are feature column
+                names (an OSM key, group or tile layer), e.g. `{"buildings": "area", "pois":
+                "count", "dams": ["length", "area"]}` for Shortbread layers. A key can map to a
+                nested level shaped like the filter: OSM keys of a group, then their values, e.g.
+                `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets the
+                measures of the level itself. Nested names are joined like `CountEmbedder` columns
+                (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
+                given flat. A column gets the measures of all names nested in it, and a subcategory
+                without a name of its own gets the `"*"` measures of the closest level above it.
+                Features without measures get the default ones. Defaults to None.
             aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
                 Function used to aggregate data from the neighbours. Defaults to average.
             num_of_multiprocessing_workers (int, optional): Number of workers used for
@@ -443,9 +448,12 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
 
         Raises:
             ValueError: If `neighbourhood_distance` is negative.
-            ValueError: If `measures` holds names other than "count", "length" and "area".
+            ValueError: If `expected_output_measures` holds names other than "count", "length"
+                and "area".
         """
-        super().__init__(expected_output_features, count_subcategories, normalize, measures)
+        super().__init__(
+            expected_output_features, count_subcategories, normalize, expected_output_measures
+        )
         self._init_context(
             neighbourhood,
             neighbourhood_distance,

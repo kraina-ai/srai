@@ -403,7 +403,7 @@ def test_measures_select_geometry_types(
     expected_columns: list[str],
 ) -> None:
     """Test that only the chosen measures of a feature column are returned."""
-    embedder = MeasureEmbedder(count_subcategories=False, measures={"x": measures})
+    embedder = MeasureEmbedder(count_subcategories=False, expected_output_measures={"x": measures})
     result = _embed(embedder, regions_gdf, mixed_features_gdf)
     default = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, mixed_features_gdf)
 
@@ -417,7 +417,7 @@ def test_count_measure_counts_features_once(
     regions_gdf: gpd.GeoDataFrame, mixed_features_gdf: gpd.GeoDataFrame
 ) -> None:
     """Test that "count" counts every feature once per region, whatever its geometry and parts."""
-    embedder = MeasureEmbedder(count_subcategories=False, measures={"x": "count"})
+    embedder = MeasureEmbedder(count_subcategories=False, expected_output_measures={"x": "count"})
     result = _embed(embedder, regions_gdf, mixed_features_gdf)
 
     # a: the polygon (two parts), the point, the line and the multipoint (two points); b: the
@@ -429,7 +429,9 @@ def test_subcategory_measures_override_column(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
 ) -> None:
     """Test that measures of a subcategory take precedence over measures of its column."""
-    embedder = MeasureEmbedder(measures={"amenity": "count", "amenity_parking": "area"})
+    embedder = MeasureEmbedder(
+        expected_output_measures={"amenity": "count", "amenity_parking": "area"}
+    )
     result = _embed(embedder, regions_gdf, features_gdf)
 
     assert [col for col in result.columns if col.startswith("amenity")] == [
@@ -445,7 +447,8 @@ def test_measures_with_expected_output_features(
 ) -> None:
     """Test that expected features get only their chosen measures."""
     embedder = MeasureEmbedder(
-        ["amenity_parking", "leisure_park"], measures={"amenity": "count", "leisure": ["area"]}
+        ["amenity_parking", "leisure_park"],
+        expected_output_measures={"amenity": "count", "leisure": ["area"]},
     )
     result = _embed(embedder, regions_gdf, features_gdf)
 
@@ -473,7 +476,7 @@ def test_nested_measures(
     }
 
     result = _embed(
-        MeasureEmbedder(count_subcategories=count_subcategories, measures=measures),
+        MeasureEmbedder(count_subcategories=count_subcategories, expected_output_measures=measures),
         regions_gdf,
         grouped,
     )
@@ -502,7 +505,7 @@ def test_nested_measures(
 def test_geofabrik_layers_measures() -> None:
     """Test that the Geofabrik measures cover the groups of the Geofabrik filter."""
     assert GEOFABRIK_LAYERS_MEASURES.keys() == GEOFABRIK_LAYERS.keys()
-    embedder = MeasureEmbedder(GEOFABRIK_LAYERS, measures=GEOFABRIK_LAYERS_MEASURES)
+    embedder = MeasureEmbedder(GEOFABRIK_LAYERS, expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
     assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
     assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
 
@@ -511,7 +514,7 @@ def test_unknown_measure() -> None:
     """Test that a measure name other than count, length and area is rejected."""
     measures: Any = {"x": ["area", "volume"]}
     with pytest.raises(ValueError, match="volume"):
-        MeasureEmbedder(measures=measures)
+        MeasureEmbedder(expected_output_measures=measures)
 
 
 @pytest.mark.parametrize("concatenate_vectors", [False, True])  # type: ignore
@@ -521,7 +524,7 @@ def test_contextual_measure_embedder(
     """Test that measures are averaged over neighbours like in the ContextualCountEmbedder."""
     joint = IntersectionJoiner().transform(gdf_regions, gdf_features)
     measures: Any = {"amenity": "count"}
-    base = MeasureEmbedder(count_subcategories=False, measures=measures).transform(
+    base = MeasureEmbedder(count_subcategories=False, expected_output_measures=measures).transform(
         gdf_regions, gdf_features, joint
     )
     assert list(base.columns) == ["leisure_area", "amenity_count"]
@@ -532,7 +535,7 @@ def test_contextual_measure_embedder(
         H3Neighbourhood(),
         neighbourhood_distance=1,
         concatenate_vectors=concatenate_vectors,
-        measures=measures,
+        expected_output_measures=measures,
     ).transform(gdf_regions, gdf_features, joint)
 
     if concatenate_vectors:
