@@ -17,9 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `return_points` parameter in the `spatial_split` function to get the points of each split instead of their positions
 - `keep_clusters`, `cluster_distance` and `cluster_neighbours` parameters in the spatial splitting functions, keeping clusters of close points in a single split
 - Example notebooks for the spatial splitting functions in the `examples/use_cases/spatial_split` directory, with the spatial splitting tutorial moved there
+- `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 
 ### Changed
 
+- Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
@@ -50,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
 - More retries with longer waits of failed requests for GeoParquet files of geoBoundaries in the `AdministrativeBoundaryRegionalizer`
 - Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
