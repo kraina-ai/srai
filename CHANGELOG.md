@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 - `MeasureEmbedder` measuring the parts of features inside each region: counts of points, geodesic lengths of lines in metres and areas of polygons in square metres, optionally normalized by the region boundary length and area, with `_count`, `_length` and `_area` column suffixes [#548](https://github.com/kraina-ai/srai/issues/548)
+- `MeasureEmbedder` measuring the parts of features inside each region: counts of points, geodesic lengths of lines in metres and areas of polygons in square metres, optionally normalized by the region boundary length and area, with `_count`, `_length` and `_area` column suffixes, and a `measures` parameter choosing the measures of given features [#548](https://github.com/kraina-ai/srai/issues/548)
 - `ContextualMeasureEmbedder` and `ContextualEmbedderMixin`, which adds the neighbourhood context of the `ContextualCountEmbedder` to other embedders
 
 ### Changed

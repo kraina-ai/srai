@@ -9,7 +9,7 @@ import pandas as pd
 import pyproj
 import pytest
 import shapely
-from pandas.testing import assert_frame_equal
+from pandas.testing import assert_frame_equal, assert_series_equal
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 
 from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
@@ -61,6 +61,34 @@ def features_gdf() -> gpd.GeoDataFrame:
             ["bench", "benches", "parking_point", "parking_area", "road", "forest"],
             name=FEATURES_INDEX,
         ),
+        crs=WGS84_CRS,
+    )
+
+
+@pytest.fixture  # type: ignore
+def mixed_features_gdf() -> gpd.GeoDataFrame:
+    """Get a polygon, a point, a line and a multipoint under one feature column."""
+    u_shape = Polygon(
+        [
+            (17.008, 51.102),
+            (17.012, 51.102),
+            (17.012, 51.108),
+            (17.008, 51.108),
+            (17.008, 51.107),
+            (17.011, 51.107),
+            (17.011, 51.103),
+            (17.008, 51.103),
+        ]
+    )  # two separate parts in region a
+    return gpd.GeoDataFrame(
+        {"x": ["u", "point", "road", "points"]},
+        geometry=[
+            u_shape,
+            Point(17.005, 51.105),
+            ROAD,
+            MultiPoint([(17.003, 51.103), (17.004, 51.104)]),
+        ],
+        index=pd.Index(["u", "point", "road", "points"], name=FEATURES_INDEX),
         crs=WGS84_CRS,
     )
 
@@ -255,18 +283,97 @@ def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:
     assert not features.geometry.iloc[0].is_valid  # input is not modified
 
 
+@pytest.mark.parametrize(  # type: ignore
+    "measures,expected_columns",
+    [
+        ("area", ["x_area"]),
+        (["length", "area"], ["x_length", "x_area"]),
+        (["area", "count"], ["x_count", "x_area"]),
+    ],
+)
+def test_measures_select_geometry_types(
+    regions_gdf: gpd.GeoDataFrame,
+    mixed_features_gdf: gpd.GeoDataFrame,
+    measures: Any,
+    expected_columns: list[str],
+) -> None:
+    """Test that only the chosen measures of a feature column are returned."""
+    embedder = MeasureEmbedder(count_subcategories=False, measures={"x": measures})
+    result = _embed(embedder, regions_gdf, mixed_features_gdf)
+    default = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, mixed_features_gdf)
+
+    assert list(default.columns) == ["x_count", "x_length", "x_area"]
+    assert list(result.columns) == expected_columns
+    for col in set(expected_columns) - {"x_count"}:
+        assert_series_equal(result[col], default[col])
+
+
+def test_count_measure_counts_features_once(
+    regions_gdf: gpd.GeoDataFrame, mixed_features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that "count" counts every feature once per region, whatever its geometry and parts."""
+    embedder = MeasureEmbedder(count_subcategories=False, measures={"x": "count"})
+    result = _embed(embedder, regions_gdf, mixed_features_gdf)
+
+    # a: the polygon (two parts), the point, the line and the multipoint (two points); b: the
+    # polygon and the line
+    assert result["x_count"].tolist() == [4, 2]
+
+
+def test_subcategory_measures_override_column(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that measures of a subcategory take precedence over measures of its column."""
+    embedder = MeasureEmbedder(measures={"amenity": "count", "amenity_parking": "area"})
+    result = _embed(embedder, regions_gdf, features_gdf)
+
+    assert [col for col in result.columns if col.startswith("amenity")] == [
+        "amenity_bench_count",
+        "amenity_parking_area",
+    ]
+    assert result["amenity_bench_count"].tolist() == [2, 1]  # the multipoint counts once
+    assert "highway_primary_length" in result.columns  # features without a key keep defaults
+
+
+def test_measures_with_expected_output_features(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that expected features get only their chosen measures."""
+    embedder = MeasureEmbedder(
+        ["amenity_parking", "leisure_park"], measures={"amenity": "count", "leisure": ["area"]}
+    )
+    result = _embed(embedder, regions_gdf, features_gdf)
+
+    assert list(result.columns) == ["amenity_parking_count", "leisure_park_area"]
+    assert result["amenity_parking_count"].tolist() == [0, 2]
+
+
+def test_unknown_measure() -> None:
+    """Test that a measure name other than count, length and area is rejected."""
+    measures: Any = {"x": ["area", "volume"]}
+    with pytest.raises(ValueError, match="volume"):
+        MeasureEmbedder(measures=measures)
+
+
 @pytest.mark.parametrize("concatenate_vectors", [False, True])  # type: ignore
 def test_contextual_measure_embedder(
     gdf_regions: gpd.GeoDataFrame, gdf_features: gpd.GeoDataFrame, concatenate_vectors: bool
 ) -> None:
     """Test that measures are averaged over neighbours like in the ContextualCountEmbedder."""
     joint = IntersectionJoiner().transform(gdf_regions, gdf_features)
-    base = MeasureEmbedder(count_subcategories=False).transform(gdf_regions, gdf_features, joint)
+    measures: Any = {"amenity": "count"}
+    base = MeasureEmbedder(count_subcategories=False, measures=measures).transform(
+        gdf_regions, gdf_features, joint
+    )
+    assert list(base.columns) == ["leisure_area", "amenity_count"]
     # the three hexagons are all neighbours of each other
     neighbours_average = (base.sum() - base) / 2
 
     result = ContextualMeasureEmbedder(
-        H3Neighbourhood(), neighbourhood_distance=1, concatenate_vectors=concatenate_vectors
+        H3Neighbourhood(),
+        neighbourhood_distance=1,
+        concatenate_vectors=concatenate_vectors,
+        measures=measures,
     ).transform(gdf_regions, gdf_features, joint)
 
     if concatenate_vectors:

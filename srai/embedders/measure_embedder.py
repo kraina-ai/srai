@@ -20,7 +20,8 @@ from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 from srai.neighbourhoods import Neighbourhood
 from srai.neighbourhoods._base import IndexType
 
-MEASURES = ("count", "length", "area")
+Measure = Literal["count", "length", "area"]
+MEASURES: tuple[Measure, ...] = ("count", "length", "area")
 """Output column suffixes for point, line and polygon features, in this order."""
 
 _GEOD = pyproj.Geod(ellps="WGS84")
@@ -44,6 +45,7 @@ class MeasureEmbedder(CountEmbedder):
         ] = None,
         count_subcategories: bool = True,
         normalize: bool = False,
+        measures: Optional[dict[str, Union[Measure, list[Measure]]]] = None,
     ) -> None:
         """
         Init MeasureEmbedder.
@@ -53,17 +55,39 @@ class MeasureEmbedder(CountEmbedder):
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
                 The features that are expected to be found in the resulting embedding, named like
                 in the `CountEmbedder` (without the measure suffix). If not None, the output has
-                `_count`, `_length` and `_area` columns for every expected feature, missing ones
-                filled with 0, and no other columns. Defaults to None.
+                `_count`, `_length` and `_area` columns (or the ones set in `measures`) for every
+                expected feature, missing ones filled with 0, and no other columns.
+                Defaults to None.
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
                 Defaults to True.
             normalize (bool, optional): Whether to divide lengths by the length of the region
                 boundary and areas by the region area. Counts are never normalized.
                 Defaults to False.
+            measures (dict[str, Union[Measure, list[Measure]]], optional): Measures returned for
+                given features, one or several per feature, to skip geometry types that a feature
+                has only on the side. For example `{"buildings": "area", "pois": "count",
+                "dams": ["length", "area"]}` for Shortbread layers. Keys are feature column names
+                (an OSM key, group or tile layer) or, with `count_subcategories`, full subcategory
+                names (e.g. `amenity_pub`), which take precedence over their column. `"length"`
+                measures only lines and `"area"` only polygons, while `"count"` counts features
+                of every geometry type, each once per region it intersects (like the
+                `CountEmbedder`, so a multipoint counts once). Other geometry types of a feature
+                are not measured. Features without a key get the default measures. Defaults to
+                None.
+
+        Raises:
+            ValueError: If `measures` holds names other than "count", "length" and "area".
         """
         super().__init__(expected_output_features, count_subcategories)
         self.normalize = normalize
+        self.measures: dict[str, tuple[Measure, ...]] = {
+            feature: (allowed,) if isinstance(allowed, str) else tuple(allowed)
+            for feature, allowed in (measures or {}).items()
+        }
+        unknown = {m for allowed in self.measures.values() for m in allowed} - set(MEASURES)
+        if unknown:
+            raise ValueError(f"Unknown measures {sorted(unknown)}, expected some of {MEASURES}.")
 
     def transform(
         self,
@@ -84,8 +108,8 @@ class MeasureEmbedder(CountEmbedder):
         (area in an equal-area projection, in square metres). A column holding features of
         several geometry types (e.g. points and polygons of amenities) gives a column for each
         of them. Without `expected_output_features` only the measures of geometry types present
-        in features_gdf are returned. Geometries are measured in WGS84, after reprojecting them
-        if needed.
+        in features_gdf are returned. `measures` replaces them with chosen measures for given
+        features. Geometries are measured in WGS84, after reprojecting them if needed.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -111,7 +135,10 @@ class MeasureEmbedder(CountEmbedder):
                 raise ValueError(
                     "Cannot embed with empty features_gdf and no expected_output_features."
                 )
-            return pd.DataFrame(0, index=regions_gdf.index, columns=list(self._expected_columns()))
+            output_columns = self._output_columns(list(self.expected_output_features), None)
+            return pd.DataFrame(
+                0, index=regions_gdf.index, columns=[f"{f}_{m}" for f, m in output_columns]
+            )
 
         regions = _to_wgs84(regions_gdf)
         region_ids = joint_gdf.index.get_level_values(0)
@@ -142,10 +169,9 @@ class MeasureEmbedder(CountEmbedder):
                 "_value": measures,
             }
         ).lazy()
-        sums = (
-            joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
-            .group_by(REGIONS_INDEX, "_measure")
-            .agg((pl.col(col) * pl.col("_value")).sum() for col in feature_columns)
+        joint_with_encodings = joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
+        sums = joint_with_encodings.group_by(REGIONS_INDEX, "_measure").agg(
+            (pl.col(col) * pl.col("_value")).sum() for col in feature_columns
         )
 
         regions_df = pl.from_pandas(regions_gdf[[]], include_index=True).lazy()
@@ -164,25 +190,39 @@ class MeasureEmbedder(CountEmbedder):
                 how="left",
                 maintain_order="left",
             )
+        counted = [col for col in feature_columns if "count" in self._measures_of(col, ())]
+        if counted:
+            # features counted once per region they intersect, whatever their geometry type
+            regions_df = regions_df.join(
+                joint_with_encodings.group_by(REGIONS_INDEX).agg(
+                    pl.col(col).sum().alias(f"_features_{col}") for col in counted
+                ),
+                on=REGIONS_INDEX,
+                how="left",
+                maintain_order="left",
+            )
 
         if self.expected_output_features is None:
-            output_columns = self._present_columns(
-                features_gdf.geometry, feature_encodings, feature_columns
-            )
+            found = self._found_measures(features_gdf.geometry, feature_encodings, feature_columns)
+            output_columns = self._output_columns(feature_columns, found)
         else:
-            output_columns = self._expected_columns()
+            output_columns = self._output_columns(list(self.expected_output_features), None)
 
         measured_columns = regions_df.collect_schema().names()
         values = []
-        for col, measure in output_columns.items():
+        for feature, measure in output_columns:
+            col = f"{feature}_{measure}"
             dtype = pl.Int64 if measure == "count" else pl.Float64
-            if col not in measured_columns:
+            source = col
+            if measure == "count" and feature in counted:
+                source = f"_features_{feature}"
+            if source not in measured_columns:
                 values.append(pl.lit(0, dtype).alias(col))
                 continue
-            value = pl.col(col).fill_null(0)
+            value = pl.col(source).fill_null(0)
             if self.normalize and measure != "count":
                 value = value / pl.col(f"_{measure}")
-            values.append(value.cast(dtype))
+            values.append(value.cast(dtype).alias(col))
 
         return (
             _collect_streaming(regions_df.select(REGIONS_INDEX, *values))
@@ -190,19 +230,46 @@ class MeasureEmbedder(CountEmbedder):
             .set_index(REGIONS_INDEX)
         )
 
-    def _expected_columns(self) -> dict[str, str]:
-        """Map output columns to their measures: all measures of every expected feature."""
-        assert self.expected_output_features is not None
-        return {
-            f"{feature}_{measure}": measure
-            for feature in self.expected_output_features
-            for measure in MEASURES
-        }
+    def _measures_of(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
+        """
+        Get the measures set in `measures` for a feature.
 
-    def _present_columns(
+        Args:
+            feature (str): Feature name without the measure suffix, e.g. `amenity_pub`.
+            default (tuple[Measure, ...]): Measures returned if the feature has no key.
+
+        Returns:
+            tuple[Measure, ...]: Measures of the feature key or, with `count_subcategories`,
+            of the longest feature column name the feature starts with.
+        """
+        if feature in self.measures:
+            return self.measures[feature]
+        if self.count_subcategories:
+            columns = [col for col in self.measures if feature.startswith(f"{col}_")]
+            if columns:
+                return self.measures[max(columns, key=len)]
+        return default
+
+    def _output_columns(
+        self, features: list[str], found: Optional[dict[str, tuple[Measure, ...]]]
+    ) -> list[tuple[str, Measure]]:
+        """
+        List output features and measures, in the order of output columns.
+
+        Features without a key in `measures` get the measures found for them, or all measures if
+        `found` is None (expected output features).
+        """
+        output_columns: list[tuple[str, Measure]] = []
+        for feature in features:
+            default = MEASURES if found is None else found.get(feature, ())
+            allowed = self._measures_of(feature, default)
+            output_columns.extend((feature, measure) for measure in MEASURES if measure in allowed)
+        return output_columns
+
+    def _found_measures(
         self, features: gpd.GeoSeries, feature_encodings: pl.LazyFrame, feature_columns: list[str]
-    ) -> dict[str, str]:
-        """Map output columns to their measures: measures of geometry types found per column."""
+    ) -> dict[str, tuple[Measure, ...]]:
+        """Get the measures of geometry types found in features_gdf for each feature column."""
         feature_measures = pl.DataFrame(
             {
                 FEATURES_INDEX: pl.from_pandas(features.index.to_series()),
@@ -216,10 +283,8 @@ class MeasureEmbedder(CountEmbedder):
         )
         found_by_measure = {row.pop("_measure"): row for row in found.iter_rows(named=True)}
         return {
-            f"{col}_{measure}": measure
+            col: tuple(m for m in MEASURES if found_by_measure.get(m, {}).get(col))
             for col in feature_columns
-            for measure in MEASURES
-            if found_by_measure.get(measure, {}).get(col)
         }
 
 
@@ -236,6 +301,7 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
         ] = None,
         count_subcategories: bool = False,
         normalize: bool = False,
+        measures: Optional[dict[str, Union[Measure, list[Measure]]]] = None,
         aggregation_function: Literal["average", "median", "sum", "min", "max"] = "average",
         num_of_multiprocessing_workers: int = -1,
         multiprocessing_activation_threshold: Optional[int] = None,
@@ -255,14 +321,26 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
                 The features that are expected to be found in the resulting embedding, named like
                 in the `CountEmbedder` (without the measure suffix). If not None, the output has
-                `_count`, `_length` and `_area` columns for every expected feature, missing ones
-                filled with 0, and no other columns. Defaults to None.
+                `_count`, `_length` and `_area` columns (or the ones set in `measures`) for every
+                expected feature, missing ones filled with 0, and no other columns.
+                Defaults to None.
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
                 Defaults to False.
             normalize (bool, optional): Whether to divide lengths by the length of the region
                 boundary and areas by the region area. Counts are never normalized.
                 Defaults to False.
+            measures (dict[str, Union[Measure, list[Measure]]], optional): Measures returned for
+                given features, one or several per feature, to skip geometry types that a feature
+                has only on the side. For example `{"buildings": "area", "pois": "count",
+                "dams": ["length", "area"]}` for Shortbread layers. Keys are feature column names
+                (an OSM key, group or tile layer) or, with `count_subcategories`, full subcategory
+                names (e.g. `amenity_pub`), which take precedence over their column. `"length"`
+                measures only lines and `"area"` only polygons, while `"count"` counts features
+                of every geometry type, each once per region it intersects (like the
+                `CountEmbedder`, so a multipoint counts once). Other geometry types of a feature
+                are not measured. Features without a key get the default measures. Defaults to
+                None.
             aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
                 Function used to aggregate data from the neighbours. Defaults to average.
             num_of_multiprocessing_workers (int, optional): Number of workers used for
@@ -275,8 +353,9 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
 
         Raises:
             ValueError: If `neighbourhood_distance` is negative.
+            ValueError: If `measures` holds names other than "count", "length" and "area".
         """
-        super().__init__(expected_output_features, count_subcategories, normalize)
+        super().__init__(expected_output_features, count_subcategories, normalize, measures)
         self._init_context(
             neighbourhood,
             neighbourhood_distance,
