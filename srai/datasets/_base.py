@@ -269,15 +269,14 @@ class PointDataset(HuggingFaceDataset):
         if self.resolution is None:
             self.resolution = resolution
         target_column = target_column if target_column is not None else self.target
-        if target_column is None:
-            target_column = "count"
 
         gdf = self.train_gdf
         gdf_ = gdf.copy()
 
         train, test = train_test_spatial_split(
             gdf_,
-            parent_h3_resolution=resolution,
+            h3_resolution=resolution,
+            keep_clusters=False,  # splits are aggregated to these H3 cells
             target_column=target_column,
             test_size=test_size,
             n_bins=n_bins,
