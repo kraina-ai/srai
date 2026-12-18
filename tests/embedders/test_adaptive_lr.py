@@ -18,7 +18,7 @@ def test_restores_weights_of_best_validation() -> None:
     )
     callback = adaptive_lr_callback("val_loss")
     best = None
-    for value, loss in [(1.0, 0.9), (2.0, 0.5), (3.0, 0.7), (4.0, 0.8)]:
+    for value, loss in ((1.0, 0.9), (2.0, 0.5), (3.0, 0.7), (4.0, 0.8)):
         with torch.no_grad():
             module.weight.fill_(value)
         trainer.callback_metrics["val_loss"] = torch.tensor(loss)
