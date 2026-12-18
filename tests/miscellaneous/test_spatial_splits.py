@@ -1025,6 +1025,30 @@ def test_cluster_neighbours(params: dict[str, Any], joined: bool) -> None:
     assert (split_of[2] == split_of[0]) == joined
 
 
+def test_neighbours_bring_regions_back() -> None:
+    """Test if more neighbours are tried after too few regions are left."""
+    xs = [0, 1, 2, 3, 4, 5.5, 6.5, 7.5, 8.5, 9.5, *range(100, 110), *range(200, 210)]
+    labels = list("AAACCBBBCC") + ["A"] * 10 + ["B"] * 10
+    points = gpd.GeoSeries.from_xy(xs, np.zeros(len(xs)), crs=3857)
+    regions = gpd.GeoSeries(
+        [
+            MultiPolygon(
+                [
+                    box(x - 0.25, -1, x + 0.25, 1)
+                    for x, point_label in zip(xs, labels)
+                    if point_label == label
+                ]
+            )
+            for label in "ABC"
+        ],
+        crs=3857,
+    )
+    splits = spatial_split(
+        points, [1 / 3] * 3, regions, cluster_distance=1, random_state=0, verbose=False
+    )
+    assert all(len(split) == 10 for split in splits)
+
+
 @pytest.mark.parametrize("neighbours", [-1, 1.5, True])  # type: ignore
 def test_wrong_cluster_neighbours(points: gpd.GeoDataFrame, neighbours: Any) -> None:
     """Test if cluster neighbours must be a non-negative integer."""
@@ -1033,10 +1057,14 @@ def test_wrong_cluster_neighbours(points: gpd.GeoDataFrame, neighbours: Any) -> 
 
 
 def test_too_many_close_pairs(points: gpd.GeoDataFrame, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test if too many close pairs skip the automatic distance and reject the given one."""
+    """Test if too many close pairs skip the automatic values and reject the given ones."""
     monkeypatch.setattr(_inputs, "MAX_CLOSE_PAIRS", 10)
     with pytest.raises(ValueError, match="pairs of points are closer"):
         spatial_split(points, [0.8, 0.2], 7, cluster_distance=1000, verbose=False)
+    with pytest.raises(ValueError, match="largest distance to the joined neighbours"):
+        spatial_split(
+            points, [0.8, 0.2], 7, cluster_distance=0, cluster_neighbours=1, verbose=False
+        )
     automatic = spatial_split(points, [0.8, 0.2], 7, random_state=0, verbose=False)
     plain = spatial_split(points, [0.8, 0.2], 7, keep_clusters=False, random_state=0, verbose=False)
     assert are_equal(automatic, plain)

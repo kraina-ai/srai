@@ -291,6 +291,12 @@ def _keep_clusters_together(
             break
     else:
         query_distance = 0.0
+    if neighbours and query_distance < automatic_distances[0]:
+        raise ValueError(
+            f"More than {MAX_CLOSE_PAIRS} pairs of points are closer than"
+            f" {automatic_distances[0]:.1f} m, the largest distance to the joined neighbours."
+            " Use cluster_neighbours=0, or keep_clusters=False without cluster_neighbours."
+        )
     if distance is not None and distance > query_distance:
         raise ValueError(
             f"More than {MAX_CLOSE_PAIRS} pairs of points are closer than {distance} m."
@@ -319,7 +325,7 @@ def _keep_clusters_together(
                 break
             new_groups = _get_majority_groups(clusters, groups)
             if len(pd.unique(new_groups)) < min_groups:
-                break
+                continue  # more neighbours can change the majorities and bring regions back
             selected = (selected_distance, selected_neighbours, new_groups)
         if selected is not None:
             break
