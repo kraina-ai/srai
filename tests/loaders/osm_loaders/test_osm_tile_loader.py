@@ -19,7 +19,7 @@ from srai.constants import WGS84_CRS
 from srai.loaders import VectorTiles
 from srai.loaders.osm_loaders import OSMTileLoader
 from srai.loaders.osm_loaders import osm_tile_loader as module
-from srai.loaders.vector_tiles import _MBTiles
+from srai.loaders.vector_loaders.vector_tiles import _MBTiles
 
 pytest.importorskip("ml2drender")
 

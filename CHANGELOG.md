@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
 - `Loc2VecEmbedder` learning embeddings of regions from map tiles with a triplet network (SoftPN loss), after the Loc2Vec post of Sentiance (2018): 12 binary channels rendered from Shortbread vector tiles by `Loc2VecTileRenderer`, training on frames of several cities with batches of one city each, opt-in L2 normalization of embeddings; `fit` stops on its own on a spatial validation split, like hex2vec and GeoVeX
 - `LOC2VEC_CHANNELS` and `LOC2VEC_CHANNEL_GEOMETRY` OSM filters with the channels of Loc2Vec tiles
+- Remote PMTiles files in `VectorTiles`, read with HTTP range requests and kept in the same MBTiles cache as remote VersaTiles containers
+- `StyleRenderer` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
+- `srai.loaders.vector_loaders` module with `VectorTiles` and `StyleRenderer`
 
 ### Changed
 
@@ -51,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- More retries with longer waits of failed requests for GeoParquet files of geoBoundaries in the `AdministrativeBoundaryRegionalizer`
 - Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
 - Row order of the `CountEmbedder` output (and of the embedders based on it), which no longer followed the `regions_gdf` index after the switch to the streaming engine
@@ -65,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Missing and empty geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error, also in a list of seeds, which keeps positions in the list as the index of regions
 - Overlapping `VoronoiRegionalizer` regions next to the poles for dense grids of seeds (long, thin regions at the border of a grid)
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
+- Helper columns used for stratification left in the train split by the `TrajectoryDataset.train_test_split` method
+- Docstrings of the `train_test_split` methods in datasets now state that `force_split=True` discards rows from the overwritten split
 
 ## [0.10.2] - 2025-11-04
 

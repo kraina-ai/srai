@@ -18,7 +18,8 @@ from shapely.geometry.base import BaseGeometry
 
 from srai._optional import import_optional_dependencies
 from srai.loaders._base import prepare_area_gdf_for_loader
-from srai.loaders.vector_tiles import VectorTiles, _client, _request, _run
+from srai.loaders.vector_loaders.rendering import StyleRenderer
+from srai.loaders.vector_loaders.vector_tiles import VectorTiles, _client, _request, _run
 from srai.regionalizers.slippy_map_regionalizer import SlippyMapRegionalizer
 
 from .osm_tile_data_collector import (
@@ -62,8 +63,6 @@ _MAX_BYTES = 50 * 1024**2
 _PARALLEL_REQUESTS = 4
 # Vector sources of tiles.versatiles.org, read from the containers of download.versatiles.org.
 _VERSATILES_TILES = re.compile(r"https://tiles\.versatiles\.org/tiles/([\w-]+)/\{z\}/\{x\}/\{y\}$")
-# Pseudo URL of the tiles of a source read from VectorTiles: {_VECTOR_TILES}{source}/{z}/{x}/{y}.
-_VECTOR_TILES = "srai-vector-tiles://"
 
 
 class OSMTileLoader:
@@ -204,25 +203,19 @@ class OSMTileLoader:
         return _run(self._render([(x, y, idx)]))[0]
 
     async def _render(self, tiles: list[tuple[int, int, Any]]) -> list[Any]:
-        from ml2drender import Renderer, View
+        from ml2drender import View
         from PIL import Image
 
         semaphore = asyncio.Semaphore(_PARALLEL_REQUESTS)
         counts = {"requests": 0, "bytes": 0}
         async with _client() as client:
-            stores: dict[str, tuple[VectorTiles, Any]] = {}
 
             def count(size: int) -> None:
                 counts["bytes"] += size
                 if counts["bytes"] > _MAX_BYTES:
                     raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
 
-            async def load(url: str) -> Optional[bytes]:
-                if url.startswith(_VECTOR_TILES):
-                    name, z, x, y = url[len(_VECTOR_TILES) :].rsplit("/", 3)
-                    store, read = stores[name]
-                    xy = (int(x), int(y))
-                    return (await store._get_tiles(int(z), {xy}, read)).get(xy)
+            async def fetch(url: str) -> Optional[bytes]:
                 public = urlparse(url).hostname in _PUBLIC_SERVERS
                 if public:
                     counts["requests"] += 1
@@ -235,23 +228,23 @@ class OSMTileLoader:
 
             style = _resolve_style(self.style)
             if isinstance(style, str):
-                data = await load(style)
+                data = await fetch(style)
                 if data is None:
                     raise ValueError(f"Style not found: {style}")
                 style = json.loads(data)
             style = _with_symbols(style, self.symbols)
             used = {layer.get("source") for layer in style.get("layers", [])}
+            archives = {}
             for name, store in self._stores(style).items():
                 if name in used:  # sources of left out symbol layers are not downloaded
-                    stores[name] = (store, store._read(client))
-                    style = await self._read_from(style, name, *stores[name], tiles)
+                    archives[name] = await self._download(store, store._read(client), tiles)
             # ponytail: one renderer keeps every decoded tile of a call, load huge areas in parts.
-            renderer = Renderer(style, load)
+            renderer = StyleRenderer(style, archives, fetch=fetch)
+            views = [View.tile(self.zoom, x, y, self.tile_size) for x, y, _ in tiles]
+            if self.verbose:
+                print(f"Rendering {len(views)} tiles of zoom {self.zoom}")
             stored = []
-            for x, y, idx in tiles:
-                if self.verbose:
-                    print(f"Rendering tile {self.zoom}/{x}/{y}")
-                rgba = await renderer.render_view(View.tile(self.zoom, x, y, self.tile_size))
+            for (_, _, idx), (rgba,) in zip(tiles, await renderer.render(views)):
                 size = (self.tile_size, self.tile_size)
                 # Maps are opaque: RGB, which every image format can store.
                 image = Image.frombytes("RGBA", size, rgba).convert("RGB")
@@ -278,30 +271,22 @@ class OSMTileLoader:
                 stores[name] = self._versatiles[tileset]
         return stores
 
-    async def _read_from(
-        self,
-        style: dict[str, Any],
-        name: str,
-        store: VectorTiles,
-        read: Any,
-        tiles: list[tuple[int, int, Any]],
-    ) -> dict[str, Any]:
-        """Return `style` with the source `name` read from `store`, downloading it for `tiles`."""
+    async def _download(
+        self, store: VectorTiles, read: Any, tiles: list[tuple[int, int, Any]]
+    ) -> Path:
+        """Download the vector tiles of `tiles` from `store`; return its local archive."""
         tilejson = await store._tilejson(read)
         # Styles are drawn at the zoom of 512 pixel tiles, with vector tiles of its integer part.
         zoom = math.floor(self.zoom + math.log2(self.tile_size / 512))
         zoom = min(max(zoom, tilejson["minzoom"]), tilejson["maxzoom"])
         shift = self.zoom - zoom
         if shift >= 0:
-            await store._fetch(zoom, {(x >> shift, y >> shift) for x, y, _ in tiles}, read)
-        source = {
-            "type": "vector",
-            "tiles": [f"{_VECTOR_TILES}{name}/{{z}}/{{x}}/{{y}}"],
-            "minzoom": tilejson["minzoom"],
-            "maxzoom": tilejson["maxzoom"],
-            "attribution": tilejson.get("attribution", ""),
-        }
-        return style | {"sources": style["sources"] | {name: source}}
+            xy = {(x >> shift, y >> shift) for x, y, _ in tiles}
+        else:  # vector tiles of a higher zoom than the rendered ones
+            n = 1 << -shift
+            xy = {(x * n + i, y * n + j) for x, y, _ in tiles for i in range(n) for j in range(n)}
+        await store._fetch(zoom, xy, read)
+        return store._local_path()
 
 
 def _resolve_style(style: Union[str, dict[str, Any]]) -> Union[str, dict[str, Any]]:
