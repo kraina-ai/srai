@@ -29,6 +29,10 @@ BUILDINGS: dict[str, Any] = {
 }
 
 
+async def _collect(renderer: StyleRenderer, views: list[Any]) -> list[list[bytes]]:
+    return [images async for images in renderer.render(views)]
+
+
 def test_render() -> None:
     """Test if views are drawn from the archive, with each style, and nothing is downloaded."""
     from ml2drender import View
@@ -36,7 +40,7 @@ def test_render() -> None:
     empty = {**BUILDINGS, "layers": BUILDINGS["layers"][:1]}
     renderer = StyleRenderer([BUILDINGS, empty], {"shortbread": SHORTBREAD})
     views = [View.tile(15, 2 * 8964 + 1, 2 * 5470 + 1, 256), View.tile(15, 0, 0, 256)]
-    (buildings, background), (outside, _) = asyncio.run(renderer.render(views))
+    (buildings, background), (outside, _) = asyncio.run(_collect(renderer, views))
 
     def drawn(rgba: bytes) -> float:
         return float((np.frombuffer(rgba, np.uint8)[::4] > 127).mean())
@@ -62,6 +66,6 @@ def test_offline() -> None:
     ]
     renderer = StyleRenderer(style, {"shortbread": SHORTBREAD})
     with pytest.raises(RuntimeError, match="Unexpected request"):
-        asyncio.run(renderer.render([View.tile(15, 2 * 8964, 2 * 5470, 256)]))
+        asyncio.run(_collect(renderer, [View.tile(15, 2 * 8964, 2 * 5470, 256)]))
     with pytest.raises(ValueError, match="local"):
         StyleRenderer(BUILDINGS, {"shortbread": "https://download.test/osm.versatiles"})
