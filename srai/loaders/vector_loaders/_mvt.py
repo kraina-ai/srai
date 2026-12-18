@@ -47,8 +47,10 @@ def decode(
     """
     tables = [
         table
-        for start, end in _submessages(tile, 0, len(tile), field=3)
-        if (table := _decode_layer(tile, start, end, zoom, x, y, layers, attributes)) is not None
+        for field, value in _fields(tile, 0, len(tile))
+        if field == 3
+        and (table := _decode_layer(tile, value[0], value[1], zoom, x, y, layers, attributes))
+        is not None
     ]
     if not tables:
         return pd.DataFrame(columns=["mvt_layer", "mvt_id", "geometry"])
@@ -186,12 +188,6 @@ def _fields(buffer: bytes, start: int, end: int) -> Iterator[tuple[int, Any]]:
         else:
             raise ValueError(f"Unsupported protobuf wire type {wire_type}")
         yield key >> 3, value
-
-
-def _submessages(buffer: bytes, start: int, end: int, field: int) -> Iterator[tuple[int, int]]:
-    for number, value in _fields(buffer, start, end):
-        if number == field:
-            yield value
 
 
 def _value(buffer: bytes, start: int, end: int) -> Any:
