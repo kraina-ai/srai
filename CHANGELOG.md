@@ -18,9 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VectorTiles` reading vector tiles of areas from VersaTiles containers, local or remote (downloaded with range requests and kept in an MBTiles file), and local PMTiles and MBTiles files, by default from VersaTiles' planet of OpenStreetMap
 - `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
+- `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 
 ### Changed
 
+- Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
@@ -48,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
 - More retries with longer waits of failed requests for GeoParquet files of geoBoundaries in the `AdministrativeBoundaryRegionalizer`
 - Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
