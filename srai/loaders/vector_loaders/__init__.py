@@ -6,7 +6,7 @@ cache on disk, and drawing them with MapLibre styles. Every user of vector tiles
 them: `OSMTileLoader` and Loc2Vec read the same downloaded tiles.
 """
 
-from srai.loaders.vector_loaders.rendering import StyleRenderer
-from srai.loaders.vector_loaders.vector_tiles import VERSATILES_OSM, VectorTiles
+from srai.loaders.vector_loaders.rendering import render_styles
+from srai.loaders.vector_loaders.vector_tiles import VectorTiles
 
-__all__ = ["VectorTiles", "StyleRenderer", "VERSATILES_OSM"]
+__all__ = ["VectorTiles", "render_styles"]

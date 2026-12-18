@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
 - Remote PMTiles files in `VectorTiles`, read with HTTP range requests and kept in the same MBTiles cache as remote VersaTiles containers
-- `StyleRenderer` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
-- `srai.loaders.vector_loaders` module with `VectorTiles` and `StyleRenderer`
+- `render_styles` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
+- `srai.loaders.vector_loaders` module with `VectorTiles` and `render_styles`
 
 ### Changed
 
