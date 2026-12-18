@@ -155,10 +155,11 @@ class Hex2VecEmbedder(CountEmbedder):
         a constant learning rate for a fixed number of epochs. 15% of the regions (15% of every
         connected part or `negative_sample_areas` group) are held out for validation in blocks of
         H3 cells three resolutions coarser than the regions. The learning rate halves when the
-        validation loss stops improving and training stops once it is at 1% of `learning_rate`.
-        With too few regions for a validation set it trains on all of them at a constant rate for
-        `max_epochs` (default 3), as in the paper, and warns. To train with another schedule,
-        train `Hex2VecModel` directly (see the hex2vec example notebook).
+        validation loss stops improving and training stops once it is at 1% of `learning_rate`;
+        the model keeps the weights of the epoch with the lowest validation loss. With too few
+        regions for a validation set it trains on all of them at a constant rate for `max_epochs`
+        (default 3), as in the paper, and warns. To train with another schedule, train
+        `Hex2VecModel` directly (see the hex2vec example notebook).
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
