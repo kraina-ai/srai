@@ -22,8 +22,13 @@ References:
     1. https://www.geofabrik.de/data/geofabrik-osm-gis-standard-0.7.pdf
 """
 
+from typing import TYPE_CHECKING
+
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
+
+if TYPE_CHECKING:  # pragma: no cover
+    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures, Measure
 
 GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     "public": {
@@ -451,3 +456,73 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
         "waterway": ["riverbank", "dock"],
     },
 }
+
+_POINTS_AND_AREAS: "list[Measure]" = ["count", "area"]
+GEOFABRIK_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
+    # point layers with an associated area layer: pois, pofw, natural, traffic, transport
+    **{
+        group: _POINTS_AND_AREAS
+        for group in (
+            "public",
+            "education",
+            "health",
+            "leisure",
+            "catering",
+            "accommodation",
+            "shopping",
+            "money",
+            "tourism",
+            "miscpoi",
+            "pofw",
+            "fuel_parking",
+            "transport",
+            "air_traffic",
+        )
+    },
+    # cliffs are lines in OSM, while the document keeps only their nodes
+    "natural": {"*": _POINTS_AND_AREAS, "natural": {"cliff": ["count", "length"]}},
+    # piers, dams, weirs and lock gates are often lines, which the document doesn't keep yet
+    "water_traffic": {
+        "*": _POINTS_AND_AREAS,
+        "man_made": {"pier": ["count", "length", "area"]},
+        "waterway": {
+            "dam": ["count", "length", "area"],
+            "weir": ["count", "length"],
+            "lock_gate": ["count", "length"],
+        },
+    },
+    # fences, hedges, tree rows and walls are lines of the barriers layer
+    "traffic": {
+        "*": _POINTS_AND_AREAS,
+        "barrier": {
+            value: "length"
+            for value in ("fence", "wood_fence", "wire_fence", "hedge", "tree_row", "wall")
+        },
+    },
+    # line layers: roads, railways, waterways
+    **{
+        group: "length"
+        for group in (
+            "major_roads",
+            "minor_roads",
+            "highway_links",
+            "very_small_roads",
+            "paths_unsuitable_for_cars",
+            "unkown_roads",
+            "railways",
+            "waterways",
+        )
+    },
+    # polygon layers
+    "buildings": "area",
+    "landuse": "area",
+    "water": "area",
+}
+"""
+Measures of `GEOFABRIK_LAYERS` groups for the `MeasureEmbedder`, after the geometry of their layers.
+
+Points of a layer with an associated area layer are counted (with their areas, like in the document)
+and their polygons measured by area, lines by length and polygons by area. Line features that the
+document leaves out of point layers (cliffs, piers, dams, weirs, lock gates and barriers) are also
+measured by length.
+"""

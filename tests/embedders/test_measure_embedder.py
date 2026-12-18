@@ -1,7 +1,7 @@
 """MeasureEmbedder and ContextualMeasureEmbedder tests."""
 
 from itertools import pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
 import numpy as np
@@ -19,7 +19,11 @@ from srai.embedders import (
     MeasureEmbedder,
 )
 from srai.joiners import IntersectionJoiner
+from srai.loaders.osm_loaders.filters import GEOFABRIK_LAYERS, GEOFABRIK_LAYERS_MEASURES
 from srai.neighbourhoods import H3Neighbourhood
+
+if TYPE_CHECKING:  # pragma: no cover
+    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
 
 GEOD = pyproj.Geod(ellps="WGS84")
 REGION_A = box(17.00, 51.10, 17.01, 51.11)
@@ -447,6 +451,60 @@ def test_measures_with_expected_output_features(
 
     assert list(result.columns) == ["amenity_parking_count", "leisure_park_area"]
     assert result["amenity_parking_count"].tolist() == [0, 2]
+
+
+@pytest.mark.parametrize("count_subcategories", [True, False])  # type: ignore
+def test_nested_measures(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame, count_subcategories: bool
+) -> None:
+    """Test measures nested like a grouped filter, for subcategories and for the group column."""
+    tags = features_gdf.drop(columns="geometry").stack()
+    grouped = gpd.GeoDataFrame(
+        {"x": [f"{key}={value}" for (_, key), value in tags.items()]},
+        geometry=features_gdf.geometry,
+        index=features_gdf.index,
+    )
+    measures: GroupedOsmTagsMeasures = {
+        "x": {
+            "*": "area",
+            "amenity": {"*": "count", "parking": "area"},
+            "highway": {"primary": "length"},
+        }
+    }
+
+    result = _embed(
+        MeasureEmbedder(count_subcategories=count_subcategories, measures=measures),
+        regions_gdf,
+        grouped,
+    )
+
+    measured = _expected_measures()
+    if count_subcategories:
+        expected = pd.DataFrame(
+            {
+                "x_amenity=bench_count": [2, 1],
+                "x_amenity=parking_area": measured["amenity_parking_area"],
+                "x_highway=primary_length": measured["highway_primary_length"],
+                "x_landuse=forest_area": measured["landuse_forest_area"],
+            }
+        )
+    else:
+        expected = pd.DataFrame(
+            {
+                "x_count": [4, 5],
+                "x_length": measured["highway_primary_length"],
+                "x_area": measured["amenity_parking_area"] + measured["landuse_forest_area"],
+            }
+        )
+    assert_frame_equal(result, expected.set_axis(measured.index), rtol=1e-6)
+
+
+def test_geofabrik_layers_measures() -> None:
+    """Test that the Geofabrik measures cover the groups of the Geofabrik filter."""
+    assert GEOFABRIK_LAYERS_MEASURES.keys() == GEOFABRIK_LAYERS.keys()
+    embedder = MeasureEmbedder(GEOFABRIK_LAYERS, measures=GEOFABRIK_LAYERS_MEASURES)
+    assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
+    assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
 
 
 def test_unknown_measure() -> None:
