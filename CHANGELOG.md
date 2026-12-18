@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VectorTiles` reading vector tiles of areas from VersaTiles containers, local or remote (downloaded with range requests and kept in an MBTiles file), and local PMTiles and MBTiles files, by default from VersaTiles' planet of OpenStreetMap
 - `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
+- Remote PMTiles files in `VectorTiles`, read with HTTP range requests like VersaTiles containers
+- `VectorTilesLoader`, `VersaTilesLoader`, `PMTilesLoader` and `MBTilesLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders (a column of each layer, with the kind of a feature), decoded without GDAL, with pieces of features cut by tiles merged; by default from VersaTiles' planet of OpenStreetMap and the latest daily build of Protomaps
+- `SHORTBREAD`, `PROTOMAPS` and `PROTOMAPS_ROADS` definitions of the layers and values of features of vector tiles schemas, for the vector tiles loaders and `expected_output_features` of the count embedders
 
 ### Changed
 
