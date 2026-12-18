@@ -19,11 +19,19 @@ from srai.embedders import (
     MeasureEmbedder,
 )
 from srai.joiners import IntersectionJoiner
-from srai.loaders.osm_loaders.filters import GEOFABRIK_LAYERS, GEOFABRIK_LAYERS_MEASURES
+from srai.loaders.osm_loaders.filters import (
+    GEOFABRIK_LAYERS,
+    GEOFABRIK_LAYERS_MEASURES,
+    SHORTBREAD_LAYERS,
+    SHORTBREAD_LAYERS_MEASURES,
+    SOURDOUGH_LAYERS,
+    SOURDOUGH_LAYERS_MEASURES,
+)
 from srai.neighbourhoods import H3Neighbourhood
 
 if TYPE_CHECKING:  # pragma: no cover
     from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
+    from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 
 GEOD = pyproj.Geod(ellps="WGS84")
 REGION_A = box(17.00, 51.10, 17.01, 51.11)
@@ -549,10 +557,36 @@ def test_top_level_default_measures(
     )
 
 
+@pytest.mark.parametrize(  # type: ignore
+    "osm_filter,measures",
+    [
+        (GEOFABRIK_LAYERS, GEOFABRIK_LAYERS_MEASURES),
+        (SHORTBREAD_LAYERS, SHORTBREAD_LAYERS_MEASURES),
+        (SOURDOUGH_LAYERS, SOURDOUGH_LAYERS_MEASURES),
+    ],
+)
+def test_filter_measures_match_filters(
+    osm_filter: "GroupedOsmTagsFilter", measures: "GroupedOsmTagsMeasures"
+) -> None:
+    """Test that measures of schema filters name exactly their groups, and only existing tags."""
+    assert measures.keys() == osm_filter.keys()
+    for group, group_measures in measures.items():
+        if not isinstance(group_measures, dict):
+            continue
+        for key, key_measures in group_measures.items():
+            if key == "*":
+                continue
+            assert key in osm_filter[group], (group, key)
+            values = osm_filter[group][key]
+            if isinstance(key_measures, dict) and not isinstance(values, bool):
+                assert set(key_measures) - {"*"} <= set(values), (group, key)
+    # parsing validates the measure names
+    MeasureEmbedder(expected_output_measures=measures)
+
+
 def test_geofabrik_layers_measures() -> None:
-    """Test that the Geofabrik measures cover the groups of the Geofabrik filter."""
-    assert GEOFABRIK_LAYERS_MEASURES.keys() == GEOFABRIK_LAYERS.keys()
-    embedder = MeasureEmbedder(GEOFABRIK_LAYERS, expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
+    """Test measures of Geofabrik subcategories falling back to their group."""
+    embedder = MeasureEmbedder(expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
     assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
     assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
 

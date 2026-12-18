@@ -491,13 +491,10 @@ GEOFABRIK_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
             "lock_gate": ["count", "length"],
         },
     },
-    # fences, hedges, tree rows and walls are lines of the barriers layer
+    # fences, hedges and walls are lines of the barriers layer
     "traffic": {
         "*": _POINTS_AND_AREAS,
-        "barrier": {
-            value: "length"
-            for value in ("fence", "wood_fence", "wire_fence", "hedge", "tree_row", "wall")
-        },
+        "barrier": {value: "length" for value in ("fence", "wire_fence", "hedge", "wall")},
     },
     # line layers: roads, railways, waterways
     **{
@@ -508,7 +505,7 @@ GEOFABRIK_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
             "highway_links",
             "very_small_roads",
             "paths_unsuitable_for_cars",
-            "unkown_roads",
+            "unknown_roads",
             "railways",
             "waterways",
         )
