@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
+- `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 
 ### Changed
 
+- Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
@@ -41,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
 - More retries with longer waits of failed requests for GeoParquet files of geoBoundaries in the `AdministrativeBoundaryRegionalizer`
 - Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
