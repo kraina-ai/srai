@@ -18,7 +18,7 @@ from shapely.geometry.base import BaseGeometry
 
 from srai._optional import import_optional_dependencies
 from srai.loaders._base import prepare_area_gdf_for_loader
-from srai.loaders.vector_loaders.rendering import StyleRenderer
+from srai.loaders.vector_loaders.rendering import render_styles
 from srai.loaders.vector_loaders.vector_tiles import VectorTiles, _client, _request, _run
 from srai.regionalizers.slippy_map_regionalizer import SlippyMapRegionalizer
 
@@ -239,13 +239,12 @@ class OSMTileLoader:
                 if name in used:  # sources of left out symbol layers are not downloaded
                     archives[name] = await self._download(store, store._read(client), tiles)
             # ponytail: one renderer keeps every decoded tile of a call, load huge areas in parts.
-            renderer = StyleRenderer(style, archives, fetch=fetch)
             views = [View.tile(self.zoom, x, y, self.tile_size) for x, y, _ in tiles]
             if self.verbose:
                 print(f"Rendering {len(views)} tiles of zoom {self.zoom}")
             stored: list[Any] = []
             size = (self.tile_size, self.tile_size)
-            async for (rgba,) in renderer.render(views):
+            async for (rgba,) in render_styles(style, archives, views, fetch=fetch):
                 # Maps are opaque: RGB, which every image format can store.
                 image = Image.frombytes("RGBA", size, rgba).convert("RGB")
                 stored.append(self.data_collector.store(tiles[len(stored)][2], image))
@@ -277,15 +276,10 @@ class OSMTileLoader:
         """Download the vector tiles of `tiles` from `store`; return its local archive."""
         tilejson = await store._tilejson(read)
         # Styles are drawn at the zoom of 512 pixel tiles, with vector tiles of its integer part.
-        zoom = math.floor(self.zoom + math.log2(self.tile_size / 512))
-        zoom = min(max(zoom, tilejson["minzoom"]), tilejson["maxzoom"])
-        shift = self.zoom - zoom
-        if shift >= 0:
-            xy = {(x >> shift, y >> shift) for x, y, _ in tiles}
-        else:  # vector tiles of a higher zoom than the rendered ones
-            n = 1 << -shift
-            xy = {(x * n + i, y * n + j) for x, y, _ in tiles for i in range(n) for j in range(n)}
-        await store._fetch(zoom, xy, read)
+        zoom = min(math.floor(self.zoom + math.log2(self.tile_size / 512)), tilejson["maxzoom"])
+        if zoom >= tilejson["minzoom"]:  # MapLibre draws nothing of a source below its minzoom
+            shift = self.zoom - zoom
+            await store._fetch(zoom, {(x >> shift, y >> shift) for x, y, _ in tiles}, read)
         return store._local_path()
 
 

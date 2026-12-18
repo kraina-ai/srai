@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
 - `Loc2VecEmbedder` learning embeddings of regions from map tiles with a triplet network (SoftPN loss), after the Loc2Vec post of Sentiance (2018): 12 binary channels rendered from Shortbread vector tiles by `Loc2VecTileRenderer`, training on frames of several cities with batches of one city each, opt-in L2 normalization of embeddings; `fit` stops on its own on a spatial validation split, like hex2vec and GeoVeX
 - Remote PMTiles files in `VectorTiles`, read with HTTP range requests and kept in the same MBTiles cache as remote VersaTiles containers
-- `StyleRenderer` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
-- `srai.loaders.vector_loaders` module with `VectorTiles` and `StyleRenderer`
+- `render_styles` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
+- `srai.loaders.vector_loaders` module with `VectorTiles` and `render_styles`
 
 ### Changed
 
