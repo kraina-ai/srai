@@ -57,7 +57,6 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
         "amenity": [
             "pharmacy",
             "hospital",
-            "clinic",
             "doctors",
             "dentist",
             "veterinary",
@@ -307,7 +306,7 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     "paths_unsuitable_for_cars": {
         "highway": ["bridleway", "path", "cycleway", "footway", "steps"],
     },
-    "unkown_roads": {"highway": ["road"]},
+    "unknown_roads": {"highway": ["road"]},
     "railways": {
         "railway": [
             "rail",
