@@ -249,7 +249,8 @@ def _keep_clusters_together(
                 if distance is not None:
                     raise ValueError(
                         f"More than {MAX_CLOSE_PAIRS} pairs of points are closer than {distance} m."
-                        " Use a smaller cluster_distance or keep_clusters=False."
+                        " Use a smaller cluster_distance, or keep_clusters=False without"
+                        " cluster_distance."
                     )
                 continue
             left, right = pairs

@@ -17,7 +17,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import cross_val_score
 
 from srai.constants import WGS84_CRS
-from srai.spatial_split import spatial_kfold, spatial_split, train_test_spatial_split
+from srai.spatial_split import _inputs, spatial_kfold, spatial_split, train_test_spatial_split
 from srai.spatial_split._engine import split_groups
 from srai.spatial_split._inputs import get_groups, parse_points, parse_target
 
@@ -1000,7 +1000,7 @@ def test_automatic_distance_keeps_regions_for_splits() -> None:
 
 def test_too_many_close_pairs(points: gpd.GeoDataFrame, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test if too many close pairs skip the automatic distance and reject the given one."""
-    monkeypatch.setattr("srai.spatial_split._inputs.MAX_CLOSE_PAIRS", 10)
+    monkeypatch.setattr(_inputs, "MAX_CLOSE_PAIRS", 10)
     with pytest.raises(ValueError, match="pairs of points are closer"):
         spatial_split(points, [0.8, 0.2], 7, cluster_distance=1000, verbose=False)
     automatic = spatial_split(points, [0.8, 0.2], 7, random_state=0, verbose=False)
