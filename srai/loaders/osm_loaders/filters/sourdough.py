@@ -13,6 +13,8 @@ the OSM wiki, without multiple values (`a;b`) and `no`. Statistics from 2026-12-
 
 Note: like in Sourdough, the `natural` group excludes `natural=water` (it's in the `water`
 group) and `natural=coastline`.
+Note: like the schema, the `highways` group excludes `highway=construction` and
+`highway=proposed`, although the reference implementation keeps them.
 Note: ocean polygons of the `water` layer are built from coastlines and aren't represented.
 Note: the `buildings` group takes the same `building` values as `GEOFABRIK_LAYERS`.
 Note: the reference implementation also puts objects with lifecycle-prefixed keys
@@ -456,7 +458,6 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
         "highway": [
             "bridleway",
             "bus_stop",
-            "construction",
             "corridor",
             "crossing",
             "cycleway",
@@ -476,7 +477,6 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
             "platform",
             "primary",
             "primary_link",
-            "proposed",
             "raceway",
             "residential",
             "secondary",
