@@ -12,7 +12,7 @@ It's a de facto tag for medical centres bigger than a doctor's office that don't
 inpatients, used more often than `amenity=doctors`.
 Note: buildings definition has been altered to include only the most popular values from
 TagInfo, to filter out rare and erroneous values. The `barrier=*` and `traffic_calming=*`
-classes of the `traffic` layer take the popular values the same way.
+classes of the `traffic` layer take popular values too, selected like in `SOURDOUGH_LAYERS`.
 Note: the filter selects features by tags only. Conditions combining multiple tags are
 simplified (e.g. `public_transport=stop_position` without the `train`, `tram` or `bus`
 condition) and geometry types aren't separated, so `barrier` in the `traffic` group also
@@ -23,10 +23,7 @@ References:
 """
 
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
-from srai.loaders.osm_loaders.filters._popular_values import (
-    POPULAR_BUILDING_VALUES,
-    POPULAR_VALUES,
-)
+from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
 
 GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     "public": {
@@ -244,8 +241,73 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "stile",
         ],
         "railway": ["level_crossing"],
-        "barrier": POPULAR_VALUES["barrier"].copy(),
-        "traffic_calming": POPULAR_VALUES["traffic_calming"].copy(),
+        "barrier": [
+            "avalanche_protection",
+            "bar",
+            "barrier_board",
+            "berm",
+            "block",
+            "bollard",
+            "border_control",
+            "bump_gate",
+            "cable_barrier",
+            "cattle_grid",
+            "chain",
+            "city_wall",
+            "collision_protection",
+            "coupure",
+            "cycle_barrier",
+            "debris",
+            "ditch",
+            "embankment",
+            "entrance",
+            "fence",
+            "floating_boom",
+            "full-height_turnstile",
+            "gate",
+            "guard_rail",
+            "hampshire_gate",
+            "handrail",
+            "hedge",
+            "height_restrictor",
+            "jersey_barrier",
+            "kerb",
+            "kissing_gate",
+            "lift_gate",
+            "log",
+            "motorcycle_barrier",
+            "planter",
+            "retaining_wall",
+            "rope",
+            "sally_port",
+            "sliding_beam",
+            "sliding_gate",
+            "step",
+            "stile",
+            "swing_gate",
+            "tank_trap",
+            "toll_booth",
+            "turnstile",
+            "wall",
+            "wicket_gate",
+            "wire_fence",
+            "yes",
+        ],
+        "traffic_calming": [
+            "bump",
+            "chicane",
+            "choked_table",
+            "choker",
+            "cushion",
+            "dip",
+            "hump",
+            "island",
+            "mini_bumps",
+            "painted_island",
+            "rumble_strip",
+            "table",
+            "yes",
+        ],
     },
     "fuel_parking": {"amenity": ["fuel", "parking", "bicycle_parking"], "highway": ["services"]},
     "water_traffic": {
