@@ -10,14 +10,13 @@ import pyproj
 import pytest
 import shapely
 from pandas.testing import assert_frame_equal, assert_series_equal
-from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
+from shapely.geometry import GeometryCollection, LineString, MultiPoint, Point, Polygon, box
 
 from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
 from srai.embedders import (
     ContextualMeasureEmbedder,
     CountEmbedder,
     MeasureEmbedder,
-    measure_embedder,
 )
 from srai.joiners import IntersectionJoiner
 from srai.neighbourhoods import H3Neighbourhood
@@ -180,24 +179,35 @@ def test_split_features_give_same_measures(
 
 
 def test_normalize(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame) -> None:
-    """Test lengths divided by boundary lengths and areas by region areas, counts unchanged."""
-    result = _embed(MeasureEmbedder(normalize=True), regions_gdf, features_gdf)
+    """Test counts per square kilometre, lengths per boundary length and areas per region area."""
+    flat_region = gpd.GeoDataFrame(
+        geometry=[Polygon([(18.0, 51.0), (18.01, 51.0), (18.02, 51.0)])],
+        index=pd.Index(["flat"], name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    regions = pd.concat([regions_gdf, flat_region])
+    result = _embed(MeasureEmbedder(normalize=True), regions, features_gdf)
     expected = _expected_measures()
     region_areas, region_perimeters = zip(
         *(GEOD.geometry_area_perimeter(region) for region in (REGION_A, REGION_B))
     )
 
-    np.testing.assert_allclose(result["amenity_bench_count"], expected["amenity_bench_count"])
     np.testing.assert_allclose(
-        result["highway_primary_length"],
+        result.loc[["a", "b"], "amenity_bench_count"],
+        expected["amenity_bench_count"] / (np.abs(region_areas) / 1e6),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.loc[["a", "b"], "highway_primary_length"],
         expected["highway_primary_length"] / np.array(region_perimeters),
         rtol=1e-6,
     )
     np.testing.assert_allclose(
-        result["landuse_forest_area"],
+        result.loc[["a", "b"], "landuse_forest_area"],
         expected["landuse_forest_area"] / np.abs(region_areas),
         rtol=1e-6,
     )
+    assert (result.loc["flat"] == 0).all()  # a region without area gives 0, not NaN
 
 
 @pytest.mark.parametrize(  # type: ignore
@@ -235,6 +245,11 @@ def test_empty_features(regions_gdf: gpd.GeoDataFrame) -> None:
     result = MeasureEmbedder(["amenity_pub"]).transform(regions_gdf, empty, joint)
     assert list(result.columns) == ["amenity_pub_count", "amenity_pub_length", "amenity_pub_area"]
     assert (result == 0).all().all()
+    assert result.dtypes.tolist() == [np.int64, np.float64, np.float64]
+    normalized = MeasureEmbedder(["amenity_pub"], normalize=True).transform(
+        regions_gdf, empty, joint
+    )
+    assert normalized.dtypes.tolist() == [np.float64, np.float64, np.float64]
 
 
 def test_projected_input(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame) -> None:
@@ -259,10 +274,96 @@ def test_joint_with_intersections(
     def _fail(*args: Any) -> None:
         raise AssertionError("features were intersected again")
 
-    monkeypatch.setattr(measure_embedder, "_intersections", _fail)
+    monkeypatch.setattr(shapely, "intersection", _fail)
     result = MeasureEmbedder().transform(regions, features, joint)
 
     assert_frame_equal(result, expected, rtol=1e-6)
+
+
+def test_split_long_edges_give_same_measures() -> None:
+    """Test that features with edges spanning many degrees give the same sums when cut."""
+    regions = gpd.GeoDataFrame(
+        geometry=[box(0, 50, 10, 70), box(10, 50, 20, 70)],
+        index=pd.Index(["west", "east"], name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    whole = gpd.GeoDataFrame(
+        {"x": ["line", "triangle"]},
+        geometry=[LineString([(0, 60), (20, 60)]), Polygon([(0, 50), (20, 60), (0, 60)])],
+        index=pd.Index(["line", "triangle"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    pieces = gpd.GeoDataFrame(
+        {"x": [value for value in whole["x"] for _ in range(20)]},
+        geometry=[
+            geometry.intersection(box(x, 40, x + 1, 80))
+            for geometry in whole.geometry
+            for x in range(20)
+        ],
+        crs=WGS84_CRS,
+    )
+    pieces.index = pd.Index([f"piece_{i}" for i in range(len(pieces))], name=FEATURES_INDEX)
+
+    assert_frame_equal(
+        _embed(MeasureEmbedder(), regions, pieces),
+        _embed(MeasureEmbedder(), regions, whole),
+        rtol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
+def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
+    """Test that each part type of a collection is measured, also a point lying on a line."""
+    collection = GeometryCollection([Point(17.002, 51.105), ROAD, PARKING])
+    features = gpd.GeoDataFrame(
+        {"x": ["mixed"]},
+        geometry=[collection],
+        index=pd.Index(["mixed"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint = IntersectionJoiner().transform(regions_gdf, features, return_geom=return_geom)
+
+    result = MeasureEmbedder().transform(regions_gdf, features, joint)
+
+    expected = pd.DataFrame(
+        {
+            "x_mixed_count": [1, 0],
+            "x_mixed_length": [
+                GEOD.geometry_length(ROAD.intersection(region)) for region in (REGION_A, REGION_B)
+            ],
+            "x_mixed_area": [0.0, _geodesic_area(PARKING)],
+        },
+        index=pd.Index(["a", "b"], name=REGIONS_INDEX),
+    )
+    assert_frame_equal(result, expected, rtol=1e-6)
+
+
+def test_polygon_touching_region(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test that a polygon edge lying on a region boundary adds no length and no area."""
+    # inside region b only [17.01, 17.015] x [51.101, 51.103], the rest lies on its boundary
+    polygon = Polygon(
+        [
+            (17.005, 51.101),
+            (17.015, 51.101),
+            (17.015, 51.103),
+            (17.01, 51.103),
+            (17.01, 51.109),
+            (17.005, 51.109),
+        ]
+    )
+    features = gpd.GeoDataFrame(
+        {"x": ["l_shape"]},
+        geometry=[polygon],
+        index=pd.Index(["l_shape"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+
+    result = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, features)
+
+    assert list(result.columns) == ["x_area"]
+    assert result.loc["b", "x_area"] == pytest.approx(
+        _geodesic_area(box(17.01, 51.101, 17.015, 51.103)), rel=1e-6
+    )
 
 
 def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:

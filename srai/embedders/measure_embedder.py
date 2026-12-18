@@ -27,6 +27,9 @@ MEASURES: tuple[Measure, ...] = ("count", "length", "area")
 
 _GEOD = pyproj.Geod(ellps="WGS84")
 _EQUAL_AREA_CRS = "EPSG:6933"  # WGS 84 / NSIDC EASE-Grid 2.0 Global, cylindrical equal-area
+# edges are straight in WGS84 coordinates, like in the intersection; densified edges keep sums of
+# split features equal to the whole (a 20-degree edge drifts by up to a few percent otherwise)
+_MAX_SEGMENT_DEGREES = 0.01
 
 
 class MeasureEmbedder(CountEmbedder):
@@ -62,9 +65,9 @@ class MeasureEmbedder(CountEmbedder):
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
                 Defaults to True.
-            normalize (bool, optional): Whether to divide lengths by the length of the region
-                boundary and areas by the region area. Counts are never normalized.
-                Defaults to False.
+            normalize (bool, optional): Whether to divide counts by the region area in square
+                kilometres, lengths by the length of the region boundary and areas by the region
+                area. Regions with zero area or boundary length get 0. Defaults to False.
             measures (dict[str, Union[Measure, list[Measure]]], optional): Measures returned for
                 given features, one or several per feature, to skip geometry types that a feature
                 has only on the side. For example `{"buildings": "area", "pois": "count",
@@ -110,7 +113,11 @@ class MeasureEmbedder(CountEmbedder):
         several geometry types (e.g. points and polygons of amenities) gives a column for each
         of them. Without `expected_output_features` only the measures of geometry types present
         in features_gdf are returned. `measures` replaces them with chosen measures for given
-        features. Geometries are measured in WGS84, after reprojecting them if needed.
+        features. A geometry collection is split by the types of its parts, each measured like
+        a separate feature with the same values. Geometries are measured in WGS84, after
+        reprojecting them if needed, with edges taken as straight lines in WGS84 coordinates
+        like in the intersection: edges longer than 0.01 degree are densified before measuring,
+        so a feature cut into pieces gives the same sums as the whole feature.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -138,48 +145,71 @@ class MeasureEmbedder(CountEmbedder):
                 )
             output_columns = self._output_columns(list(self.expected_output_features), None)
             return pd.DataFrame(
-                0, index=regions_gdf.index, columns=[f"{f}_{m}" for f, m in output_columns]
+                {
+                    f"{feature}_{measure}": np.zeros(
+                        len(regions_gdf), np.int64 if self._is_integer(measure) else np.float64
+                    )
+                    for feature, measure in output_columns
+                },
+                index=regions_gdf.index,
             )
 
         regions = _to_wgs84(regions_gdf)
+        features = _to_wgs84(features_gdf)
         region_ids = joint_gdf.index.get_level_values(0)
         feature_ids = joint_gdf.index.get_level_values(1)
-        # the measure follows the type of the whole feature, not of its part inside a region
-        dimensions = shapely.get_dimensions(features_gdf.geometry.reindex(feature_ids).to_numpy())
-        if GEOMETRY_COLUMN in joint_gdf.columns:
-            parts = _to_wgs84(joint_gdf).to_numpy()
-        else:
-            parts = _intersections(regions, _to_wgs84(features_gdf), region_ids, feature_ids)
+        # The measure follows the type of a feature, not of its parts inside a region, so
+        # a polygon touching a region adds no length. Collections give a component per type.
+        geometries = features.to_numpy()
+        owners, dimensions, components = _components(geometries)
+        invalid = ~shapely.is_valid(components)
+        components[invalid] = shapely.make_valid(components[invalid])
+        rows = pd.DataFrame(
+            {"pair": np.arange(len(joint_gdf)), "owner": features.index.get_indexer(feature_ids)}
+        ).merge(pd.DataFrame({"owner": owners, "component": np.arange(len(owners))}), on="owner")
+        pair_rows, component_rows = rows["pair"].to_numpy(), rows["component"].to_numpy()
 
-        measures = np.zeros(len(parts))
-        measured = {
-            "count": shapely.get_num_geometries,
-            "length": _geodesic_lengths,
-            "area": _equal_areas,
-        }
-        for dimension, measure in enumerate(MEASURES):
-            is_type = dimensions == dimension
-            measures[is_type] = measured[measure](parts[is_type])
+        parts = np.empty(len(rows), dtype=object)
+        from_joint = np.zeros(len(rows), dtype=bool)
+        if GEOMETRY_COLUMN in joint_gdf.columns:
+            # the joiner intersected whole features, which is enough for single-type ones
+            from_joint = shapely.get_type_id(geometries[owners[component_rows]]) != 7
+            parts[from_joint] = _to_wgs84(joint_gdf).to_numpy()[pair_rows[from_joint]]
+        to_intersect = ~from_joint
+        if to_intersect.any():
+            parts[to_intersect] = shapely.intersection(
+                components[component_rows[to_intersect]],
+                regions.reindex(region_ids[pair_rows[to_intersect]]).to_numpy(),
+            )
+
+        row_dimensions = dimensions[component_rows]
+        measures = np.zeros(len(rows))
+        for dimension, measure_parts in enumerate((_point_counts, _geodesic_lengths, _equal_areas)):
+            is_type = row_dimensions == dimension
+            measures[is_type] = measure_parts(parts[is_type])
 
         feature_encodings, feature_columns = self._encode_features(features_gdf)
-        joint_df = pl.DataFrame(
+        rows_df = pl.DataFrame(
             {
-                REGIONS_INDEX: pl.from_pandas(region_ids.to_series()),
-                FEATURES_INDEX: pl.from_pandas(feature_ids.to_series()),
-                "_measure": _measure_names(dimensions),
+                REGIONS_INDEX: pl.from_pandas(region_ids[pair_rows].to_series()),
+                FEATURES_INDEX: pl.from_pandas(feature_ids[pair_rows].to_series()),
+                "_measure": _measure_names(row_dimensions),
                 "_value": measures,
             }
         ).lazy()
-        joint_with_encodings = joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
-        sums = joint_with_encodings.group_by(REGIONS_INDEX, "_measure").agg(
-            (pl.col(col) * pl.col("_value")).sum() for col in feature_columns
+        sums = (
+            rows_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
+            .group_by(REGIONS_INDEX, "_measure")
+            .agg((pl.col(col) * pl.col("_value")).sum() for col in feature_columns)
         )
 
         regions_df = pl.from_pandas(regions_gdf[[]], include_index=True).lazy()
         if self.normalize:
+            region_areas = _equal_areas(regions.to_numpy())
             regions_df = regions_df.with_columns(
+                _count=region_areas / 1e6,  # counts per square kilometre
                 _length=_geodesic_lengths(shapely.boundary(regions.to_numpy())),
-                _area=_equal_areas(regions.to_numpy()),
+                _area=region_areas,
             )
         for measure in MEASURES:
             regions_df = regions_df.join(
@@ -194,17 +224,20 @@ class MeasureEmbedder(CountEmbedder):
         counted = [col for col in feature_columns if "count" in self._measures_of(col, ())]
         if counted:
             # features counted once per region they intersect, whatever their geometry type
+            joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
             regions_df = regions_df.join(
-                joint_with_encodings.group_by(REGIONS_INDEX).agg(
-                    pl.col(col).sum().alias(f"_features_{col}") for col in counted
-                ),
+                joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
+                .group_by(REGIONS_INDEX)
+                .agg(pl.col(col).sum().alias(f"_features_{col}") for col in counted),
                 on=REGIONS_INDEX,
                 how="left",
                 maintain_order="left",
             )
 
         if self.expected_output_features is None:
-            found = self._found_measures(features_gdf.geometry, feature_encodings, feature_columns)
+            found = self._found_measures(
+                features.index[owners], dimensions, feature_encodings, feature_columns
+            )
             output_columns = self._output_columns(feature_columns, found)
         else:
             output_columns = self._output_columns(list(self.expected_output_features), None)
@@ -213,7 +246,7 @@ class MeasureEmbedder(CountEmbedder):
         values = []
         for feature, measure in output_columns:
             col = f"{feature}_{measure}"
-            dtype = pl.Int64 if measure == "count" else pl.Float64
+            dtype = pl.Int64 if self._is_integer(measure) else pl.Float64
             source = col
             if measure == "count" and feature in counted:
                 source = f"_features_{feature}"
@@ -221,8 +254,9 @@ class MeasureEmbedder(CountEmbedder):
                 values.append(pl.lit(0, dtype).alias(col))
                 continue
             value = pl.col(source).fill_null(0)
-            if self.normalize and measure != "count":
-                value = value / pl.col(f"_{measure}")
+            if self.normalize:
+                region_measure = pl.col(f"_{measure}")
+                value = pl.when(region_measure > 0).then(value / region_measure).otherwise(0)
             values.append(value.cast(dtype).alias(col))
 
         return (
@@ -230,6 +264,10 @@ class MeasureEmbedder(CountEmbedder):
             .to_pandas()
             .set_index(REGIONS_INDEX)
         )
+
+    def _is_integer(self, measure: Measure) -> bool:
+        """Whether a measure is returned as integers (counts without normalization)."""
+        return measure == "count" and not self.normalize
 
     def _measures_of(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
         """
@@ -268,13 +306,17 @@ class MeasureEmbedder(CountEmbedder):
         return output_columns
 
     def _found_measures(
-        self, features: gpd.GeoSeries, feature_encodings: pl.LazyFrame, feature_columns: list[str]
+        self,
+        component_ids: pd.Index,
+        dimensions: np.ndarray,
+        feature_encodings: pl.LazyFrame,
+        feature_columns: list[str],
     ) -> dict[str, tuple[Measure, ...]]:
         """Get the measures of geometry types found in features_gdf for each feature column."""
         feature_measures = pl.DataFrame(
             {
-                FEATURES_INDEX: pl.from_pandas(features.index.to_series()),
-                "_measure": _measure_names(shapely.get_dimensions(features.to_numpy())),
+                FEATURES_INDEX: pl.from_pandas(component_ids.to_series()),
+                "_measure": _measure_names(dimensions),
             }
         ).lazy()
         found = _collect_streaming(
@@ -328,9 +370,9 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
                 Defaults to False.
-            normalize (bool, optional): Whether to divide lengths by the length of the region
-                boundary and areas by the region area. Counts are never normalized.
-                Defaults to False.
+            normalize (bool, optional): Whether to divide counts by the region area in square
+                kilometres, lengths by the length of the region boundary and areas by the region
+                area. Regions with zero area or boundary length get 0. Defaults to False.
             measures (dict[str, Union[Measure, list[Measure]]], optional): Measures returned for
                 given features, one or several per feature, to skip geometry types that a feature
                 has only on the side. For example `{"buildings": "area", "pois": "count",
@@ -372,20 +414,58 @@ def _to_wgs84(gdf: gpd.GeoDataFrame) -> gpd.GeoSeries:
     return gdf.geometry if gdf.crs is None else gdf.geometry.to_crs(WGS84_CRS)
 
 
-def _intersections(
-    regions: gpd.GeoSeries,
-    features: gpd.GeoSeries,
-    region_ids: pd.Index,
-    feature_ids: pd.Index,
-) -> np.ndarray:
-    """Intersect features with regions for every region-feature pair, repairing invalid features."""
-    valid_features = np.array(features)  # a copy, input geometries stay untouched
-    invalid = ~shapely.is_valid(valid_features)
-    valid_features[invalid] = shapely.make_valid(valid_features[invalid])
-    feature_geometries = pd.Series(valid_features, features.index).reindex(feature_ids)
-    return shapely.intersection(
-        feature_geometries.to_numpy(), regions.reindex(region_ids).to_numpy()
-    )
+def _components(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Split geometries into components of a single geometry dimension.
+
+    A geometry collection gives a multi-part component for each dimension of its parts, so its
+    points are counted, its lines measured by length and its polygons by area. Other geometries
+    are a component of their own.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, np.ndarray]: Positions of the geometries the components
+        come from, dimensions of the components (-1 for missing geometries) and components.
+    """
+    is_collection = shapely.get_type_id(geometries) == 7
+    single = np.flatnonzero(~is_collection)
+    owners = [single]
+    dimensions = [shapely.get_dimensions(geometries[single])]
+    components = [geometries[single]]
+
+    parts, part_owners = _flat_parts(geometries[is_collection])
+    part_owners = np.flatnonzero(is_collection)[part_owners]
+    part_dimensions = shapely.get_dimensions(parts)
+    multi_part = (shapely.multipoints, shapely.multilinestrings, shapely.multipolygons)
+    for dimension, make_multi_part in enumerate(multi_part):
+        is_dimension = part_dimensions == dimension
+        dimension_owners, indices = np.unique(part_owners[is_dimension], return_inverse=True)
+        owners.append(dimension_owners)
+        dimensions.append(np.full(len(dimension_owners), dimension))
+        components.append(make_multi_part(parts[is_dimension], indices=indices))
+
+    return np.concatenate(owners), np.concatenate(dimensions), np.concatenate(components)
+
+
+def _flat_parts(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Get single-part geometries and their owner positions, also from collections."""
+    parts, part_owners = shapely.get_parts(geometries, return_index=True)
+    parts, subpart_owners = shapely.get_parts(parts, return_index=True)
+    return parts, part_owners[subpart_owners]
+
+
+def _typed_parts(
+    geometries: np.ndarray, type_ids: tuple[int, ...]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Get non-empty single-part geometries of given types and their owner positions."""
+    parts, part_owners = _flat_parts(geometries)
+    is_type = np.isin(shapely.get_type_id(parts), type_ids) & ~shapely.is_empty(parts)
+    return parts[is_type], part_owners[is_type]
+
+
+def _point_counts(geometries: np.ndarray) -> np.ndarray:
+    """Count points in geometries, ignoring other geometry types."""
+    _, owners = _typed_parts(geometries, (0,))  # Point
+    return np.bincount(owners, minlength=len(geometries))
 
 
 def _measure_names(dimensions: np.ndarray) -> list[Optional[str]]:
@@ -399,19 +479,19 @@ def _geodesic_lengths(geometries: np.ndarray) -> np.ndarray:
 
     Segments are measured on the WGS84 ellipsoid in one vectorized call, without projecting.
     """
-    parts, part_owners = shapely.get_parts(geometries, return_index=True)
-    # a second level for collections holding multi-part geometries
-    parts, subpart_owners = shapely.get_parts(parts, return_index=True)
-    part_owners = part_owners[subpart_owners]
-    is_linear = np.isin(shapely.get_type_id(parts), (1, 2))  # LineString, LinearRing
-    coords, coord_owners = shapely.get_coordinates(parts[is_linear], return_index=True)
+    densified = shapely.segmentize(geometries, _MAX_SEGMENT_DEGREES)
+    lines, line_owners = _typed_parts(densified, (1, 2))  # LineString, LinearRing
+    coords, coord_owners = shapely.get_coordinates(lines, return_index=True)
     is_segment = coord_owners[1:] == coord_owners[:-1]
     starts, ends = coords[:-1][is_segment], coords[1:][is_segment]
     _, _, distances = _GEOD.inv(starts[:, 0], starts[:, 1], ends[:, 0], ends[:, 1])
-    segment_owners = part_owners[is_linear][coord_owners[:-1][is_segment]]
+    segment_owners = line_owners[coord_owners[:-1][is_segment]]
     return np.bincount(segment_owners, weights=distances, minlength=len(geometries))
 
 
 def _equal_areas(geometries: np.ndarray) -> np.ndarray:
-    """Get areas of WGS84 geometries in square metres, using an equal-area projection."""
-    return gpd.GeoSeries(geometries, crs=WGS84_CRS).to_crs(_EQUAL_AREA_CRS).area.to_numpy()
+    """Sum areas of polygonal parts of WGS84 geometries in square metres, in an equal-area CRS."""
+    densified = shapely.segmentize(geometries, _MAX_SEGMENT_DEGREES)
+    polygons, polygon_owners = _typed_parts(densified, (3,))  # Polygon
+    areas = gpd.GeoSeries(polygons, crs=WGS84_CRS).to_crs(_EQUAL_AREA_CRS).area.to_numpy()
+    return np.bincount(polygon_owners, weights=areas, minlength=len(geometries))
