@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
+- `log1p_counts` parameter of `Hex2VecEmbedder` (on by default) and `negative_sample_areas` in `Hex2VecEmbedder.fit` to sample negatives within given areas (e.g. cities)
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 
 ### Changed
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- Default `Hex2VecEmbedder` encoder sizes `[256, 128, 64]`, batch size 512, AdamW with weight decay 0.1 and an adaptive learning rate: 15% of the regions held out in spatial blocks, the rate halved when the validation loss stops improving, training stopped at 1% of it with the weights of the best validation epoch, `max_epochs` 100 as an upper bound (too few regions for a validation set: a constant rate for `max_epochs`, default 3, with a warning). The paper's training: `encoder_sizes=[150, 75, 50]`, `log1p_counts=False` and `Hex2VecModel(weight_decay=0)` trained directly; the example notebook shows training the model directly with another schedule
 - Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
@@ -56,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Missing and empty geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error, also in a list of seeds, which keeps positions in the list as the index of regions
 - Overlapping `VoronoiRegionalizer` regions next to the poles for dense grids of seeds (long, thin regions at the border of a grid)
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
+
+### Fixed
+
+- Hex2Vec: anchor sampled as its own negative, training on empty regions, endless negative sampling without candidates, `count_subcategories` not saved
 
 ## [0.10.2] - 2025-11-04
 
