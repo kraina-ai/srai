@@ -96,7 +96,7 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
         "landuse": ["construction"],
     },
     "buildings": {
-        "building": list(POPULAR_BUILDING_VALUES),
+        "building": POPULAR_BUILDING_VALUES.copy(),
     },
     "streets": {
         "highway": [

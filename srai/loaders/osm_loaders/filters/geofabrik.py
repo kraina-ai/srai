@@ -344,7 +344,7 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "drain",
         ]
     },
-    "buildings": {"building": list(POPULAR_BUILDING_VALUES)},
+    "buildings": {"building": POPULAR_BUILDING_VALUES.copy()},
     "landuse": {
         "landuse": [
             "forest",

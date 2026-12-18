@@ -59,7 +59,7 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
     "barriers": {"barrier": True},
     "buildings": {
         **_with_lifecycle_prefixes("building", "building:part", "entrance"),
-        "building": list(POPULAR_BUILDING_VALUES),
+        "building": POPULAR_BUILDING_VALUES.copy(),
     },
     "clubs": {"club": True},
     "craft": {"craft": True},
