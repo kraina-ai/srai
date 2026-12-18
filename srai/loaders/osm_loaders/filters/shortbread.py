@@ -10,12 +10,14 @@ the schema puts in that layer.
 Note: the filter selects features by tags only. Geometry types, zoom levels and conditions
 combining multiple tags (e.g. `natural=water` + `water=river`, `building!=no`) aren't
 represented.
-Note: the `dam_lines` and `dam_polygons` layers are merged into a `dams` group and the
-`pier_lines` and `pier_polygons` layers into a `piers` group, because they differ only by the
-geometry type.
-Note: the `ocean` layer (built from coastlines) and the label layers repeating features of
-other layers (`water_polygons_labels`, `water_lines_labels`, `boundary_labels`,
-`street_labels` and `streets_polygons_labels`) are omitted.
+Note: layers split by the geometry type are merged into one group: `water_polygons` and
+`water_lines` into `water`, `streets` and `street_polygons` into `streets`, `dam_lines` and
+`dam_polygons` into `dams`, and `pier_lines` and `pier_polygons` into `piers`.
+Note: the `ocean` layer (built from coastlines) is omitted.
+Note: the `boundaries` and `addresses` layers and all label layers (`boundary_labels`,
+`place_labels`, `water_polygons_labels`, `water_lines_labels`, `street_labels`,
+`streets_polygons_labels` and `street_labels_points`) are omitted, because borders, address
+points and label points aren't meaningful features for region embeddings.
 
 References:
     1. https://shortbread-tiles.org/schema/1.1/
@@ -24,37 +26,16 @@ References:
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 
 SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
-    "water_polygons": {
+    "water": {
         "natural": ["glacier", "water"],
-        "waterway": ["riverbank", "dock", "canal"],
+        "waterway": ["riverbank", "dock", "canal", "river", "stream", "drain", "ditch"],
         "landuse": ["reservoir", "basin"],
-    },
-    "water_lines": {
-        "waterway": ["canal", "river", "stream", "drain", "ditch"],
     },
     "dams": {
         "waterway": ["dam"],
     },
     "piers": {
         "man_made": ["pier", "breakwater", "groyne"],
-    },
-    "boundaries": {
-        "admin_level": ["2", "4"],
-    },
-    "place_labels": {
-        "place": [
-            "city",
-            "town",
-            "village",
-            "hamlet",
-            "suburb",
-            "quarter",
-            "neighbourhood",
-            "isolated_dwelling",
-            "farm",
-            "island",
-            "locality",
-        ],
     },
     "land": {
         "landuse": [
@@ -114,10 +95,6 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
     "buildings": {
         "building": True,
     },
-    "addresses": {
-        "addr:housenumber": True,
-        "addr:housename": True,
-    },
     "streets": {
         "highway": [
             "motorway",
@@ -153,13 +130,7 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
             "subway",
             "monorail",
         ],
-    },
-    "street_polygons": {
-        "highway": ["pedestrian", "service"],
         "area:aeroway": ["runway", "taxiway"],
-    },
-    "street_labels_points": {
-        "highway": ["motorway_junction"],
     },
     "bridges": {
         "man_made": ["bridge"],
