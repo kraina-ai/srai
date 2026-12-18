@@ -11,12 +11,13 @@ import shapely
 from shapely.geometry import Point
 
 from srai.constants import REGIONS_INDEX, WGS84_CRS
-from srai.embedders.loc2vec import Loc2VecTileRenderer
-from srai.embedders.loc2vec.rendering import build_vector_tiles, decode_tile, feature_channels
+from srai.embedders.loc2vec import SHORTBREAD_CHANNELS, Loc2VecTileRenderer
+from srai.embedders.loc2vec.channels import STREET_WIDTHS
+from srai.embedders.loc2vec.rendering import decode_tile
 from srai.loaders import VectorTiles
-from srai.loaders.osm_loaders.filters import LOC2VEC_CHANNEL_GEOMETRY
 from srai.regionalizers import SlippyMapRegionalizer
 from tests.embedders.loc2vec.conftest import (
+    MADE_UP_SHORTBREAD,
     MONACO_SHORTBREAD,
     SEA,
     TOWN,
@@ -24,7 +25,7 @@ from tests.embedders.loc2vec.conftest import (
     square,
 )
 
-CHANNELS = list(LOC2VEC_CHANNEL_GEOMETRY)
+CHANNELS = list(SHORTBREAD_CHANNELS)
 
 
 def _regions(*points: tuple[float, float]) -> gpd.GeoDataFrame:
@@ -89,24 +90,18 @@ def test_nothing_drawn() -> None:
 
 
 @requires_renderer  # type: ignore
-def test_tiles_of_slippy_map_regions(
-    features_path: Path, mbtiles_path: Path, tmp_path: Path
-) -> None:
+def test_tiles_of_slippy_map_regions() -> None:
     """Test if a tile without a fixed extent is the square of its region."""
     area = gpd.GeoDataFrame(geometry=[square(0, 0, 500)], crs=WGS84_CRS)
     regions = SlippyMapRegionalizer(zoom=16).transform(area)
     arguments: dict[str, Any] = {
-        "channels": feature_channels(),
         "tile_extent_meters": None,
         "positives_per_location": 0,
         "pixel_encoding": "uint8",
     }
 
-    # A tile of zoom 16 is 384 m wide here, 3 m per pixel: vector tiles of zoom 13 are needed.
-    with pytest.raises(ValueError, match="too coarse"):
-        Loc2VecTileRenderer(mbtiles_path, **arguments).transform(regions, processes=1)
-    coarse = build_vector_tiles(features_path, tmp_path / "coarse.mbtiles", zoom=13)
-    tiles = Loc2VecTileRenderer(coarse, **arguments).transform(regions, processes=1)
+    # A tile of zoom 16 is 384 m wide here, 3 m per pixel: drawn from vector tiles of zoom 13.
+    tiles = Loc2VecTileRenderer(MADE_UP_SHORTBREAD, **arguments).transform(regions, processes=1)
 
     np.testing.assert_allclose(tiles.area, regions.area, rtol=0.02)
     anchors = np.stack([decode_tile(tile) for tile in tiles["tile"]])
@@ -118,4 +113,4 @@ def test_tiles_of_slippy_map_regions(
     assert buildings[home] > 0.2 * buildings.sum()
     # The road crosses the whole area: every tile it passes shows a band from edge to edge.
     roads = anchors[:, CHANNELS.index("roads_major")].sum(axis=(1, 2))
-    assert roads.max() == pytest.approx(4 * 128, rel=0.1)
+    assert roads.max() == pytest.approx(STREET_WIDTHS["primary"] * 128, rel=0.1)

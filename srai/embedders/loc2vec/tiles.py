@@ -27,7 +27,7 @@ from srai.embedders.loc2vec.rendering import (
     source_zoom,
     view_zooms,
 )
-from srai.loaders.vector_tiles import VectorTiles
+from srai.loaders.vector_loaders import VectorTiles
 
 _RADIUS = 6378137  # of the sphere of Web Mercator, whose meters tiles are measured in
 

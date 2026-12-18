@@ -2,9 +2,8 @@
 Loc2Vec map tiles.
 
 This module makes the input of Loc2Vec [1]: views of vector tiles of a local archive, drawn one
-channel at a time by ml2drender [2]. A channel is a list of MapLibre style layers [3], as those of
-`SHORTBREAD_CHANNELS` over vector tiles of OpenStreetMap. Features of a GeoParquet file can be
-written into vector tiles too, with `build_vector_tiles`, and drawn with `feature_channels`.
+channel at a time by ml2drender [2] with `StyleRenderer`. A channel is a list of MapLibre style
+layers [3], as those of `SHORTBREAD_CHANNELS` over vector tiles of OpenStreetMap.
 
 Loc2Vec's authors rasterized OpenStreetMap from PostGIS with Mapnik and a customized
 OpenStreetMap-Carto style. Another renderer and style are an unavoidable departure from them.
@@ -18,7 +17,6 @@ References:
 import asyncio
 import io
 import os
-import re
 import zlib
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from multiprocessing import get_context
@@ -30,9 +28,9 @@ from tqdm import tqdm
 
 from srai._optional import import_optional_dependencies
 from srai.constants import FORCE_TERMINAL
-from srai.embedders.loc2vec.channels import DOT_RADIUS, SHORTBREAD_CHANNELS
-from srai.loaders.osm_loaders.filters import LOC2VEC_CHANNEL_GEOMETRY
-from srai.loaders.vector_tiles import VectorTiles, _MBTiles, _run
+from srai.embedders.loc2vec.channels import SHORTBREAD_CHANNELS
+from srai.loaders.vector_loaders import StyleRenderer, VectorTiles
+from srai.loaders.vector_loaders.vector_tiles import _run
 
 PixelEncoding = Literal["uint8", "bits"]
 
@@ -42,192 +40,9 @@ TILE_SIZE = 128
 TILE_EXTENT_METERS = 200.0
 """Side of a tile on the ground: Loc2Vec's "radius of 100 meters", read as a 200 m square."""
 
-LINE_WIDTHS = {"roads_major": 4.0, "roads_minor": 2.5, "paths": 1.5, "rail": 2.0}
-"""
-Widths of lines of channels of `feature_channels`, in pixels.
-
-An implementation decision: Loc2Vec does not give them. At the default 1.5625 m per pixel these are
-6.3, 3.9, 2.3 and 3.1 m.
-"""
-
-DEFAULT_LINE_WIDTH = 1.5
-"""Width of lines of channels that `LINE_WIDTHS` does not list, in pixels."""
-
-VECTOR_TILES_ZOOM = 14
-"""
-Default zoom of the vector tiles of `build_vector_tiles`.
-
-One zoom level is enough: views are drawn at a fixed ground resolution, from overzoomed tiles.
-At zoom 14 coordinates are kept to 0.6 m at the equator, less than half a pixel of a tile.
-"""
-
-# A tile has _EXTENT units a side and keeps features up to _BUFFER units around it (1/16 of
-# a tile, some 100 m), which covers the widest line drawn across the edge of a tile.
-_EXTENT = 4096
-_BUFFER = 256
 _HALF_WORLD = 20037508.342789244  # of Web Mercator, in meters
-_TILE_URL = re.compile(r"tiles://(\d+)/(\d+)/(\d+)")
 # Views rendered by one task of a process. A task returns up to 50 MB of pixels.
 _CHUNK = 256
-_LAYER_KINDS = {
-    "line": ("poly", "line"),
-    "area": ("poly",),
-    "area+line": ("poly", "line"),
-    "point": ("point",),
-}
-
-
-def _layers(channel_geometry: dict[str, str]) -> dict[str, list[str]]:
-    """Return names of the layers of vector tiles of each channel, in drawing order."""
-    unknown = set(channel_geometry.values()) - set(_LAYER_KINDS)
-    if unknown:
-        raise ValueError(
-            f"Geometry of a channel must be one of {list(_LAYER_KINDS)}, not {sorted(unknown)}."
-        )
-    return {
-        channel: [f"{channel}_{kind}" for kind in _LAYER_KINDS[geometry]]
-        for channel, geometry in channel_geometry.items()
-    }
-
-
-def build_vector_tiles(
-    features_path: Union[str, Path],
-    mbtiles_path: Union[str, Path],
-    channel_geometry: dict[str, str] = LOC2VEC_CHANNEL_GEOMETRY,
-    zoom: int = VECTOR_TILES_ZOOM,
-) -> Path:
-    """
-    Write features of a GeoParquet file into vector tiles of an MBTiles file.
-
-    The file has tiles of one zoom level, each with a layer per channel and geometry type:
-    `<channel>_poly`, `<channel>_line` and `<channel>_point`. A feature belongs to the channels
-    whose columns are not null in its row. Features of `point` channels are replaced with their
-    centroids, and geometry types that a channel does not draw are left out.
-
-    Args:
-        features_path (Union[str, Path]): GeoParquet file with a `geometry` column in WGS84 and
-            a column per channel, as made by `OSMPbfLoader.load_to_geoparquet` with a grouped
-            filter of channels (`LOC2VEC_CHANNELS`).
-        mbtiles_path (Union[str, Path]): MBTiles file to write. An existing one is replaced.
-        channel_geometry (dict[str, str], optional): How each channel is drawn: `line`, `area`,
-            `area+line` or `point`. Defaults to `LOC2VEC_CHANNEL_GEOMETRY`.
-        zoom (int, optional): Zoom of the vector tiles. Tiles coarser than 1.5625 m per pixel
-            around the 45th parallel (twice that at the equator) need a lower one, and lose
-            precision of coordinates with it. Defaults to 14.
-
-    Returns:
-        Path: The MBTiles file.
-
-    Raises:
-        ValueError: If the file has no column of any channel or no feature to draw.
-    """
-    import_optional_dependencies(dependency_group="osm", modules=["duckdb"])
-    import duckdb
-
-    if tuple(map(int, duckdb.__version__.split(".")[:2])) < (1, 4):
-        raise ImportError(
-            "Vector tiles are written with ST_AsMVT of DuckDB's spatial extension, which requires"
-            f" duckdb>=1.4.0 (installed: {duckdb.__version__})."
-        )
-    layers = _layers(channel_geometry)
-    mbtiles_path = Path(mbtiles_path)
-    connection = duckdb.connect()
-    connection.install_extension("spatial")
-    connection.load_extension("spatial")
-
-    file_columns = {
-        row[0]
-        for row in connection.execute(
-            "DESCRIBE SELECT * FROM read_parquet(?)", [str(features_path)]
-        ).fetchall()
-    }
-    channels = [channel for channel in channel_geometry if channel in file_columns]
-    if not channels:
-        raise ValueError(f"{features_path} has no column of any channel: {list(channel_geometry)}.")
-    columns = [f'"{channel}"' for channel in channels]
-    casts = ", ".join(f"CAST({column} AS VARCHAR) AS {column}" for column in columns)
-    tile_size = 2 * _HALF_WORLD / 2**zoom
-    pad = tile_size * _BUFFER / _EXTENT
-    last = 2**zoom - 1
-    # One row per simple geometry, layer and tile whose buffered extent its bounding box touches.
-    connection.execute(
-        f"""
-        CREATE TEMP TABLE parts AS
-        WITH features AS (
-            SELECT
-                channel,
-                ST_Transform(geometry, 'EPSG:4326', 'EPSG:3857', always_xy := true) AS geom
-            FROM (SELECT geometry::GEOMETRY AS geometry, {casts} FROM read_parquet($path))
-            UNPIVOT (tag FOR channel IN ({", ".join(columns)}))
-        ),
-        simple AS (
-            SELECT channel, unnest(ST_Dump(
-                CASE WHEN list_contains($points, channel) THEN ST_Centroid(geom) ELSE geom END
-            )).geom AS geom
-            FROM features
-        ),
-        drawn AS (
-            SELECT channel || '_' || CASE ST_GeometryType(geom)::VARCHAR
-                WHEN 'POLYGON' THEN 'poly' WHEN 'LINESTRING' THEN 'line' WHEN 'POINT' THEN 'point'
-            END AS layer, geom
-            FROM simple
-        ),
-        boxes AS (
-            SELECT layer, geom,
-                greatest(floor((ST_XMin(geom) + {_HALF_WORLD} - {pad}) / {tile_size}), 0)::INT x0,
-                least(floor((ST_XMax(geom) + {_HALF_WORLD} + {pad}) / {tile_size}), {last})::INT x1,
-                greatest(floor(({_HALF_WORLD} - ST_YMax(geom) - {pad}) / {tile_size}), 0)::INT y0,
-                least(floor(({_HALF_WORLD} - ST_YMin(geom) + {pad}) / {tile_size}), {last})::INT y1
-            FROM drawn
-            WHERE list_contains($layers, layer)
-        ),
-        columns AS (SELECT layer, geom, y0, y1, unnest(range(x0, x1 + 1))::INT AS x FROM boxes)
-        SELECT layer, geom, x, unnest(range(y0, y1 + 1))::INT AS y FROM columns
-        """,
-        {
-            "path": str(features_path),
-            "points": [c for c in channels if channel_geometry[c] == "point"],
-            "layers": [layer for channel in channels for layer in layers[channel]],
-        },
-    )
-    # ponytail: all tiles are held in memory (some 30 MB per million features); write them
-    # layer by layer if a whole country must fit.
-    tiles: dict[tuple[int, int], bytes] = {}
-    written_layers = [
-        row[0]
-        for row in connection.execute("SELECT DISTINCT layer FROM parts ORDER BY 1").fetchall()
-    ]
-    for layer in written_layers:
-        rows = connection.execute(
-            f"""
-            SELECT x, y, ST_AsMVT({{'geom': geom}}, $layer, {_EXTENT}, 'geom')
-            FROM (
-                SELECT x, y, ST_AsMVTGeom(
-                    geom, ST_Extent(ST_TileEnvelope({zoom}, x, y)),
-                    {_EXTENT}, {_BUFFER}, true
-                ) AS geom
-                FROM parts WHERE layer = $layer
-            )
-            WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-            GROUP BY x, y
-            """,
-            {"layer": layer},
-        ).fetchall()
-        for x, y, blob in rows:
-            # Layers of a vector tile are repeated fields of a message: their bytes concatenate.
-            tiles[(x, y)] = tiles.get((x, y), b"") + bytes(blob)
-    connection.close()
-    if not tiles:
-        raise ValueError(f"{features_path} has no feature to draw in channels {channels}.")
-
-    mbtiles_path.unlink(missing_ok=True)
-    tilejson = {
-        "minzoom": zoom,
-        "maxzoom": zoom,
-        "vector_layers": [{"id": layer, "fields": {}} for layer in written_layers],
-    }
-    _MBTiles(mbtiles_path, tilejson).put(zoom, tiles)
-    return mbtiles_path
 
 
 def view_zooms(latitudes: np.ndarray, meters_per_pixel: Union[float, np.ndarray]) -> np.ndarray:
@@ -333,7 +148,7 @@ def render_tiles(
 
     Args:
         vector_tiles_path (Union[str, Path]): A local `.mbtiles`, `.pmtiles` or `.versatiles`
-            archive, as of `VectorTiles.download` or `build_vector_tiles`.
+            archive, as of `VectorTiles.download`.
         centers (np.ndarray): Centers of N tiles, longitudes and latitudes of shape (N, 2).
         bearings (Optional[np.ndarray], optional): Compass directions of the tops of tiles in
             degrees, of shape (N,). Defaults to None: north is up.
@@ -375,7 +190,7 @@ def render_tiles(
     views = np.column_stack(
         [centers, zooms, np.broadcast_to(0 if bearings is None else bearings, count)]
     )
-    styles = _styles(channels, zoom)
+    styles = _styles(channels)
 
     # Neighbouring views reuse decoded vector tiles: order them by vector tile, then position.
     scale = 2**zoom
@@ -387,7 +202,15 @@ def render_tiles(
         processes = min(os.cpu_count() or 1, len(chunks))
 
     def task(number: int) -> tuple[Any, ...]:
-        return str(vector_tiles_path), styles, views[chunks[number]], tile_size, bits, compress
+        return (
+            str(vector_tiles_path),
+            styles,
+            zoom,
+            views[chunks[number]],
+            tile_size,
+            bits,
+            compress,
+        )
 
     def keep(chunk: np.ndarray, rendered: Union[np.ndarray, list[bytes]]) -> None:
         # A list of bytes would become an array of fixed-size bytes, which drops trailing zeros.
@@ -451,50 +274,13 @@ def positive_views(
     return np.column_stack([longitudes, latitudes]), generator.uniform(0, 360, len(centers))
 
 
-def feature_channels(
-    channel_geometry: dict[str, str] = LOC2VEC_CHANNEL_GEOMETRY,
-    line_widths: Optional[dict[str, float]] = None,
-    dot_radius: float = DOT_RADIUS,
-) -> dict[str, list[dict[str, Any]]]:
-    """
-    Return style layers of channels of vector tiles of `build_vector_tiles`.
-
-    Args:
-        channel_geometry (dict[str, str], optional): How each channel is drawn: `line`, `area`,
-            `area+line` or `point`, in the order of channels of a tile. Defaults to
-            `LOC2VEC_CHANNEL_GEOMETRY`.
-        line_widths (Optional[dict[str, float]], optional): Widths of lines of channels in
-            pixels, replacing those of `LINE_WIDTHS`. Defaults to None.
-        dot_radius (float, optional): Radius of dots of `point` channels in pixels.
-            Defaults to 2.5.
-
-    Returns:
-        dict[str, list[dict[str, Any]]]: Style layers of each channel, as `channels` of
-            `render_tiles`.
-    """
-    widths = {**LINE_WIDTHS, **(line_widths or {})}
-    channels: dict[str, list[dict[str, Any]]] = {}
-    for channel, names in _layers(channel_geometry).items():
-        width = widths.get(channel, DEFAULT_LINE_WIDTH)
-        kinds: dict[str, dict[str, Any]] = {
-            "poly": {"type": "fill"},
-            "line": {"type": "line", "paint": {"line-width": width}},
-            "point": {"type": "circle", "paint": {"circle-radius": dot_radius}},
-        }
-        channels[channel] = [
-            {"source-layer": name} | kinds[name.rsplit("_", 1)[1]] for name in names
-        ]
-    return channels
-
-
-def _styles(channels: dict[str, list[dict[str, Any]]], zoom: int) -> list[dict[str, Any]]:
+def _styles(channels: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """
     Return a MapLibre style per channel: its layers in white on a black background.
 
     Styles have no glyphs, sprites or symbols. Widths must stay constants: the zoom of a view
-    changes with its latitude. Vector tiles of one zoom are drawn, overzoomed.
+    changes with its latitude. Their source `tiles` is the archive, added by `StyleRenderer`.
     """
-    source = {"type": "vector", "tiles": ["tiles://{z}/{x}/{y}"], "minzoom": zoom, "maxzoom": zoom}
     white: dict[str, dict[str, Any]] = {
         "fill": {"fill-color": "#ffffff", "fill-antialias": False},
         "line": {"line-color": "#ffffff"},
@@ -513,43 +299,36 @@ def _styles(channels: dict[str, list[dict[str, Any]]], zoom: int) -> list[dict[s
                 )
             paint = layer.get("paint", {}) | white[layer["type"]]
             drawn.append(layer | {"id": f"{channel}_{number}", "source": "tiles", "paint": paint})
-        styles.append({"version": 8, "sources": {"tiles": source}, "layers": drawn})
+        styles.append({"version": 8, "layers": drawn})
     return styles
 
 
 async def _render(
     vector_tiles_path: str,
     styles: list[dict[str, Any]],
+    zoom: int,
     views: np.ndarray,
     tile_size: int,
     bits: bool,
     compress: bool,
 ) -> Union[np.ndarray, list[bytes]]:
-    """Render views (longitude, latitude, zoom, bearing) with a renderer per style."""
-    from ml2drender import Renderer, View
+    """Render views (longitude, latitude, zoom, bearing) of vector tiles of one zoom."""
+    from ml2drender import View
 
-    archive = VectorTiles(vector_tiles_path)
-    read = archive._read(None)
-
-    async def load(url: str) -> Optional[bytes]:
-        match = _TILE_URL.fullmatch(url)
-        if match is None:  # offline: nothing but tiles of the archive is ever read
-            raise RuntimeError(f"Unexpected request of a renderer: {url}")
-        zoom, x, y = map(int, match.groups())
-        # None, a missing tile, is drawn empty.
-        return (await archive._get_tiles(zoom, {(x, y)}, read)).get((x, y))
-
-    # A renderer belongs to the thread that first renders with it, so they are made here.
-    renderers = [Renderer(style, load) for style in styles]
-    tiles = np.empty((len(views), len(renderers), tile_size, tile_size), dtype=np.uint8)
-    for number, (longitude, latitude, zoom, bearing) in enumerate(views.tolist()):
-        view = View((longitude, latitude), zoom, tile_size, tile_size, bearing)
-        for channel, renderer in enumerate(renderers):
-            rgba = await renderer.render_view(view)
+    renderer = StyleRenderer(styles, {"tiles": vector_tiles_path}, zoom=zoom)
+    tiles = np.empty((len(views), len(styles), tile_size, tile_size), dtype=np.uint8)
+    rendered = renderer.render(
+        View((longitude, latitude), view_zoom, tile_size, tile_size, bearing)
+        for longitude, latitude, view_zoom, bearing in views.tolist()
+    )
+    number = 0
+    async for channels in rendered:
+        for channel, rgba in enumerate(channels):
             # White on black: the red channel is the image.
             tiles[number, channel] = np.frombuffer(rgba, dtype=np.uint8)[::4].reshape(
                 tile_size, tile_size
             )
+        number += 1
     if bits:
         tiles = np.packbits(tiles >= 128, axis=-1)
     return [encode_tile(tile) for tile in tiles] if compress else tiles

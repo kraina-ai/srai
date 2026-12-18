@@ -1,7 +1,7 @@
 """
 Loc2Vec channels of Shortbread vector tiles.
 
-The 12 channels of `LOC2VEC_CHANNELS`, drawn from vector tiles of the Shortbread schema [1], as
+The 12 channels of Loc2Vec tiles, drawn from vector tiles of the Shortbread schema [1], as
 VersaTiles serves OpenStreetMap [2]. Loc2Vec drew its channels from one source, a database of
 OpenStreetMap, with one style [3]; these come from one source too, the vector tiles.
 
@@ -300,4 +300,4 @@ SHORTBREAD_CHANNELS: dict[str, list[dict[str, Any]]] = {
         )
     ],
 }
-"""Style layers of the 12 channels of `LOC2VEC_CHANNELS` over Shortbread vector tiles."""
+"""Style layers of the 12 channels of Loc2Vec over Shortbread vector tiles."""
