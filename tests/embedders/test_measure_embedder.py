@@ -494,7 +494,8 @@ def test_nested_measures(
     else:
         expected = pd.DataFrame(
             {
-                "x_count": [4, 5],
+                # the sums of the subcategory columns above
+                "x_count": [2, 1],
                 "x_length": measured["highway_primary_length"],
                 "x_area": measured["amenity_parking_area"] + measured["landuse_forest_area"],
             }

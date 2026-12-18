@@ -92,9 +92,11 @@ class MeasureEmbedder(CountEmbedder):
                 `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets the
                 measures of the level itself. Nested names are joined like `CountEmbedder` columns
                 (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
-                given flat. A column gets the measures of all names nested in it, and a subcategory
-                without a name of its own gets the `"*"` measures of the closest level above it.
-                Features without measures get the default ones. Defaults to None.
+                given flat. A subcategory without a name of its own gets the `"*"` measures of the
+                closest level above it. Without `count_subcategories`, a column gets the measures of
+                all names nested in it, and each feature adds only to the measures of its
+                subcategory, so the column equals the sum of its subcategories. Features without
+                measures get the default ones. Defaults to None.
 
         Raises:
             ValueError: If `expected_output_measures` holds names other than "count", "length"
@@ -212,8 +214,9 @@ class MeasureEmbedder(CountEmbedder):
                 "_value": measures,
             }
         ).lazy()
+        tag_encodings = self._tag_encodings(features_gdf, feature_encodings, feature_columns)
         sums = (
-            rows_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
+            rows_df.join(tag_encodings, on=[FEATURES_INDEX, "_measure"], how="left")
             .group_by(REGIONS_INDEX, "_measure")
             .agg((pl.col(col) * pl.col("_value")).sum() for col in feature_columns)
         )
@@ -241,7 +244,11 @@ class MeasureEmbedder(CountEmbedder):
             # features counted once per region they intersect, whatever their geometry type
             joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
             regions_df = regions_df.join(
-                joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
+                joint_df.join(
+                    tag_encodings.filter(pl.col("_measure") == "count").drop("_measure"),
+                    on=FEATURES_INDEX,
+                    how="left",
+                )
                 .group_by(REGIONS_INDEX)
                 .agg(pl.col(col).sum().alias(f"_features_{col}") for col in counted),
                 on=REGIONS_INDEX,
@@ -296,15 +303,53 @@ class MeasureEmbedder(CountEmbedder):
             tuple[Measure, ...]: Measures of the feature key or, with `count_subcategories`,
             of the longest feature column name the feature starts with.
         """
+        if self.count_subcategories:
+            return self._tag_measures(feature, default)
+        return self.expected_output_measures.get(feature, default)
+
+    def _tag_measures(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
+        """Get the measures of a subcategory, or of the closest level above it with own ones."""
         if feature in self.expected_output_measures:
             return self.expected_output_measures[feature]
-        if self.count_subcategories:
-            columns = [
-                col for col in self._own_measures if feature.startswith((f"{col}_", f"{col}="))
-            ]
-            if columns:
-                return self._own_measures[max(columns, key=len)]
+        levels = [col for col in self._own_measures if feature.startswith((f"{col}_", f"{col}="))]
+        if levels:
+            return self._own_measures[max(levels, key=len)]
         return default
+
+    def _tag_encodings(
+        self,
+        features_gdf: gpd.GeoDataFrame,
+        feature_encodings: pl.LazyFrame,
+        feature_columns: list[str],
+    ) -> pl.LazyFrame:
+        """
+        Get feature encodings for each measure, zeroed for measures that a feature's tag skips.
+
+        Without `count_subcategories`, a feature adds to a measure of its column only if its
+        subcategory (e.g. `traffic_barrier=fence`) has that measure, so a column measures the
+        same as the sum of its subcategories.
+        """
+        measures = pl.LazyFrame({"_measure": list(MEASURES)})
+        if self.count_subcategories or not self._own_measures:
+            return feature_encodings.join(measures, how="cross")
+        frames = []
+        for measure in MEASURES:
+            allowed = pd.DataFrame(index=features_gdf.index)
+            for col in feature_columns:
+                tag_allows = {
+                    value: measure in self._tag_measures(f"{col}_{value}", MEASURES)
+                    for value in features_gdf[col].dropna().unique()
+                }
+                allowed[col] = [tag_allows.get(value, True) for value in features_gdf[col]]
+            frames.append(
+                pl.from_pandas(allowed, include_index=True).with_columns(_measure=pl.lit(measure))
+            )
+        tag_allows_df = pl.concat(frames).lazy()
+        return feature_encodings.join(tag_allows_df, on=FEATURES_INDEX, suffix="_allowed").select(
+            FEATURES_INDEX,
+            "_measure",
+            *(pl.col(col) * pl.col(f"{col}_allowed").cast(pl.Int64) for col in feature_columns),
+        )
 
     def _parse_measures(
         self, measures: dict[str, Any], prefix: str, depth: int
@@ -433,9 +478,11 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
                 `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets the
                 measures of the level itself. Nested names are joined like `CountEmbedder` columns
                 (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
-                given flat. A column gets the measures of all names nested in it, and a subcategory
-                without a name of its own gets the `"*"` measures of the closest level above it.
-                Features without measures get the default ones. Defaults to None.
+                given flat. A subcategory without a name of its own gets the `"*"` measures of the
+                closest level above it. Without `count_subcategories`, a column gets the measures of
+                all names nested in it, and each feature adds only to the measures of its
+                subcategory, so the column equals the sum of its subcategories. Features without
+                measures get the default ones. Defaults to None.
             aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
                 Function used to aggregate data from the neighbours. Defaults to average.
             num_of_multiprocessing_workers (int, optional): Number of workers used for
