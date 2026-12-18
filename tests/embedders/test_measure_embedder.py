@@ -461,12 +461,7 @@ def test_nested_measures(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame, count_subcategories: bool
 ) -> None:
     """Test measures nested like a grouped filter, for subcategories and for the group column."""
-    tags = features_gdf.drop(columns="geometry").stack()
-    grouped = gpd.GeoDataFrame(
-        {"x": [f"{key}={value}" for (_, key), value in tags.items()]},
-        geometry=features_gdf.geometry,
-        index=features_gdf.index,
-    )
+    grouped = _grouped_features(features_gdf)
     measures: GroupedOsmTagsMeasures = {
         "x": {
             "*": "area",
@@ -501,6 +496,57 @@ def test_nested_measures(
             }
         )
     assert_frame_equal(result, expected.set_axis(measured.index), rtol=1e-6)
+
+
+def _grouped_features(features_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    tags = features_gdf.drop(columns="geometry").stack()
+    return gpd.GeoDataFrame(
+        {"x": [f"{key}={value}" for (_, key), value in tags.items()]},
+        geometry=features_gdf.geometry,
+        index=features_gdf.index,
+    )
+
+
+def test_partial_nested_measures_keep_defaults(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that tags missing from nested measures without "*" keep the default measures."""
+    grouped = _grouped_features(features_gdf)
+    measures: GroupedOsmTagsMeasures = {"x": {"highway": {"primary": "length"}}}
+
+    result = _embed(
+        MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
+        regions_gdf,
+        grouped,
+    )
+
+    default = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, grouped)
+    assert_frame_equal(result, default)
+
+
+def test_top_level_default_measures(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that a top-level "*" sets the measures of features without measures of their own."""
+    grouped = _grouped_features(features_gdf)
+    measures: GroupedOsmTagsMeasures = {"*": "count", "x": {"highway": {"primary": "length"}}}
+
+    result = _embed(
+        MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
+        regions_gdf,
+        grouped,
+    )
+    subcategories = _embed(MeasureEmbedder(expected_output_measures=measures), regions_gdf, grouped)
+
+    assert list(result.columns) == ["x_count", "x_length"]
+    # features counted once per region, except the road which has only a length
+    assert result["x_count"].tolist() == [3, 4]
+    assert_series_equal(
+        result["x_count"], subcategories.filter(like="_count").sum(axis=1), check_names=False
+    )
+    assert_series_equal(
+        result["x_length"], subcategories["x_highway=primary_length"], check_names=False
+    )
 
 
 def test_geofabrik_layers_measures() -> None:

@@ -33,7 +33,7 @@ Measures of features, shaped like an `OsmTagsFilter` or a `GroupedOsmTagsFilter`
 
 Each level maps names to measures or to a nested level: groups, then OSM keys, then values. The
 key `"*"` in a nested level holds the measures of that level itself, used for its values that
-aren't listed.
+aren't listed, and at the top the measures of all features without measures of their own.
 """
 ALL_MEASURES_KEY = "*"
 
@@ -93,10 +93,13 @@ class MeasureEmbedder(CountEmbedder):
                 measures of the level itself. Nested names are joined like `CountEmbedder` columns
                 (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
                 given flat. A subcategory without a name of its own gets the `"*"` measures of the
-                closest level above it. Without `count_subcategories`, a column gets the measures of
-                all names nested in it, and each feature adds only to the measures of its
-                subcategory, so the column equals the sum of its subcategories. Features without
-                measures get the default ones. Defaults to None.
+                closest level above it. Features without measures get the default ones: those of
+                the geometry types found in features_gdf, or all three for expected output
+                features, or the `"*"` measures at the top of the dict if given. Without
+                `count_subcategories`, a column gets the measures of all names nested in it (and
+                the default ones if its tags without measures fall back to them), and each feature
+                adds only to the measures of its subcategory, so the column equals the sum of its
+                subcategories. Defaults to None.
 
         Raises:
             ValueError: If `expected_output_measures` holds names other than "count", "length"
@@ -108,7 +111,15 @@ class MeasureEmbedder(CountEmbedder):
         """Measures of feature names, with the measures of all nested names for each level."""
         self._own_measures: dict[str, tuple[Measure, ...]] = {}
         """Measures of feature names set directly, used for their unlisted subcategories."""
+        self._default_measures: Optional[tuple[Measure, ...]] = None
+        """Measures of features without measures of their own, set with a top-level `"*"`."""
         self._parse_measures(expected_output_measures or {}, prefix="", depth=0)
+        self._open_columns = {
+            col
+            for col in (expected_output_measures or {})
+            if col != ALL_MEASURES_KEY and col not in self._own_measures
+        }
+        """Columns with nested measures but no `"*"`, whose unlisted tags get the default ones."""
 
     def transform(
         self,
@@ -305,7 +316,13 @@ class MeasureEmbedder(CountEmbedder):
         """
         if self.count_subcategories:
             return self._tag_measures(feature, default)
-        return self.expected_output_measures.get(feature, default)
+        default = self._default_measures or default
+        measures = self.expected_output_measures.get(feature)
+        if measures is None:
+            return default
+        if feature in self._open_columns:
+            return tuple(m for m in MEASURES if m in measures or m in default)
+        return measures
 
     def _tag_measures(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
         """Get the measures of a subcategory, or of the closest level above it with own ones."""
@@ -314,7 +331,7 @@ class MeasureEmbedder(CountEmbedder):
         levels = [col for col in self._own_measures if feature.startswith((f"{col}_", f"{col}="))]
         if levels:
             return self._own_measures[max(levels, key=len)]
-        return default
+        return self._default_measures or default
 
     def _tag_encodings(
         self,
@@ -365,7 +382,10 @@ class MeasureEmbedder(CountEmbedder):
         """
         found: set[str] = set()
         for name, value in measures.items():
-            if name == ALL_MEASURES_KEY and depth > 0:
+            if name == ALL_MEASURES_KEY and depth == 0:
+                self._default_measures = _parse_measure_spec(value, name)
+                continue
+            if name == ALL_MEASURES_KEY:
                 feature = prefix
             else:
                 feature = f"{prefix}{'=' if depth == 2 else '_' if depth else ''}{name}"
@@ -479,10 +499,13 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
                 measures of the level itself. Nested names are joined like `CountEmbedder` columns
                 (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
                 given flat. A subcategory without a name of its own gets the `"*"` measures of the
-                closest level above it. Without `count_subcategories`, a column gets the measures of
-                all names nested in it, and each feature adds only to the measures of its
-                subcategory, so the column equals the sum of its subcategories. Features without
-                measures get the default ones. Defaults to None.
+                closest level above it. Features without measures get the default ones: those of
+                the geometry types found in features_gdf, or all three for expected output
+                features, or the `"*"` measures at the top of the dict if given. Without
+                `count_subcategories`, a column gets the measures of all names nested in it (and
+                the default ones if its tags without measures fall back to them), and each feature
+                adds only to the measures of its subcategory, so the column equals the sum of its
+                subcategories. Defaults to None.
             aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
                 Function used to aggregate data from the neighbours. Defaults to average.
             num_of_multiprocessing_workers (int, optional): Number of workers used for
