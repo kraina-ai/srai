@@ -302,7 +302,9 @@ def _get_close_pairs(
     """Find pairs of points closer than the distance, None if there are too many of them."""
     # A point can be close to all points, so a batch can't return more than MAX_CLOSE_PAIRS pairs
     # ponytail: tiny batches for millions of points, Python loop overhead grows with their number
-    batch_size = max(1, MAX_CLOSE_PAIRS // len(points))
+    if len(points) > MAX_CLOSE_PAIRS:  # even a single point could exceed the limit
+        return None
+    batch_size = MAX_CLOSE_PAIRS // len(points)
     lefts, rights, total = [], [], 0
     for start in range(0, len(points), batch_size):
         left, right = tree.query(
