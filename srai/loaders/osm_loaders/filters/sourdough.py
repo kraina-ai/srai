@@ -10,8 +10,9 @@ and `shops` groups also take the keys with lifecycle prefixes (e.g. `disused:sho
 reference implementation.
 
 Note: conditions that can't be expressed with tags alone aren't represented: the `natural`
-layer excludes `natural=water` and `natural=coastline` and the `routes` layer contains only
-route relations.
+layer excludes `natural=water` and `natural=coastline`, and the `routes` layer is built from
+the member ways of route relations (except `route=proposed`), while the filter matches only
+the objects tagged `route=*` themselves.
 Note: ocean polygons of the `water` layer are built from coastlines and aren't represented.
 Note: the `boundaries` layer (administrative borders and protected areas tagged `boundary=*`)
 and the `places` layer (label points of settlements and other places) are omitted, because
