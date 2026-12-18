@@ -1,5 +1,7 @@
 """Tests of the dataset and positives of Loc2Vec, on made-up tiles."""
 
+from itertools import chain
+
 import numpy as np
 import pytest
 import torch
@@ -51,7 +53,7 @@ def test_dataset() -> None:
     with pytest.raises(ValueError, match="positives of each"):
         Loc2VecDataset(tiles, positives[:2])
     with pytest.raises(ValueError, match="needs 5 positives or more"):
-        Loc2VecDataset(tiles, [list(own)[:4] for own in positives])
+        Loc2VecDataset(tiles, [own[:4] for own in positives])
 
 
 def test_dataset_of_anchors() -> None:
@@ -108,7 +110,7 @@ def test_group_batch_sampler() -> None:
     for batches in epochs:
         assert len(batches) == len(sampler) == 3  # 7 = 3 + 3 + 1 (left out), 3, 1 (left out)
         assert all(1 < len(b) <= 3 and any(set(b) <= set(g) for g in groups) for b in batches)
-        drawn = [i for b in batches for i in b]
+        drawn = list(chain.from_iterable(batches))
         # Each location once, but one of the first group, at random, and the last group alone.
         assert len(drawn) == len(set(drawn)) == 9
         assert {7, 8, 9} <= set(drawn) <= set(range(10))

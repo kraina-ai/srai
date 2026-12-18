@@ -482,7 +482,7 @@ def feature_channels(
             "point": {"type": "circle", "paint": {"circle-radius": dot_radius}},
         }
         channels[channel] = [
-            {"source-layer": name, **kinds[name.rsplit("_", 1)[1]]} for name in names
+            {"source-layer": name} | kinds[name.rsplit("_", 1)[1]] for name in names
         ]
     return channels
 
@@ -511,8 +511,8 @@ def _styles(channels: dict[str, list[dict[str, Any]]], zoom: int) -> list[dict[s
                     f"Layers of channels must be of types {list(white)}, not {layer.get('type')}"
                     f" (channel {channel})."
                 )
-            paint = {**layer.get("paint", {}), **white[layer["type"]]}
-            drawn.append({**layer, "id": f"{channel}_{number}", "source": "tiles", "paint": paint})
+            paint = layer.get("paint", {}) | white[layer["type"]]
+            drawn.append(layer | {"id": f"{channel}_{number}", "source": "tiles", "paint": paint})
         styles.append({"version": 8, "sources": {"tiles": source}, "layers": drawn})
     return styles
 

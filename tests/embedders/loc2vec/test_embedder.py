@@ -23,7 +23,7 @@ from tests.embedders.conftest import TRAINER_KWARGS
 from tests.embedders.loc2vec.conftest import MONACO_SHORTBREAD, requires_renderer
 
 FIT: dict[str, Any] = {
-    "trainer_kwargs": {**TRAINER_KWARGS, "logger": False, "enable_checkpointing": False}
+    "trainer_kwargs": TRAINER_KWARGS | {"logger": False, "enable_checkpointing": False}
 }
 SMALL: dict[str, Any] = {"batch_size": 4, "positives_per_batch": 3}
 
