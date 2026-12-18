@@ -202,6 +202,10 @@ class VectorTilesLoader(Loader):
         """Return features of pieces intersecting `area`, their pieces merged."""
         ids = pieces["mvt_layer"] + "/" + pieces["mvt_id"].astype(str)
         geometries = pieces["geometry"].to_numpy()
+        # points of a feature with lines or polygons are its labels (e.g. lakes of Protomaps)
+        is_point = np.isin(shapely.get_type_id(geometries), [0, 4])
+        label = is_point & ids.isin(ids[~is_point]).to_numpy()
+        pieces, ids, geometries = pieces[~label], ids[~label], geometries[~label]
         pieces = pieces.assign(id=ids)[ids.isin(ids[shapely.intersects(geometries, area)])]
         geometries = pieces["geometry"].to_numpy()
         repeated = pieces["id"].duplicated(keep=False).to_numpy()

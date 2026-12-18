@@ -6,6 +6,7 @@ from typing import Any, Optional, cast
 
 import httpx
 import numpy as np
+import pandas as pd
 import pytest
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -257,3 +258,23 @@ def test_protomaps_loader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert loaded.geom_equals(local).all()
     # the list of builds; the header, root directory and metadata; the tiles at once
     assert len(requests) == 1 + 3 + 1
+
+
+def test_label_points_dropped(tmp_path: Path) -> None:
+    """Test if points of a feature with a polygon are left out, and other points kept."""
+    lake = box(0, 0, 1, 1)
+    pieces = pd.DataFrame(
+        {
+            "mvt_layer": ["water", "water", "water"],
+            "mvt_id": [1, 1, 2],
+            "value": ["lake", "lake", "fountain"],
+            "geometry": [lake, Point(1.5, 0.5), Point(2, 2)],  # a label outside its piece
+        }
+    )
+    loader = VectorTilesLoader(
+        SHORTBREAD_FILE, {"water": ["lake", "fountain"]}, storage_path=tmp_path
+    )
+    features = loader._features(pieces, box(-1, -1, 3, 3))
+
+    assert features.loc["water/1", "geometry"].equals(lake)
+    assert features.loc["water/2", "geometry"].equals(Point(2, 2))

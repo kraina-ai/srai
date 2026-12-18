@@ -611,21 +611,22 @@ PROTOMAPS_TILES_MEASURES: dict[str, Any] = {
     "pois": "count",
     "roads": "length",
     "water": {
-        "*": ["count", "length", "area"],
-        "canal": "length",
+        "*": "area",
+        "canal": ["length", "area"],
         "ditch": "length",
         "drain": "length",
         "fountain": ["count", "area"],
-        "river": "length",
+        "lake": ["count", "area"],
+        "river": ["length", "area"],
         "stream": "length",
-        "swimming_pool": "area",
         "water": ["count", "area"],
     },
 }
 """
 Measures of `PROTOMAPS_TILES` for `expected_output_measures` of `MeasureEmbedder`: of the geometry
 types of a layer, or of a value where they differ, found in at least 10% of the features in London,
-Paris, Berlin, Madrid, Seville and Valencia.
+Paris, Berlin, Madrid, Seville and Valencia; of water in Warsaw, London and Paris, where areas of
+rivers and canals have their `kind_detail` as value.
 
 Points are counted, lines measured by length and polygons by area.
 """
