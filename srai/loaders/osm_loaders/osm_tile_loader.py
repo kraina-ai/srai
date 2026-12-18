@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import geopandas as gpd
 from shapely.geometry.base import BaseGeometry
@@ -209,6 +209,9 @@ class OSMTileLoader:
 
         semaphore = asyncio.Semaphore(_PARALLEL_REQUESTS)
         counts = {"requests": 0, "bytes": 0}
+        style = _resolve_style(self.style)
+        # relative URLs of a style (sprite, glyphs, sources) are resolved against its URL
+        base = style if isinstance(style, str) else None
         async with _client() as client:
             stores: dict[str, tuple[VectorTiles, Any]] = {}
 
@@ -218,6 +221,8 @@ class OSMTileLoader:
                     raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
 
             async def load(url: str) -> Optional[bytes]:
+                if base is not None and not urlparse(url).scheme:
+                    url = urljoin(base, url)
                 if url.startswith(_VECTOR_TILES):
                     name, z, x, y = url[len(_VECTOR_TILES) :].rsplit("/", 3)
                     store, read = stores[name]
@@ -233,7 +238,6 @@ class OSMTileLoader:
                         count(0)  # loads before this one may have spent the bytes
                     return await _request(client, url, count=count if public else None)
 
-            style = _resolve_style(self.style)
             if isinstance(style, str):
                 data = await load(style)
                 if data is None:

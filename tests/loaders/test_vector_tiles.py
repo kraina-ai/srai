@@ -178,6 +178,20 @@ def test_cache_kept(tmp_path: Path) -> None:
     assert [file.name for file in path.parent.iterdir()] == ["osm.mbtiles"]
 
 
+def test_cache_without_hard_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if a cache is made on a file system without hard links."""
+
+    def no_hard_links(self: Path, target: Path) -> None:
+        raise OSError("hard links are not supported")
+
+    monkeypatch.setattr(Path, "hardlink_to", no_hard_links)
+    path = tmp_path / "osm.mbtiles"
+    module._MBTiles(path, {"minzoom": 0, "maxzoom": 14}).put(14, {(1, 2): b"tile"})
+
+    assert module._MBTiles(path).keys(14, {(1, 2)}) == {(1, 2)}
+    assert [file.name for file in tmp_path.iterdir()] == ["osm.mbtiles"]
+
+
 def test_range_not_answered(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test if a server sending the whole file to a range request is an error."""
 

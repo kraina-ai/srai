@@ -351,10 +351,14 @@ class _MBTiles:
                         "INSERT INTO metadata VALUES (?, ?)",
                         [(k, str(v)) for k, v in metadata.items()],
                     )
-                with contextlib.suppress(FileExistsError):
+                try:
                     path.hardlink_to(temporary)
+                except FileExistsError:
+                    pass
+                except OSError:  # a file system without hard links: moved, replacing a race's
+                    temporary.replace(path)
             finally:
-                temporary.unlink()
+                temporary.unlink(missing_ok=True)
         if not path.exists():
             raise FileNotFoundError(path)
         with self._connect() as connection:

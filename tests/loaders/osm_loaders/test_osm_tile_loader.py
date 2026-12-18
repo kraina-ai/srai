@@ -119,6 +119,30 @@ def test_raster_template(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(url.startswith(f"https://raster.test/{ZOOM}/") for url in urls)
 
 
+def test_relative_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if relative URLs of a style are resolved against the URL of the style."""
+    blue = BytesIO()
+    Image.new("RGB", (256, 256), (0, 0, 255)).save(blue, "png")
+    style = {
+        "version": 8,
+        "sources": {"tiles": {"type": "raster", "tiles": ["../tiles/{z}/{x}/{y}.png"]}},
+        "layers": [{"id": "tiles", "type": "raster", "source": "tiles"}],
+    }
+    urls: list[str] = []
+
+    async def get(client: Any, url: str, **kwargs: Any) -> Optional[bytes]:
+        urls.append(url)
+        return json.dumps(style).encode() if url.endswith("style.json") else blue.getvalue()
+
+    monkeypatch.setattr(module, "_request", get)
+    loader = OSMTileLoader(zoom=ZOOM, style="https://maps.test/styles/style.json")
+
+    assert _colors(loader.get_tile_by_x_y(560, 341)) == {(0, 0, 255)}
+    assert urls[0] == "https://maps.test/styles/style.json"
+    assert all(url.startswith("https://maps.test/tiles/") for url in urls[1:])
+    assert len(urls) > 1
+
+
 def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataFrame) -> None:
     """Test if rendering stops at the limit of requests to the public servers."""
     style = {
