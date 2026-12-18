@@ -29,8 +29,7 @@ CLUSTER_DISTANCE_QUANTILES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
 MAX_CLUSTER_SHARE_OF_SPLIT = 0.1
 # Number of points used to estimate the distances to the nearest neighbour
 NEAREST_NEIGHBOUR_SAMPLE = 100_000
-# Pairs of close points are found in batches of points and at most this many are kept in memory
-QUERY_BATCH_SIZE = 1_000
+# At most this many pairs of close points are kept in memory, also within a batch of the query
 MAX_CLOSE_PAIRS = 50_000_000
 
 
@@ -301,10 +300,13 @@ def _get_close_pairs(
     tree: STRtree, points: npt.NDArray[Any], distance: float
 ) -> Optional[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]]:
     """Find pairs of points closer than the distance, None if there are too many of them."""
+    # A point can be close to all points, so a batch can't return more than MAX_CLOSE_PAIRS pairs
+    # ponytail: tiny batches for millions of points, Python loop overhead grows with their number
+    batch_size = max(1, MAX_CLOSE_PAIRS // len(points))
     lefts, rights, total = [], [], 0
-    for start in range(0, len(points), QUERY_BATCH_SIZE):
+    for start in range(0, len(points), batch_size):
         left, right = tree.query(
-            points[start : start + QUERY_BATCH_SIZE], predicate="dwithin", distance=distance
+            points[start : start + batch_size], predicate="dwithin", distance=distance
         )
         left += start
         keep = left < right

@@ -18,6 +18,8 @@ from srai.spatial_split._inputs import (
     to_geopandas,
 )
 
+GeoData = Union[gpd.GeoDataFrame, gpd.GeoSeries]
+
 
 @overload
 def spatial_split(
@@ -52,7 +54,7 @@ def spatial_split(
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
     return_points: Literal[True],
-) -> list[gpd.GeoDataFrame]: ...
+) -> list[GeoData]: ...
 
 
 @overload
@@ -70,7 +72,7 @@ def spatial_split(
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
     return_points: bool,
-) -> Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]: ...
+) -> Union[list[npt.NDArray[np.intp]], list[GeoData]]: ...
 
 
 def spatial_split(
@@ -87,7 +89,7 @@ def spatial_split(
     keep_clusters: bool = True,
     cluster_distance: Optional[float] = None,
     return_points: bool = False,
-) -> Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]:
+) -> Union[list[npt.NDArray[np.intp]], list[GeoData]]:
     """
     Split points into any number of splits, without sharing regions between them.
 
@@ -130,9 +132,9 @@ def spatial_split(
             Defaults to False.
 
     Returns:
-        Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]: Sorted positions of the points
-            in each split or, with `return_points`, the points (GeoDataFrame, or GeoSeries if the
-            input isn't a GeoDataFrame).
+        Union[list[npt.NDArray[np.intp]], list[Union[gpd.GeoDataFrame, gpd.GeoSeries]]]: Sorted
+            positions of the points in each split or, with `return_points`, the points
+            (GeoDataFrame, or GeoSeries if the input isn't a GeoDataFrame).
 
     Raises:
         ValueError: If input is empty or has geometries other than points, target has missing or
