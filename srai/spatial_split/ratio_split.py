@@ -55,6 +55,24 @@ def spatial_split(
 ) -> list[gpd.GeoDataFrame]: ...
 
 
+@overload
+def spatial_split(
+    points: PointsInput,
+    ratios: Sequence[float],
+    regions: Optional[RegionsInput] = None,
+    *,
+    h3_resolution: Optional[int] = None,
+    target: Optional[TargetInput] = None,
+    n_bins: int = 7,
+    categorical: bool = False,
+    random_state: Optional[int] = None,
+    verbose: bool = True,
+    keep_clusters: bool = True,
+    cluster_distance: Optional[float] = None,
+    return_points: bool,
+) -> Union[list[npt.NDArray[np.intp]], list[gpd.GeoDataFrame]]: ...
+
+
 def spatial_split(
     points: PointsInput,
     ratios: Sequence[float],
@@ -101,7 +119,9 @@ def spatial_split(
             this option, points closer than a distance form a cluster, and the whole cluster is
             moved to the region with most of its points. The distance is selected automatically
             from the distances between the points, so that no cluster is larger than the largest
-            region or 10% of the smallest split. Defaults to True.
+            region or 10% of the smallest split. If no tried distance fits, the regions are used
+            as they are. Moved points leave their region, so to keep the regions intact, set it to
+            False and leave `cluster_distance` empty. Defaults to True.
         cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
             the automatic one, in meters (or in the units of the projected CRS of the points).
             Points from different splits are always further apart. Keeps clusters together even if
@@ -152,7 +172,7 @@ def spatial_split(
             h3_resolution,
             keep_clusters=keep_clusters,
             cluster_distance=cluster_distance,
-            smallest_ratio=min(ratios),
+            ratios=ratios,
             verbose=verbose,
         ),
         target=parse_target(points, target, categorical),

@@ -5,7 +5,7 @@ weight: 2
 
 # Spatial splitting
 
-Examples of the `srai.spatial_split` module, which splits points into train, validation and test sets (or K folds) without sharing regions between them.
+Examples of the `srai.spatial_split` module, which splits points into train, validation and test sets (or K folds) without sharing regions between them. By default, clusters of close points cut by a region border are first moved to one region ([keep_clusters](keep_clusters.ipynb)).
 
 - [Spatial splitting with stratification](spatial_splitting.ipynb) - whole tutorial on Vancouver buildings data.
 - [Spatial split with H3 cells](h3_regions.ipynb) - `spatial_split` and `train_test_spatial_split` with an H3 resolution, and how the resolution changes the result.

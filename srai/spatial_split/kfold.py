@@ -66,7 +66,9 @@ def spatial_kfold(
             this option, points closer than a distance form a cluster, and the whole cluster is
             moved to the region with most of its points. The distance is selected automatically
             from the distances between the points, so that no cluster is larger than the largest
-            region or 10% of the smallest split. Defaults to True.
+            region or 10% of the smallest split. If no tried distance fits, the regions are used
+            as they are. Moved points leave their region, so to keep the regions intact, set it to
+            False and leave `cluster_distance` empty. Defaults to True.
         cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
             the automatic one, in meters (or in the units of the projected CRS of the points).
             Points from different splits are always further apart. Keeps clusters together even if
@@ -93,7 +95,7 @@ def spatial_kfold(
             h3_resolution,
             keep_clusters=keep_clusters,
             cluster_distance=cluster_distance,
-            smallest_ratio=1 / n_splits,
+            ratios=[1 / n_splits] * n_splits,
             verbose=verbose,
         ),
         target=parse_target(points, target, categorical),

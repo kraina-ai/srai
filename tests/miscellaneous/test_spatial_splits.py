@@ -1,5 +1,6 @@
 """Spatial splitting tests."""
 
+import re
 import warnings
 from enum import Enum
 from itertools import starmap
@@ -97,7 +98,7 @@ def get_summary(
             H3_RESOLUTION,
             keep_clusters=False,
             cluster_distance=None,
-            smallest_ratio=min(ratios),
+            ratios=ratios,
             verbose=False,
         ),
         target=parse_target(points, target, categorical),
@@ -882,7 +883,13 @@ def test_wrong_number_of_folds(points: gpd.GeoDataFrame, n_splits: int) -> None:
 
 @pytest.mark.parametrize(
     "test_size,match",
-    [(-0.1, "greater than 0"), (0, "greater than 0"), (1.0, "fraction"), (2000, "lower than")],
+    [
+        (-0.1, "greater than 0"),
+        (0, "greater than 0"),
+        (float("nan"), "greater than 0"),
+        (1.0, "fraction"),
+        (2000, "lower than"),
+    ],
 )  # type: ignore
 def test_wrong_test_size(points: gpd.GeoDataFrame, test_size: float, match: str) -> None:
     """Test if wrong test size raises an error."""
@@ -933,7 +940,7 @@ def get_cluster_on_border() -> tuple[gpd.GeoSeries, gpd.GeoSeries, np.ndarray]:
     rng = np.random.default_rng(0)
     on_border = np.column_stack([rng.uniform(-10, 4, 20), rng.uniform(100, 110, 20)])
     inside = np.concatenate(
-        [rng.normal(center, 5, (30, 2)) for center in [(-500, -500), (500, -500), (500, 500)]]
+        [rng.normal(center, 5, (30, 2)) for center in ((-500, -500), (500, -500), (500, 500))]
     )
     xy = np.concatenate([on_border, inside])
     points = gpd.GeoSeries(gpd.points_from_xy(xy[:, 0], xy[:, 1]), crs=3857)
@@ -975,6 +982,32 @@ def test_chained_clusters_warning(points: gpd.GeoDataFrame) -> None:
         train_test_spatial_split(points, 7, verbose=False)
 
 
+def test_clusters_near_pole() -> None:
+    """Test if clusters are found for points without a UTM zone."""
+    points = gpd.GeoSeries([Point(x, 85) for x in (-1, -0.9, 1, 1.1)], crs=WGS84_CRS)
+    regions = gpd.GeoSeries([box(-2, 84, 0, 86), box(0, 84, 2, 86)], crs=WGS84_CRS)
+    train, test = spatial_split(points, [0.5, 0.5], regions, random_state=0, verbose=False)
+    assert sorted(map(sorted, (train, test))) == [[0, 1], [2, 3]]
+
+
+def test_automatic_distance_keeps_regions_for_splits() -> None:
+    """Test if the automatic distance doesn't merge regions below the number of splits."""
+    points = gpd.GeoSeries([Point(x, 0) for x in (-0.1, 0.1, 0.3, 100)], crs=3857)
+    regions = gpd.GeoSeries([box(-1, -1, 0, 1), box(0, -1, 200, 1)], crs=3857)
+    splits = spatial_split(points, [0.5, 0.5], regions, random_state=0, verbose=False)
+    assert all(len(split) for split in splits)
+
+
+def test_too_many_close_pairs(points: gpd.GeoDataFrame, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if too many close pairs skip the automatic distance and reject the given one."""
+    monkeypatch.setattr("srai.spatial_split._inputs.MAX_CLOSE_PAIRS", 10)
+    with pytest.raises(ValueError, match="pairs of points are closer"):
+        spatial_split(points, [0.8, 0.2], 7, cluster_distance=1000, verbose=False)
+    automatic = spatial_split(points, [0.8, 0.2], 7, random_state=0, verbose=False)
+    plain = spatial_split(points, [0.8, 0.2], 7, keep_clusters=False, random_state=0, verbose=False)
+    assert are_equal(automatic, plain)
+
+
 @pytest.mark.parametrize("distance", [0, -1, float("nan")])  # type: ignore
 def test_wrong_cluster_distance(points: gpd.GeoDataFrame, distance: float) -> None:
     """Test if cluster distance must be positive."""
@@ -987,4 +1020,4 @@ def test_cluster_distance_report(
 ) -> None:
     """Test if the selected distance is reported."""
     spatial_kfold(points, 3, h3_resolution=7)
-    assert "kept together" in capsys.readouterr().out
+    assert re.search(r"closer than \d+\.\d m kept together", capsys.readouterr().out)

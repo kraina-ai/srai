@@ -71,7 +71,9 @@ def train_test_spatial_split(
             this option, points closer than a distance form a cluster, and the whole cluster is
             moved to the region with most of its points. The distance is selected automatically
             from the distances between the points, so that no cluster is larger than the largest
-            region or 10% of the smallest split. Defaults to True.
+            region or 10% of the smallest split. If no tried distance fits, the regions are used
+            as they are. Moved points leave their region, so to keep the regions intact, set it to
+            False and leave `cluster_distance` empty. Defaults to True.
         cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
             the automatic one, in meters (or in the units of the projected CRS of the points).
             Points from different splits are always further apart. Keeps clusters together even if
@@ -89,7 +91,7 @@ def train_test_spatial_split(
     input_gdf = to_geopandas(input_gdf)
     points = parse_points(_get_geometry(input_gdf, geometry_column))
 
-    if test_size <= 0:
+    if not test_size > 0:  # also NaN
         raise ValueError("test_size must be greater than 0.")
     if test_size >= 1:
         if not isinstance(test_size, (int, np.integer)):
@@ -115,7 +117,7 @@ def train_test_spatial_split(
             h3_resolution,
             keep_clusters=keep_clusters,
             cluster_distance=cluster_distance,
-            smallest_ratio=min(test_size, 1 - test_size),
+            ratios=[1 - test_size, test_size],
             verbose=verbose,
         ),
         target=parse_target(input_gdf, target_column, categorical),

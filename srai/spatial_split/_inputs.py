@@ -29,6 +29,9 @@ CLUSTER_DISTANCE_QUANTILES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
 MAX_CLUSTER_SHARE_OF_SPLIT = 0.1
 # Number of points used to estimate the distances to the nearest neighbour
 NEAREST_NEIGHBOUR_SAMPLE = 100_000
+# Pairs of close points are found in batches of points and at most this many are kept in memory
+QUERY_BATCH_SIZE = 1_000
+MAX_CLOSE_PAIRS = 50_000_000
 
 
 def to_geopandas(points: PointsInput) -> Union[gpd.GeoDataFrame, gpd.GeoSeries]:
@@ -143,7 +146,7 @@ def get_groups(
     *,
     keep_clusters: bool,
     cluster_distance: Optional[float],
-    smallest_ratio: float,
+    ratios: Sequence[float],
     verbose: bool,
 ) -> npt.NDArray[Any]:
     """
@@ -157,7 +160,8 @@ def get_groups(
         cluster_distance (Optional[float]): Maximal distance in meters between points of a cluster.
             If None, it is selected automatically. If set, clusters are kept together even if
             keep_clusters is False.
-        smallest_ratio (float): Expected ratio of the smallest split, limits the size of clusters.
+        ratios (Sequence[float]): Expected ratios of the splits. The smallest one limits the size of
+            the clusters and automatic clustering keeps at least one region for each split.
         verbose (bool): Print the selected distance and the number of moved points.
 
     Returns:
@@ -172,10 +176,10 @@ def get_groups(
     if keep_clusters or cluster_distance is not None:
         max_cluster_size = max(
             pd.Series(groups).value_counts().iloc[0],
-            MAX_CLUSTER_SHARE_OF_SPLIT * smallest_ratio * len(groups),
+            MAX_CLUSTER_SHARE_OF_SPLIT * min(ratios) * len(groups),
         )
         groups = _keep_clusters_together(
-            points, groups, cluster_distance, max_cluster_size, verbose
+            points, groups, cluster_distance, max_cluster_size, len(ratios), verbose
         )
     return groups
 
@@ -206,6 +210,7 @@ def _keep_clusters_together(
     groups: npt.NDArray[Any],
     distance: Optional[float],
     max_cluster_size: float,
+    min_groups: int,
     verbose: bool,
 ) -> npt.NDArray[Any]:
     """
@@ -215,7 +220,7 @@ def _keep_clusters_together(
     points from different regions are always further apart than the distance.
     """
     if points.crs.is_geographic:
-        points = points.to_crs(points.estimate_utm_crs())
+        points = points.to_crs(_get_metric_crs(points))
     coordinates, inverse = np.unique(
         shapely.get_coordinates(points.to_numpy()), axis=0, return_inverse=True
     )
@@ -236,18 +241,25 @@ def _keep_clusters_together(
     else:
         distances = np.array([distance])
 
-    left, right = tree.query(unique_points, predicate="dwithin", distance=distances[0])
-    pairs = left < right
-    left, right = left[pairs], right[pairs]
-    pair_distances = np.hypot(*(coordinates[left] - coordinates[right]).T)
-
+    pairs: Optional[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]] = None
     for selected_distance in distances:
+        if pairs is None:
+            pairs = _get_close_pairs(tree, unique_points, selected_distance)
+            if pairs is None:
+                if distance is not None:
+                    raise ValueError(
+                        f"More than {MAX_CLOSE_PAIRS} pairs of points are closer than {distance} m."
+                        " Use a smaller cluster_distance or keep_clusters=False."
+                    )
+                continue
+            left, right = pairs
+            pair_distances = np.hypot(*(coordinates[left] - coordinates[right]).T)
         close = pair_distances <= selected_distance
         clusters = _get_connected_components(len(coordinates), left[close], right[close])[inverse]
         largest_cluster = np.bincount(clusters).max()
-        if largest_cluster <= max_cluster_size:
-            break
-        if distance is not None:
+        if largest_cluster > max_cluster_size:
+            if distance is None:
+                continue
             warnings.warn(
                 f"The largest cluster of points closer than {distance} m has {largest_cluster}"
                 f" points, more than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
@@ -255,21 +267,17 @@ def _keep_clusters_together(
                 " Use a smaller cluster_distance.",
                 stacklevel=4,
             )
+        new_groups = _get_majority_groups(clusters, groups)
+        if distance is not None or len(pd.unique(new_groups)) >= min_groups:
             break
     else:
         if verbose:
             print(
                 "Clusters not kept together: at every tried distance, the largest cluster is"
                 f" larger than the largest region and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the"
-                " smallest split.\n"
+                " smallest split, or there are fewer regions than splits.\n"
             )
         return groups
-
-    # The most common region in each cluster, the first one in case of a tie
-    counts = pd.DataFrame({"cluster": clusters, "group": groups}).value_counts(sort=False)
-    majority = counts.sort_values(ascending=False, kind="stable").reset_index()
-    majority = majority.drop_duplicates("cluster").set_index("cluster")["group"]
-    new_groups = majority.reindex(clusters).to_numpy()
 
     if verbose:
         moved = int((new_groups != groups).sum())
@@ -278,6 +286,43 @@ def _keep_clusters_together(
             f" {moved} points ({moved / len(groups):.1%}) moved to another region.\n"
         )
     return new_groups
+
+
+def _get_metric_crs(points: gpd.GeoSeries) -> Any:
+    try:
+        return points.estimate_utm_crs()
+    except RuntimeError:  # no UTM zone near the poles
+        min_x, min_y, max_x, max_y = points.total_bounds
+        return f"+proj=aeqd +lon_0={(min_x + max_x) / 2} +lat_0={(min_y + max_y) / 2} +units=m"
+
+
+def _get_close_pairs(
+    tree: STRtree, points: npt.NDArray[Any], distance: float
+) -> Optional[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]]:
+    """Find pairs of points closer than the distance, None if there are too many of them."""
+    lefts, rights, total = [], [], 0
+    for start in range(0, len(points), QUERY_BATCH_SIZE):
+        left, right = tree.query(
+            points[start : start + QUERY_BATCH_SIZE], predicate="dwithin", distance=distance
+        )
+        left += start
+        keep = left < right
+        lefts.append(left[keep])
+        rights.append(right[keep])
+        total += int(keep.sum())
+        if total > MAX_CLOSE_PAIRS:
+            return None
+    return np.concatenate(lefts), np.concatenate(rights)
+
+
+def _get_majority_groups(
+    clusters: npt.NDArray[np.intp], groups: npt.NDArray[Any]
+) -> npt.NDArray[Any]:
+    """Get the most common region in each cluster, the first one in case of a tie."""
+    counts = pd.DataFrame({"cluster": clusters, "group": groups}).value_counts(sort=False)
+    majority = counts.sort_values(ascending=False, kind="stable").reset_index()
+    majority = majority.drop_duplicates("cluster").set_index("cluster")["group"]
+    return majority.reindex(clusters).to_numpy()
 
 
 def _get_connected_components(
