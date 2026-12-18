@@ -14,7 +14,7 @@ import pyproj
 import shapely
 
 from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
-from srai.embedders.contextual_count_embedder import ContextualEmbedderMixin
+from srai.embedders.contextual_embedder_mixin import ContextualEmbedderMixin
 from srai.embedders.count_embedder import CountEmbedder, _collect_streaming
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 from srai.neighbourhoods import Neighbourhood
