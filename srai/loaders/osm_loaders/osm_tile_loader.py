@@ -277,15 +277,10 @@ class OSMTileLoader:
         """Download the vector tiles of `tiles` from `store`; return its local archive."""
         tilejson = await store._tilejson(read)
         # Styles are drawn at the zoom of 512 pixel tiles, with vector tiles of its integer part.
-        zoom = math.floor(self.zoom + math.log2(self.tile_size / 512))
-        zoom = min(max(zoom, tilejson["minzoom"]), tilejson["maxzoom"])
-        shift = self.zoom - zoom
-        if shift >= 0:
-            xy = {(x >> shift, y >> shift) for x, y, _ in tiles}
-        else:  # vector tiles of a higher zoom than the rendered ones
-            n = 1 << -shift
-            xy = {(x * n + i, y * n + j) for x, y, _ in tiles for i in range(n) for j in range(n)}
-        await store._fetch(zoom, xy, read)
+        zoom = min(math.floor(self.zoom + math.log2(self.tile_size / 512)), tilejson["maxzoom"])
+        if zoom >= tilejson["minzoom"]:  # MapLibre draws nothing of a source below its minzoom
+            shift = self.zoom - zoom
+            await store._fetch(zoom, {(x >> shift, y >> shift) for x, y, _ in tiles}, read)
         return store._local_path()
 
 
