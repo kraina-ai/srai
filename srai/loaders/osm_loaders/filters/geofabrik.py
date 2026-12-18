@@ -7,6 +7,9 @@ Based on the document version `0.7.12`.
 Note: not all definitions from the document are implemented: the `places`, `boundaries`,
 `adminareas`, `power`, `powerlines`, `aeroways`, `coastline`, `nonop`, `routes` and
 `cycle_route_segments` layers and the ferries of the `roads` layer are omitted.
+Note: `amenity=clinic` is added to the `health` group, although the document doesn't list it.
+It's a de facto tag for medical centres bigger than a doctor's office that don't admit
+inpatients, used more often than `amenity=doctors`.
 Note: buildings definition has been altered to include only the most popular values from
 TagInfo, to filter out rare and erroneous values.
 Note: the filter selects features by tags only. Conditions combining multiple tags are
@@ -57,6 +60,7 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
         "amenity": [
             "pharmacy",
             "hospital",
+            "clinic",
             "doctors",
             "dentist",
             "veterinary",
