@@ -8,22 +8,25 @@ Each group is named after a Shortbread tile layer and lists the OSM tags of the 
 the schema puts in that layer.
 
 Note: the filter selects features by tags only. Geometry types, zoom levels and conditions
-combining multiple tags (e.g. `natural=water` + `water=river`, `building!=no`) aren't
-represented.
+combining multiple tags (e.g. `natural=water` + `water=river`) aren't represented.
+Note: the `buildings` group takes only the most popular `building` values from TagInfo
+instead of all values (like `GEOFABRIK_LAYERS`), to filter out rare and erroneous values.
 Note: layers split by the geometry type are merged into one group: `water_polygons` and
 `water_lines` into `water`, `streets` and `street_polygons` into `streets`, `dam_lines` and
 `dam_polygons` into `dams`, and `pier_lines` and `pier_polygons` into `piers`.
 Note: the `ocean` layer (built from coastlines) is omitted.
-Note: the `boundaries` and `addresses` layers and all label layers (`boundary_labels`,
-`place_labels`, `water_polygons_labels`, `water_lines_labels`, `street_labels`,
-`streets_polygons_labels` and `street_labels_points`) are omitted, because borders, address
-points and label points aren't meaningful features for region embeddings.
+Note: the `boundaries`, `addresses` and `ferries` layers and all label layers
+(`boundary_labels`, `place_labels`, `water_polygons_labels`, `water_lines_labels`,
+`street_labels`, `streets_polygons_labels` and `street_labels_points`) are omitted, because
+borders, address points, ferry routes and label points aren't meaningful features for region
+embeddings.
 
 References:
     1. https://shortbread-tiles.org/schema/1.1/
 """
 
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
+from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
 
 SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
     "water": {
@@ -93,7 +96,7 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
         "landuse": ["construction"],
     },
     "buildings": {
-        "building": True,
+        "building": list(POPULAR_BUILDING_VALUES),
     },
     "streets": {
         "highway": [
@@ -147,9 +150,6 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
             "platter",
             "rope_tow",
         ],
-    },
-    "ferries": {
-        "route": ["ferry"],
     },
     "public_transport": {
         "aeroway": ["aerodrome", "helipad"],

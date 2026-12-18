@@ -4,14 +4,22 @@ Geofabrik layers filter.
 This module contains the grouped OSM tags filter that is defined by Geofabrik [1].
 Based on the document version `0.7.12`.
 
-Note: not all definitions from the document are implemented, such as boundaries or places.
-Note: buildings definition has been altered to include only tags that are recognized by TagInfo.
+Note: not all definitions from the document are implemented: the `places`, `boundaries`,
+`adminareas`, `power`, `powerlines`, `aeroways`, `coastline`, `nonop`, `routes` and
+`cycle_route_segments` layers and the ferries of the `roads` layer are omitted.
+Note: buildings definition has been altered to include only the most popular values from
+TagInfo, to filter out rare and erroneous values.
+Note: the filter selects features by tags only. Conditions combining multiple tags are
+simplified (e.g. `public_transport=stop_position` without the `train`, `tram` or `bus`
+condition) and geometry types aren't separated, so `barrier=*` in the `traffic` group also
+takes the fences, walls and hedges of the `barriers` layer.
 
 References:
     1. https://www.geofabrik.de/data/geofabrik-osm-gis-standard-0.7.pdf
 """
 
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
+from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
 
 GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     "public": {
@@ -61,14 +69,13 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "nightclub",
             "cinema",
             "swimming_pool",
-            "theatre",
-            "theatre",
         ],
         "leisure": [
             "park",
             "playground",
             "dog_park",
             "sports_centre",
+            "pitch",
             "swimming_pool",
             "water_park",
             "golf_course",
@@ -227,8 +234,11 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "turning_circle",
             "speed_camera",
             "street_lamp",
+            "stile",
         ],
         "railway": ["level_crossing"],
+        "barrier": True,
+        "traffic_calming": True,
     },
     "fuel_parking": {"amenity": ["fuel", "parking", "bicycle_parking"], "highway": ["services"]},
     "water_traffic": {
@@ -256,7 +266,6 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
         "aeroway": [
             "aerodrome",
             "airfield",
-            "aeroway",
             "helipad",
             "apron",
         ],
@@ -297,9 +306,6 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     },
     "paths_unsuitable_for_cars": {
         "highway": ["bridleway", "path", "cycleway", "footway", "steps"],
-        "cycle": ["designated"],
-        "horse": ["designated"],
-        "foot": ["designated"],
     },
     "unkown_roads": {"highway": ["road"]},
     "railways": {
@@ -338,82 +344,7 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "drain",
         ]
     },
-    "buildings": {
-        "building": [
-            "allotment_house",
-            "apartments",
-            "barn",
-            "boathouse",
-            "bungalow",
-            "bunker",
-            "cabin",
-            "carport",
-            "chapel",
-            "church",
-            "civic",
-            "collapsed",
-            "college",
-            "commercial",
-            "construction",
-            "cowshed",
-            "damaged",
-            "detached",
-            "dormitory",
-            "farm",
-            "farm_auxiliary",
-            "fire_station",
-            "garage",
-            "garages",
-            "ger",
-            "government",
-            "grandstand",
-            "greenhouse",
-            "hangar",
-            "hospital",
-            "hotel",
-            "house",
-            "houseboat",
-            "hut",
-            "industrial",
-            "kindergarten",
-            "kiosk",
-            "manufacture",
-            "mosque",
-            "office",
-            "outbuilding",
-            "parking",
-            "pavilion",
-            "public",
-            "residential",
-            "retail",
-            "roof",
-            "ruins",
-            "school",
-            "semi",
-            "semidetached_house",
-            "service",
-            "shed",
-            "silo",
-            "slurry_tank",
-            "sports_centre",
-            "stable",
-            "static_caravan",
-            "stilt_house",
-            "storage_tank",
-            "sty",
-            "supermarket",
-            "temple",
-            "terrace",
-            "toilets",
-            "train_station",
-            "transformer_tower",
-            "transportation",
-            "trullo",
-            "university",
-            "warehouse",
-            "yes",
-        ]
-    },
+    "buildings": {"building": list(POPULAR_BUILDING_VALUES)},
     "landuse": {
         "landuse": [
             "forest",
@@ -431,7 +362,13 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
             "vineyard",
             "scrub",
             "grass",
-            "military",
+            "basin",
+            "village_green",
+            "plant_nursery",
+            "brownfield",
+            "greenfield",
+            "construction",
+            "railway",
             "farmland",
             "farmyard",
         ],

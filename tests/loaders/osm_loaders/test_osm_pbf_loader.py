@@ -92,7 +92,7 @@ def test_pbf_to_geoparquet_parsing(explode_tags: bool, keep_all_tags: bool) -> N
             Path(__file__).parent / "test_files" / "monaco.osm.pbf",
             GEOFABRIK_LAYERS,
             "geofabrik",
-            958,
+            997,
             23,
             [
                 "accommodation",
