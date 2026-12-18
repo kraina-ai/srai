@@ -1,6 +1,5 @@
 """Write `made_up_shortbread.mbtiles`: made-up features of Loc2Vec tests in Shortbread tiles."""
 
-import math
 from typing import Optional
 
 import duckdb
@@ -9,6 +8,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from srai.loaders.vector_loaders.vector_tiles import _MBTiles
+from srai.regionalizers import SlippyMapRegionalizer
 from tests.embedders.loc2vec.conftest import MADE_UP_SHORTBREAD, meters, square
 
 # layer, kind, amenity, geometry
@@ -45,8 +45,8 @@ def generate() -> None:
     )
     west, south, east, north = unary_union([geometry for *_, geometry in FEATURES]).bounds
     for zoom in (13, 14):
-        x0, y0 = _tile(west, north, zoom)
-        x1, y1 = _tile(east, south, zoom)
+        x0, y0 = SlippyMapRegionalizer(zoom)._coordinates_to_x_y(north, west)
+        x1, y1 = SlippyMapRegionalizer(zoom)._coordinates_to_x_y(south, east)
         tiles: dict[tuple[int, int], bytes] = {}
         for x in range(x0, x1 + 1):
             for y in range(y0, y1 + 1):
@@ -70,13 +70,6 @@ def generate() -> None:
                     if row[0]
                 )
         mbtiles.put(zoom, tiles)
-
-
-def _tile(longitude: float, latitude: float, zoom: int) -> tuple[int, int]:
-    """Return the x and y of the tile of a point."""
-    n = 2**zoom
-    y = (1 - math.asinh(math.tan(math.radians(latitude))) / math.pi) / 2 * n
-    return int((longitude + 180) / 360 * n), int(y)
 
 
 if __name__ == "__main__":
