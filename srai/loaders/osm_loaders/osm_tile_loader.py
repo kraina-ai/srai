@@ -8,7 +8,7 @@ import asyncio
 import json
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
 from urllib.parse import urljoin, urlparse
@@ -210,8 +210,7 @@ class OSMTileLoader:
         semaphore = asyncio.Semaphore(_PARALLEL_REQUESTS)
         counts = {"requests": 0, "bytes": 0}
         style = _resolve_style(self.style)
-        # relative URLs of a style (sprite, glyphs, sources) are resolved against its URL
-        base = style if isinstance(style, str) else None
+        base: Optional[str] = None  # the URL a fetched style came from, after redirects
         async with _client() as client:
             stores: dict[str, tuple[VectorTiles, Any]] = {}
 
@@ -220,8 +219,10 @@ class OSMTileLoader:
                 if counts["bytes"] > _MAX_BYTES:
                     raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
 
-            async def load(url: str) -> Optional[bytes]:
-                if base is not None and not urlparse(url).scheme:
+            async def load(
+                url: str, final_url: Optional[Callable[[str], None]] = None
+            ) -> Optional[bytes]:
+                if base is not None and not urlparse(url).scheme:  # sprite, glyphs
                     url = urljoin(base, url)
                 if url.startswith(_VECTOR_TILES):
                     name, z, x, y = url[len(_VECTOR_TILES) :].rsplit("/", 3)
@@ -236,13 +237,16 @@ class OSMTileLoader:
                 async with semaphore:
                     if public:
                         count(0)  # loads before this one may have spent the bytes
-                    return await _request(client, url, count=count if public else None)
+                    count_public = count if public else None
+                    return await _request(client, url, count=count_public, final_url=final_url)
 
             if isinstance(style, str):
-                data = await load(style)
+                urls = [style]
+                data = await load(style, urls.append)
                 if data is None:
                     raise ValueError(f"Style not found: {style}")
-                style = json.loads(data)
+                base = urls[-1]
+                style = _absolute_sources(json.loads(data), base)
             style = _with_symbols(style, self.symbols)
             used = {layer.get("source") for layer in style.get("layers", [])}
             for name, store in self._stores(style).items():
@@ -317,6 +321,18 @@ def _resolve_style(style: Union[str, dict[str, Any]]) -> Union[str, dict[str, An
         layer = {"id": "tiles", "type": "raster", "source": "tiles"}
         return {"version": 8, "sources": {"tiles": source}, "layers": [layer]}
     return TILE_STYLES.get(style, style)
+
+
+def _absolute_sources(style: dict[str, Any], base: str) -> dict[str, Any]:
+    """Return `style` with the relative URLs of its sources resolved against `base`."""
+    sources = {}
+    for name, source in style.get("sources", {}).items():
+        sources[name] = absolute = source.copy()
+        if "url" in source:
+            absolute["url"] = urljoin(base, source["url"])
+        if "tiles" in source:
+            absolute["tiles"] = [urljoin(base, url) for url in source["tiles"]]
+    return style | {"sources": sources}
 
 
 def _with_symbols(style: dict[str, Any], symbols: Symbols) -> dict[str, Any]:
