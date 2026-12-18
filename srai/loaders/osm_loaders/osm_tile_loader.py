@@ -243,12 +243,12 @@ class OSMTileLoader:
             views = [View.tile(self.zoom, x, y, self.tile_size) for x, y, _ in tiles]
             if self.verbose:
                 print(f"Rendering {len(views)} tiles of zoom {self.zoom}")
-            stored = []
-            for (_, _, idx), (rgba,) in zip(tiles, await renderer.render(views)):
-                size = (self.tile_size, self.tile_size)
+            stored: list[Any] = []
+            size = (self.tile_size, self.tile_size)
+            async for (rgba,) in renderer.render(views):
                 # Maps are opaque: RGB, which every image format can store.
                 image = Image.frombytes("RGBA", size, rgba).convert("RGB")
-                stored.append(self.data_collector.store(idx, image))
+                stored.append(self.data_collector.store(tiles[len(stored)][2], image))
         return stored
 
     def _stores(self, style: dict[str, Any]) -> dict[str, VectorTiles]:

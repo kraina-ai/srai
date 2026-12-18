@@ -10,7 +10,7 @@ References:
     2. https://github.com/Kanahiro/ml2drender
 """
 
-from collections.abc import Awaitable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
@@ -68,9 +68,9 @@ class StyleRenderer:
         self.zoom = zoom
         self.fetch = fetch
 
-    async def render(self, views: Iterable["View"]) -> list[list[bytes]]:
+    async def render(self, views: Iterable["View"]) -> AsyncIterator[list[bytes]]:
         """
-        Render views, each with every style.
+        Render views, each with every style, one view at a time.
 
         A renderer of ml2drender belongs to the thread that first renders with it, so renderers
         are made in each call.
@@ -78,8 +78,8 @@ class StyleRenderer:
         Args:
             views (Iterable[ml2drender.View]): views to render.
 
-        Returns:
-            list[list[bytes]]: RGBA pixels of each view, a bytes object per style.
+        Yields:
+            list[bytes]: RGBA pixels of a view, a bytes object per style.
         """
         from ml2drender import Renderer
 
@@ -109,4 +109,5 @@ class StyleRenderer:
             Renderer(style | {"sources": style.get("sources", {}) | sources}, load)
             for style in self.styles
         ]
-        return [[await renderer.render_view(view) for renderer in renderers] for view in views]
+        for view in views:
+            yield [await renderer.render_view(view) for renderer in renderers]
