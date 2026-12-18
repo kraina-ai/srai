@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
-- `GeoVeXEmbedder` defaults: neighbourhood radius 7 and 3 convolutional layers (paper, Fig. 4), learning rate 1e-4, gradient clipping 1.0 and an adaptive learning rate: 15% of the cells held out in spatial blocks, the rate halved when the validation loss stops improving, training stopped at 1% of it, `max_epochs` 100 as an upper bound (too few cells for a validation set: a constant rate for `max_epochs`, default 3, with a warning); the example notebook shows training `GeoVexModel` directly with another schedule
+- `GeoVeXEmbedder` defaults: neighbourhood radius 7 and 3 convolutional layers (paper, Fig. 4), learning rate 1e-4, gradient clipping 1.0 and an adaptive learning rate: 15% of the cells held out in spatial blocks, the rate halved when the validation loss stops improving, training stopped at 1% of it with the weights of the best validation epoch, `max_epochs` 100 as an upper bound (too few cells for a validation set: a constant rate for `max_epochs`, default 3, with a warning); the example notebook shows training `GeoVexModel` directly with another schedule
 
 ### Removed
 

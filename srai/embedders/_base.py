@@ -156,6 +156,8 @@ def adaptive_lr_callback(monitor: str, patience: int = 2, floor_fraction: float 
     After `patience` validations without a new best the rate halves (ReduceLROnPlateau); once it
     reaches `floor_fraction` x the initial rate and the loss still does not improve for `patience`
     validations, training stops. The data decide the length; max_epochs is only an upper bound.
+    When training ends the model gets back the weights of the epoch with the lowest validation
+    loss, so validations after the best one only cost time.
     """
     import pytorch_lightning as pl
     import torch
@@ -164,6 +166,8 @@ def adaptive_lr_callback(monitor: str, patience: int = 2, floor_fraction: float 
         def __init__(self) -> None:
             self.scheduler: Any = None
             self.flat = 0  # validations at the floor without a new best
+            self.best_loss = float("inf")
+            self.best_weights: Any = None
 
         def on_validation_epoch_end(self, trainer: Any, module: Any) -> None:
             if trainer.sanity_checking or monitor not in trainer.callback_metrics:
@@ -180,11 +184,21 @@ def adaptive_lr_callback(monitor: str, patience: int = 2, floor_fraction: float 
                 )
             at_floor = optimizer.param_groups[0]["lr"] <= self.scheduler.min_lrs[0] * (1 + 1e-6)
             best = self.scheduler.best
-            self.scheduler.step(float(trainer.callback_metrics[monitor]))
+            loss = float(trainer.callback_metrics[monitor])
+            if loss < self.best_loss:
+                self.best_loss = loss
+                self.best_weights = {
+                    k: v.detach().to("cpu", copy=True) for k, v in module.state_dict().items()
+                }
+            self.scheduler.step(loss)
             # ReduceLROnPlateau resets its own counter at the floor, so count here
             self.flat = self.flat + 1 if at_floor and self.scheduler.best == best else 0
             if self.flat > patience:
                 trainer.should_stop = True
+
+        def on_fit_end(self, trainer: Any, module: Any) -> None:
+            if self.best_weights is not None:
+                module.load_state_dict(self.best_weights)
 
     return AdaptiveLearningRate()
 

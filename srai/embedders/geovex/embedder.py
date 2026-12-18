@@ -193,8 +193,9 @@ class GeoVexEmbedder(CountEmbedder):
         training schedule. 15% of the regions with a full neighbourhood (15% of every connected
         part, e.g. city) are held out for validation in blocks of H3 cells three resolutions
         coarser than the regions. The learning rate halves when the validation loss stops
-        improving and training stops once it is at 1% of `learning_rate`; `max_epochs` (default
-        100) is only an upper bound. With too few regions for a validation set it trains on all of
+        improving and training stops once it is at 1% of `learning_rate`, keeping the weights of
+        the epoch with the lowest validation loss; `max_epochs` (default 100) is only an upper
+        bound. With too few regions for a validation set it trains on all of
         them at a constant rate for `max_epochs` (default 3) and warns. To train with another
         schedule, train `GeoVexModel` directly (see the GeoVeX example notebook).
 
