@@ -4,6 +4,7 @@ Measure Embedder.
 This module contains measure embedder implementation and its contextual version.
 """
 
+from itertools import chain
 from typing import Literal, Optional, Union
 
 import geopandas as gpd
@@ -85,7 +86,7 @@ class MeasureEmbedder(CountEmbedder):
             feature: (allowed,) if isinstance(allowed, str) else tuple(allowed)
             for feature, allowed in (measures or {}).items()
         }
-        unknown = {m for allowed in self.measures.values() for m in allowed} - set(MEASURES)
+        unknown = set(chain.from_iterable(self.measures.values())) - set(MEASURES)
         if unknown:
             raise ValueError(f"Unknown measures {sorted(unknown)}, expected some of {MEASURES}.")
 
