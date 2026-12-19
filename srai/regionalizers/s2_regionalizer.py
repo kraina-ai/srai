@@ -19,6 +19,7 @@ from s2 import s2
 from shapely.geometry import Polygon
 
 from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
+from srai.geometry import union_and_explode
 from srai.regionalizers import Regionalizer
 
 
@@ -62,13 +63,16 @@ class S2Regionalizer(Regionalizer):
             gpd.GeoDataFrame: GeoDataFrame with regionalized geometries.
         """
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
+        polygons_gdf = gpd.GeoDataFrame(
+            geometry=union_and_explode(gdf_wgs84.geometry), crs=WGS84_CRS
+        )
 
-        s2_gdf = self._fill_with_s2_cells(self._explode_multipolygons(gdf_wgs84))
+        s2_gdf = self._fill_with_s2_cells(polygons_gdf)
 
         # s2 library fills also holes in Polygons, so here we remove redundant cells
         res: gpd.GeoDataFrame = gpd.sjoin(
             s2_gdf,
-            gdf_wgs84,
+            polygons_gdf,
             how="inner",
             predicate="intersects" if self.buffer else "within",
         ).drop(columns=["index_right", REGIONS_INDEX], errors="ignore")

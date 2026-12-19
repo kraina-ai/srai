@@ -11,9 +11,11 @@ References:
 
 import a5
 import geopandas as gpd
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
+from shapely.geometry.base import BaseGeometry
 
-from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
+from srai.constants import REGIONS_INDEX, WGS84_CRS
+from srai.geometry import union_and_explode
 from srai.regionalizers import Regionalizer
 
 
@@ -62,7 +64,8 @@ class A5Regionalizer(Regionalizer):
         and optionally applies buffering.
 
         Args:
-            gdf (gpd.GeoDataFrame): (Multi)Polygons to be regionalized.
+            gdf (gpd.GeoDataFrame): Geometries to be regionalized. Polygons are merged first,
+                points and lines are covered with the cells they touch.
 
         Returns:
             gpd.GeoDataFrame: A5 cells.
@@ -71,13 +74,10 @@ class A5Regionalizer(Regionalizer):
             ValueError: If provided GeoDataFrame has no crs defined.
         """
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
-        gdf_exploded = self._explode_multipolygons(gdf_wgs84)
 
-        options = {"containment": "overlapping" if self.buffer else "center"}
         cells: set[int] = set()
-        for polygon in gdf_exploded[GEOMETRY_COLUMN]:
-            rings = [polygon.exterior.coords, *(hole.coords for hole in polygon.interiors)]
-            cells.update(a5.uncompact(a5.polygon_to_cells(rings, self.resolution, options)))
+        for geometry in union_and_explode(gdf_wgs84.geometry):
+            cells.update(self._geometry_to_cells(geometry))
 
         sorted_cells = sorted(cells)
         gdf_a5 = gpd.GeoDataFrame(
@@ -87,3 +87,15 @@ class A5Regionalizer(Regionalizer):
         ).set_index(REGIONS_INDEX)
 
         return gdf_a5.to_crs(gdf.crs)
+
+    def _geometry_to_cells(self, geometry: BaseGeometry) -> list[int]:
+        cells: list[int]
+        if isinstance(geometry, Polygon):
+            rings = [geometry.exterior.coords, *(hole.coords for hole in geometry.interiors)]
+            options = {"containment": "overlapping" if self.buffer else "center"}
+            cells = a5.uncompact(a5.polygon_to_cells(rings, self.resolution, options))
+        elif isinstance(geometry, Point):
+            cells = [a5.lonlat_to_cell((geometry.x, geometry.y), self.resolution)]
+        else:
+            cells = a5.line_string_to_cells(list(geometry.coords), self.resolution)
+        return cells

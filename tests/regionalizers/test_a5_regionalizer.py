@@ -1,16 +1,16 @@
 """Tests for A5Regionalizer."""
 
 from contextlib import nullcontext as does_not_raise
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest import TestCase
 
+import a5
+import geopandas as gpd
 import pytest
+from shapely.geometry import LineString, Point
 
-from srai.constants import GEOMETRY_COLUMN
+from srai.constants import GEOMETRY_COLUMN, WGS84_CRS
 from srai.regionalizers import A5Regionalizer
-
-if TYPE_CHECKING:  # pragma: no cover
-    import geopandas as gpd
 
 ut = TestCase()
 A5_RESOLUTION = 6
@@ -73,3 +73,15 @@ def test_requires_rust_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("a5.BACKEND", "python")
     with pytest.raises(ImportError):
         A5Regionalizer(A5_RESOLUTION)
+
+
+def test_points_and_lines() -> None:
+    """Test that points and lines are covered with the cells they touch."""
+    point, line = Point(17.0, 51.0), LineString([(17.0, 51.0), (17.2, 51.1)])
+    gdf = gpd.GeoDataFrame(geometry=[point, line], crs=WGS84_CRS)
+
+    regions = A5Regionalizer(12).transform(gdf)
+
+    assert a5.u64_to_hex(a5.lonlat_to_cell((17.0, 51.0), 12)) in regions.index
+    assert len(regions) == len(a5.line_string_to_cells(list(line.coords), 12))
+    assert regions.intersects(line).all()
