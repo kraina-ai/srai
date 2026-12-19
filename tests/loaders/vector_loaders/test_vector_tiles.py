@@ -5,6 +5,7 @@ import gzip
 import json
 import struct
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from pathlib import Path
@@ -176,6 +177,22 @@ def test_cache_kept(tmp_path: Path) -> None:
     assert cache.tilejson["maxzoom"] == 14
     assert cache.keys(14, {(1, 2), (2, 1)}) == {(1, 2)}
     assert [file.name for file in path.parent.iterdir()] == ["osm.mbtiles"]
+
+
+def test_cache_made_at_once(tmp_path: Path) -> None:
+    """Test if a cache is made once by many at once, also in an empty file of one being made."""
+    path = tmp_path / "osm.mbtiles"
+    path.touch()
+    keys = {(x, 0) for x in range(8)}
+
+    def make(key: tuple[int, int]) -> None:
+        module._MBTiles(path, {"minzoom": 0, "maxzoom": 14}).put(14, {key: b"tile"})
+
+    with ThreadPoolExecutor(8) as executor:
+        list(executor.map(make, keys))
+
+    assert module._MBTiles(path).keys(14, keys) == keys
+    assert [file.name for file in tmp_path.iterdir()] == ["osm.mbtiles"]
 
 
 def test_range_not_answered(monkeypatch: pytest.MonkeyPatch) -> None:

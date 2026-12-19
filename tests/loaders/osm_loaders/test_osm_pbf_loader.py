@@ -14,6 +14,8 @@ from srai.loaders.osm_loaders import OSMPbfLoader
 from srai.loaders.osm_loaders.filters import (
     GEOFABRIK_LAYERS,
     HEX2VEC_FILTER,
+    SHORTBREAD_LAYERS,
+    SOURDOUGH_LAYERS,
     GroupedOsmTagsFilter,
     OsmTagsFilter,
 )
@@ -90,7 +92,7 @@ def test_pbf_to_geoparquet_parsing(explode_tags: bool, keep_all_tags: bool) -> N
             Path(__file__).parent / "test_files" / "monaco.osm.pbf",
             GEOFABRIK_LAYERS,
             "geofabrik",
-            958,
+            997,
             23,
             [
                 "accommodation",
@@ -116,6 +118,71 @@ def test_pbf_to_geoparquet_parsing(explode_tags: bool, keep_all_tags: bool) -> N
                 "very_small_roads",
                 "water",
                 "water_traffic",
+            ],
+        ),
+        (
+            [
+                Polygon(
+                    [
+                        (7.416769421059001, 43.7346112362936),
+                        (7.416769421059001, 43.730681304758946),
+                        (7.4218262821731, 43.730681304758946),
+                        (7.4218262821731, 43.7346112362936),
+                    ]
+                )
+            ],
+            Path(__file__).parent / "test_files" / "monaco.osm.pbf",
+            SHORTBREAD_LAYERS,
+            "geofabrik",
+            852,
+            9,
+            [
+                "bridges",
+                "buildings",
+                "land",
+                "piers",
+                "pois",
+                "public_transport",
+                "sites",
+                "streets",
+                "water",
+            ],
+        ),
+        (
+            [
+                Polygon(
+                    [
+                        (7.416769421059001, 43.7346112362936),
+                        (7.416769421059001, 43.730681304758946),
+                        (7.4218262821731, 43.730681304758946),
+                        (7.4218262821731, 43.7346112362936),
+                    ]
+                )
+            ],
+            Path(__file__).parent / "test_files" / "monaco.osm.pbf",
+            SOURDOUGH_LAYERS,
+            "geofabrik",
+            1080,
+            18,
+            [
+                "advertising",
+                "amenities",
+                "barriers",
+                "buildings",
+                "emergency",
+                "healthcare",
+                "highways",
+                "historic",
+                "landuse",
+                "leisure",
+                "man_made",
+                "natural",
+                "offices",
+                "public_transport",
+                "railways",
+                "shops",
+                "tourism",
+                "water",
             ],
         ),
     ],

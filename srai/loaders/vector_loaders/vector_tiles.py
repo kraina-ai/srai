@@ -13,10 +13,8 @@ import gzip
 import hashlib
 import json
 import operator
-import os
 import sqlite3
 import struct
-import tempfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -393,7 +391,7 @@ class _MBTiles:
 
     def __init__(self, path: Path, tilejson: Optional[dict[str, Any]] = None) -> None:
         self.path = path
-        if tilejson is not None and not path.exists():
+        if tilejson is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             metadata = {
                 "name": path.stem,
@@ -403,26 +401,21 @@ class _MBTiles:
                 "attribution": tilejson.get("attribution", ""),
                 "json": json.dumps({"vector_layers": tilejson.get("vector_layers", [])}),
             }
-            # Made aside and linked in when complete, without replacing one made meanwhile.
-            descriptor, name = tempfile.mkstemp(suffix=".mbtiles", dir=path.parent)
-            os.close(descriptor)
-            temporary = Path(name)
-            try:
-                with self._connect(temporary) as connection:
-                    connection.execute("CREATE TABLE metadata (name TEXT PRIMARY KEY, value TEXT)")
-                    connection.execute(
-                        "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER,"
-                        " tile_row INTEGER, tile_data BLOB,"
-                        " PRIMARY KEY (zoom_level, tile_column, tile_row))"
-                    )
-                    connection.executemany(
-                        "INSERT INTO metadata VALUES (?, ?)",
-                        [(k, str(v)) for k, v in metadata.items()],
-                    )
-                with contextlib.suppress(FileExistsError):
-                    path.hardlink_to(temporary)
-            finally:
-                temporary.unlink()
+            # Made in place in one exclusive transaction: others wait for it, and one made is kept.
+            with self._connect() as connection:
+                connection.execute("BEGIN EXCLUSIVE")
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS metadata (name TEXT PRIMARY KEY, value TEXT)"
+                )
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS tiles (zoom_level INTEGER, tile_column INTEGER,"
+                    " tile_row INTEGER, tile_data BLOB,"
+                    " PRIMARY KEY (zoom_level, tile_column, tile_row))"
+                )
+                connection.executemany(
+                    "INSERT OR IGNORE INTO metadata VALUES (?, ?)",
+                    [(k, str(v)) for k, v in metadata.items()],
+                )
         if not path.exists():
             raise FileNotFoundError(path)
         with self._connect() as connection:
@@ -528,6 +521,7 @@ async def _request(
     url: str,
     headers: Optional[dict[str, str]] = None,
     count: Optional[Callable[[int], None]] = None,
+    final_url: Optional[Callable[[str], None]] = None,
 ) -> Optional[bytes]:
     """
     Return the resource at `url`, None if missing.
@@ -535,6 +529,7 @@ async def _request(
     Errors of the network and the server and HTTP 429 are retried, after its Retry-After. A request
     of a range must be answered with it: a server sending the whole file instead is an error.
     `count` is called with the size of each part of the response read, and stops reading by raising.
+    `final_url` is called with the URL of the response, after redirects.
     """
     import httpx
 
@@ -554,6 +549,8 @@ async def _request(
                         if count is not None:
                             count(len(part))
                         parts.append(part)
+                    if final_url is not None:
+                        final_url(str(response.url))
                     return b"".join(parts)
                 wait = _retry_after(response.headers.get("Retry-After", ""), wait)
         except httpx.TransportError:

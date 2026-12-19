@@ -119,6 +119,36 @@ def test_raster_template(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(url.startswith(f"https://raster.test/{ZOOM}/") for url in urls)
 
 
+def test_relative_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if relative URLs of a style are resolved against its URL after redirects."""
+    blue = BytesIO()
+    Image.new("RGB", (256, 256), (0, 0, 255)).save(blue, "png")
+    style = {
+        "version": 8,
+        "sources": {"tiles": {"type": "raster", "tiles": ["tiles/{z}/{x}/{y}.png"]}},
+        "layers": [{"id": "tiles", "type": "raster", "source": "tiles"}],
+    }
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        if request.url.path == "/style":
+            return httpx.Response(302, headers={"Location": "/v2/style.json"})
+        if request.url.path == "/v2/style.json":
+            return httpx.Response(200, json=style)
+        return httpx.Response(200, content=blue.getvalue())
+
+    transport = httpx.MockTransport(handler)
+    client = lambda: httpx.AsyncClient(transport=transport, follow_redirects=True)  # noqa: E731
+    monkeypatch.setattr(module, "_client", client)
+    loader = OSMTileLoader(zoom=ZOOM, style="https://maps.test/style")
+
+    assert _colors(loader.get_tile_by_x_y(560, 341)) == {(0, 0, 255)}
+    assert urls[:2] == ["https://maps.test/style", "https://maps.test/v2/style.json"]
+    assert len(urls) > 2
+    assert all(url.startswith("https://maps.test/v2/tiles/") for url in urls[2:])
+
+
 def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataFrame) -> None:
     """Test if rendering stops at the limit of requests to the public servers."""
     style = {
@@ -306,10 +336,13 @@ def test_versatiles_sources() -> None:
             "tiles": ["https://tiles.versatiles.org/tiles/osm-vector/{z}/{x}/{y}"],
         },
         "other": {"type": "vector", "tiles": ["https://tiles.test/{z}/{x}/{y}"]},
+        "relative": {"type": "vector", "tiles": ["/tiles/osm-vector/{z}/{x}/{y}"]},
     }
-    stores = OSMTileLoader(zoom=ZOOM)._stores({"sources": sources})
+    style = module._absolute_sources({"sources": sources}, "https://tiles.versatiles.org/style")
+    stores = OSMTileLoader(zoom=ZOOM)._stores(style)
 
-    assert list(stores) == ["shortbread"]
+    assert list(stores) == ["shortbread", "relative"]
+    assert stores["relative"] is stores["shortbread"]
     assert stores["shortbread"].source == (
         "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
     )

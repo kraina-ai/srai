@@ -15,16 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TILE_STYLES` with MapLibre styles of OpenFreeMap and VersaTiles for `OSMTileLoader`, which keeps the limits of their terms of use
 - `symbols` and `tile_size` arguments in `OSMTileLoader`: labels and icons, icons only (default) or neither, and 256 or 512 pixel tiles
 - `ml2drender` library to the `osm` dependencies group (Python 3.11 and newer)
-- `VectorTiles` reading vector tiles of areas from VersaTiles containers, local or remote (downloaded with range requests and kept in an MBTiles file), and local PMTiles and MBTiles files, by default from VersaTiles' planet of OpenStreetMap
+- `VectorTiles` reading vector tiles of areas from VersaTiles containers and PMTiles files, local or remote (downloaded with range requests and kept in an MBTiles file), and local MBTiles files, by default from VersaTiles' planet of OpenStreetMap
 - `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
+- `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
+- `srai.loaders.vector_loaders` module with `VectorTiles`, the loaders of features of vector tiles and `render_styles`, drawing views of MapLibre styles from local archives of `VectorTiles` for `OSMTileLoader`
+- `VectorTilesLoader`, `ShortbreadLoader` and `ProtomapsLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders, without GDAL, kept in GeoParquet files; by default from VersaTiles' planet of OpenStreetMap and the latest build of the planet of Protomaps
+- `SHORTBREAD_TILES` and `PROTOMAPS_TILES` filters of vector tiles schemas, and `SHORTBREAD_TILES_MEASURES` and `PROTOMAPS_TILES_MEASURES` of their measures for `MeasureEmbedder`
 - `Loc2VecEmbedder` learning embeddings of regions from map tiles with a triplet network (SoftPN loss), after the Loc2Vec post of Sentiance (2018): 12 binary channels rendered from Shortbread vector tiles by `Loc2VecTileRenderer`, training on frames of several cities with batches of one city each, opt-in L2 normalization of embeddings; `fit` stops on its own on a spatial validation split, like hex2vec and GeoVeX
-- Remote PMTiles files in `VectorTiles`, read with HTTP range requests and kept in the same MBTiles cache as remote VersaTiles containers
-- `render_styles` drawing views of MapLibre styles from local archives of `VectorTiles`, used by `OSMTileLoader`
-- `srai.loaders.vector_loaders` module with `VectorTiles` and `render_styles`
 
 ### Changed
 
+- Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
@@ -52,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
 - More retries with longer waits of failed requests for GeoParquet files of geoBoundaries in the `AdministrativeBoundaryRegionalizer`
 - Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
 - `CountEmbedder` with `polars` 2.0, which removed the `streaming` argument of `LazyFrame.collect`
