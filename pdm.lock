@@ -5,7 +5,7 @@
 groups = ["default", "all", "datasets", "dev", "docs", "gtfs", "license", "lint", "osm", "overturemaps", "plotting", "test", "torch", "visualization", "voronoi"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:6bd9fe090b7eb508e43023c3ab1e05e44aca3e43485c0ebec886f63c251f9e53"
+content_hash = "sha256:416c8c07050dc3cd20ab1fd17edd9656bf67eb7aa4a9c9fc9d4a4d38bb78a0de"
 
 [[metadata.targets]]
 requires_python = ">=3.10"
@@ -3748,6 +3748,24 @@ groups = ["docs", "visualization"]
 files = [
     {file = "pure_eval-0.2.3-py3-none-any.whl", hash = "sha256:1db8e35b67b3d218d818ae653e27f06c3aa420901fa7b081ca98cbedc874e0d0"},
     {file = "pure_eval-0.2.3.tar.gz", hash = "sha256:5f4e983f40564c576c7c8635ae88db5956bb2229d7e9237d03b3c0b0190eaf42"},
+]
+
+[[package]]
+name = "pya5"
+version = "1.0.0"
+requires_python = ">=3.8"
+summary = "A5 - Global Pentagonal Geospatial Index"
+groups = ["default"]
+files = [
+    {file = "pya5-1.0.0-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:576fac0cade094fee3d7b9f0faceb21e47991c4c5afbc02823ee1904a5feab5a"},
+    {file = "pya5-1.0.0-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:38d9872a4b4728273ad03d5b7e45c0d6138c8b218fb3dc53c56927b1f7530d23"},
+    {file = "pya5-1.0.0-cp38-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e40b1ca341c3bbc060d0871609befca50775b774b3430a59dc51d7f2535bc0be"},
+    {file = "pya5-1.0.0-cp38-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:de466b35f5900ee5b9762eb4c8d79b694f2e4cee9c8857bb8e830b442bd2f304"},
+    {file = "pya5-1.0.0-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e1047a2ee05c5cd14c5a4a14468a3b4270d300b37dab0b4484c1e393365d433d"},
+    {file = "pya5-1.0.0-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:f26b7efcd4ac061189849168e1016249580739f95ae4891ce69a9a80e38f0c2c"},
+    {file = "pya5-1.0.0-cp38-abi3-win_amd64.whl", hash = "sha256:52cc5c3de53974cdd959ac55bc13653b5e73c5bdb2f94a677f3f0e28519d0fc2"},
+    {file = "pya5-1.0.0-py3-none-any.whl", hash = "sha256:60c26d4bcec925ba3b86f58245dc1a87bb5d9f81970e60a0122bbd3404b7c375"},
+    {file = "pya5-1.0.0.tar.gz", hash = "sha256:4796aa2b3d5076306761d773a0a3fefc614ebd7fd0d213fc61e957c746c01d8c"},
 ]
 
 [[package]]

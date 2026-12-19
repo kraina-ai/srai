@@ -20,6 +20,7 @@ dependencies = [
     "topojson>=1.6",
     "tqdm>=4.42.0",
     "s2>=0.1.9",
+    "pya5>=1.0.0",
     "typeguard>=3.0.0",
     "requests",
     "h3ronpy>=0.20.1",
@@ -263,4 +264,5 @@ ignore_packages = [
     'nvidia-nvjitlink-cu12',    # uses NVIDIA license
     'mkl',                      # Github Action artifact, uses Intel Simplified Software License
     'hf-xet',                   # uses Apache-2.0 license, has mismatched license in analysis
+    'pya5',                     # uses Apache-2.0 license, has no license metadata
 ]

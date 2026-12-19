@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `union_and_explode` geometry helper: merges polygons with a coverage union, falling back to a full union for overlapping input, and splits all geometries into single parts
+- `A5Regionalizer` based on the [A5](https://a5geo.org/) equal-area pentagonal Discrete Global Grid System, using the `pya5` library
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
@@ -16,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `H3Regionalizer`, `S2Regionalizer` and `A5Regionalizer` merge input polygons before regionalization, which speeds up inputs made of many small polygons (e.g. 22 000 H3 cells: H3 0.23 s -> 0.14 s, S2 14 s -> 4 s)
+- `S2Regionalizer` output no longer carries the columns of the input GeoDataFrame
 - Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
@@ -43,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell
+- `H3Regionalizer` crashing on geometries with Z coordinates
 - Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
 - More retries with longer waits of failed requests for GeoParquet files of geoBoundaries in the `AdministrativeBoundaryRegionalizer`
 - Values of `toposimplify` in the example notebook of the `AdministrativeBoundaryRegionalizer`, since `0.1` removes a small district of Singapore
