@@ -3,7 +3,7 @@
 from typing import Optional
 
 import pytest
-from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, box
+from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 
 from srai.geometry import union_and_explode
@@ -30,6 +30,11 @@ from srai.geometry import union_and_explode
             ["POINT (9 9)", "LINESTRING (20 20, 21 21)"],
         ),  # collections are split, points and lines are kept, empty geometries are dropped
         ([Point(0, 0), Point(1, 1)], [], ["POINT (0 0)", "POINT (1 1)"]),
+        (
+            [Polygon([(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]), Point(5, 5, 1)],
+            [1.0],
+            ["POINT (5 5)"],
+        ),  # Z coordinates are removed
         ([], [], []),
     ],
 )
@@ -44,5 +49,5 @@ def test_union_and_explode(
     others = [geometry.wkt for geometry in result if geometry.geom_type != "Polygon"]
 
     assert sorted(polygon.area for polygon in polygons) == pytest.approx(expected_areas)
-    assert all(polygon.is_valid for polygon in polygons)
+    assert all(polygon.is_valid and not polygon.has_z for polygon in polygons)
     assert others == expected_others

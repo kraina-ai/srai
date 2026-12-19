@@ -57,7 +57,7 @@ def union_and_explode(geometries: Iterable[Optional[BaseGeometry]]) -> list[Base
     they aren't a valid coverage (overlapping geometries or mismatched shared edges). Coverage
     union doesn't always raise on such input, so its result is also checked for validity.
     Points and lines are kept without merging. Collections and multipart geometries are split
-    into single parts, empty geometries are dropped.
+    into single parts, empty geometries are dropped and Z coordinates are removed.
 
     Args:
         geometries (Iterable[Optional[BaseGeometry]]): Geometries to be merged.
@@ -69,7 +69,7 @@ def union_and_explode(geometries: Iterable[Optional[BaseGeometry]]) -> list[Base
         part
         for geometry in geometries
         if geometry is not None
-        for part in flatten_geometry(geometry)
+        for part in flatten_geometry(shapely.force_2d(geometry))
         if not part.is_empty
     ]
     polygons = [part for part in parts if isinstance(part, Polygon)]
