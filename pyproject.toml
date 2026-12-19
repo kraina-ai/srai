@@ -20,6 +20,7 @@ dependencies = [
     "topojson>=1.6",
     "tqdm>=4.42.0",
     "s2>=0.1.9",
+    "pya5>=1.0.0",
     "typeguard>=3.0.0",
     "requests",
     "h3ronpy>=0.20.1",
