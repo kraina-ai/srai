@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
+- `MeasureEmbedder` measuring the parts of features inside each region: counts of points, geodesic lengths of lines in metres and areas of polygons in square metres, optionally normalized to counts per square kilometre and shares of the region boundary length and area, with `_count`, `_length` and `_area` column suffixes, and an `expected_output_measures` parameter choosing the measures of given features, flat or nested like a grouped OSM tags filter [#548](https://github.com/kraina-ai/srai/issues/548)
+- `GEOFABRIK_LAYERS_MEASURES`, `SHORTBREAD_LAYERS_MEASURES` and `SOURDOUGH_LAYERS_MEASURES` with the measures of the filter groups and tags for the `MeasureEmbedder`, after the geometry types of the schema layers and OSM tags
+- `ContextualMeasureEmbedder` and `ContextualEmbedderMixin`, which adds the neighbourhood context of the `ContextualCountEmbedder` to other embedders
 
 ### Changed
 

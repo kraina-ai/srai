@@ -88,10 +88,52 @@ class CountEmbedder(Embedder):
                 )
 
         regions_df = pl.from_pandas(regions_gdf[[]], include_index=True).lazy()
+        joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
+        feature_encodings, feature_columns = self._encode_features(features_gdf)
+
+        joint_with_encodings = joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
+        region_embeddings = joint_with_encodings.drop(FEATURES_INDEX).group_by(REGIONS_INDEX).sum()
+        region_embeddings, feature_columns = self._maybe_filter_to_expected_features(
+            region_embeddings, feature_columns
+        )
+
+        region_embeddings_df = (
+            _collect_streaming(
+                regions_df.join(
+                    region_embeddings, on=REGIONS_INDEX, how="left", maintain_order="left"
+                )
+                .fill_null(0)
+                .with_columns(
+                    [
+                        pl.col(REGIONS_INDEX),
+                        *(pl.col(col).cast(pl.Int32) for col in feature_columns),
+                    ]
+                )
+            )
+            .to_pandas()
+            .set_index(REGIONS_INDEX)
+        )
+
+        return region_embeddings_df
+
+    def _encode_features(self, features_gdf: gpd.GeoDataFrame) -> tuple[pl.LazyFrame, list[str]]:
+        """
+        Encode feature values as 0/1 indicator columns.
+
+        Args:
+            features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
+
+        Returns:
+            tuple[pl.LazyFrame, list[str]]: Indicators with the feature index column and
+            the names of indicator columns (one per subcategory or per feature column,
+            depending on `count_subcategories`).
+
+        Raises:
+            ValueError: If features_gdf contains boolean columns and count_subcategories is True.
+        """
         features_df = pl.from_pandas(
             features_gdf.drop(columns=GEOMETRY_COLUMN), include_index=True
         ).lazy()
-        joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
 
         features_schema = features_df.collect_schema()
         feature_columns = [col for col in features_schema.names() if col != FEATURES_INDEX]
@@ -130,30 +172,7 @@ class CountEmbedder(Embedder):
                 ]
             )
 
-        joint_with_encodings = joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
-        region_embeddings = joint_with_encodings.drop(FEATURES_INDEX).group_by(REGIONS_INDEX).sum()
-        region_embeddings, feature_columns = self._maybe_filter_to_expected_features(
-            region_embeddings, feature_columns
-        )
-
-        region_embeddings_df = (
-            _collect_streaming(
-                regions_df.join(
-                    region_embeddings, on=REGIONS_INDEX, how="left", maintain_order="left"
-                )
-                .fill_null(0)
-                .with_columns(
-                    [
-                        pl.col(REGIONS_INDEX),
-                        *(pl.col(col).cast(pl.Int32) for col in feature_columns),
-                    ]
-                )
-            )
-            .to_pandas()
-            .set_index(REGIONS_INDEX)
-        )
-
-        return region_embeddings_df
+        return feature_encodings, feature_columns
 
     def _parse_expected_output_features(
         self,

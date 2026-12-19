@@ -1,0 +1,626 @@
+"""MeasureEmbedder and ContextualMeasureEmbedder tests."""
+
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pyproj
+import pytest
+import shapely
+from pandas.testing import assert_frame_equal, assert_series_equal
+from shapely.geometry import GeometryCollection, LineString, MultiPoint, Point, Polygon, box
+
+from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+from srai.embedders import (
+    ContextualMeasureEmbedder,
+    CountEmbedder,
+    MeasureEmbedder,
+)
+from srai.joiners import IntersectionJoiner
+from srai.loaders.osm_loaders.filters import (
+    GEOFABRIK_LAYERS,
+    GEOFABRIK_LAYERS_MEASURES,
+    SHORTBREAD_LAYERS,
+    SHORTBREAD_LAYERS_MEASURES,
+    SOURDOUGH_LAYERS,
+    SOURDOUGH_LAYERS_MEASURES,
+)
+from srai.neighbourhoods import H3Neighbourhood
+
+if TYPE_CHECKING:  # pragma: no cover
+    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
+    from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
+
+GEOD = pyproj.Geod(ellps="WGS84")
+REGION_A = box(17.00, 51.10, 17.01, 51.11)
+REGION_B = box(17.01, 51.10, 17.02, 51.11)
+ROAD = LineString([(17.002, 51.105), (17.008, 51.1052), (17.018, 51.107)])
+FOREST = box(17.005, 51.101, 17.015, 51.109)
+PARKING = box(17.012, 51.102, 17.014, 51.104)
+
+
+@pytest.fixture  # type: ignore
+def regions_gdf() -> gpd.GeoDataFrame:
+    """Get two adjacent square regions."""
+    return gpd.GeoDataFrame(
+        geometry=[REGION_A, REGION_B],
+        index=pd.Index(["a", "b"], name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+
+
+@pytest.fixture  # type: ignore
+def features_gdf() -> gpd.GeoDataFrame:
+    """Get points, lines and polygons, with amenity=parking both as a point and a polygon."""
+    return gpd.GeoDataFrame(
+        {
+            "amenity": ["bench", "bench", "parking", "parking", None, None],
+            "highway": [None, None, None, None, "primary", None],
+            "landuse": [None, None, None, None, None, "forest"],
+        },
+        geometry=[
+            Point(17.005, 51.105),
+            MultiPoint([(17.003, 51.103), (17.004, 51.104), (17.016, 51.108)]),
+            Point(17.015, 51.105),
+            PARKING,
+            ROAD,
+            FOREST,
+        ],
+        index=pd.Index(
+            ["bench", "benches", "parking_point", "parking_area", "road", "forest"],
+            name=FEATURES_INDEX,
+        ),
+        crs=WGS84_CRS,
+    )
+
+
+@pytest.fixture  # type: ignore
+def mixed_features_gdf() -> gpd.GeoDataFrame:
+    """Get a polygon, a point, a line and a multipoint under one feature column."""
+    u_shape = Polygon(
+        [
+            (17.008, 51.102),
+            (17.012, 51.102),
+            (17.012, 51.108),
+            (17.008, 51.108),
+            (17.008, 51.107),
+            (17.011, 51.107),
+            (17.011, 51.103),
+            (17.008, 51.103),
+        ]
+    )  # two separate parts in region a
+    return gpd.GeoDataFrame(
+        {"x": ["u", "point", "road", "points"]},
+        geometry=[
+            u_shape,
+            Point(17.005, 51.105),
+            ROAD,
+            MultiPoint([(17.003, 51.103), (17.004, 51.104)]),
+        ],
+        index=pd.Index(["u", "point", "road", "points"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+
+
+def _embed(
+    embedder: CountEmbedder, regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> pd.DataFrame:
+    joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
+    return embedder.transform(regions_gdf, features_gdf, joint_gdf)
+
+
+def _geodesic_area(geometry: Any) -> float:
+    return float(abs(GEOD.geometry_area_perimeter(geometry)[0]))
+
+
+def _expected_measures() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "amenity_bench_count": [3, 1],
+            "amenity_parking_count": [0, 1],
+            "amenity_parking_area": [0.0, _geodesic_area(PARKING)],
+            "highway_primary_length": [
+                GEOD.geometry_length(ROAD.intersection(region)) for region in (REGION_A, REGION_B)
+            ],
+            "landuse_forest_area": [
+                _geodesic_area(FOREST.intersection(region)) for region in (REGION_A, REGION_B)
+            ],
+        },
+        index=pd.Index(["a", "b"], name=REGIONS_INDEX),
+    )
+
+
+def test_measures_per_geometry_type(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test counts, geodesic lengths and areas, and a column with points and polygons."""
+    result = _embed(MeasureEmbedder(), regions_gdf, features_gdf)
+
+    assert_frame_equal(
+        result.sort_index(axis=1), _expected_measures().sort_index(axis=1), rtol=1e-6
+    )
+    assert all(result[col].dtype == np.int64 for col in result.columns if col.endswith("_count"))
+
+
+def test_measures_without_subcategories(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test measures summed per feature column."""
+    result = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, features_gdf)
+    expected = _expected_measures()
+
+    assert list(result.columns) == [
+        "amenity_count",
+        "amenity_area",
+        "highway_length",
+        "landuse_area",
+    ]
+    np.testing.assert_allclose(
+        result["amenity_count"],
+        expected["amenity_bench_count"] + expected["amenity_parking_count"],
+    )
+    np.testing.assert_allclose(result["landuse_area"], expected["landuse_forest_area"], rtol=1e-6)
+
+
+def test_split_features_give_same_measures(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that features cut on tile boundaries give the same sums as whole features."""
+    lons, lats = [16.99, 17.0045, 17.0085, 17.0125, 17.03], [51.09, 51.1035, 51.1065, 51.12]
+    tiles = [box(x0, y0, x1, y1) for x0, x1 in pairwise(lons) for y0, y1 in pairwise(lats)]
+    rows = []
+    for _, feature in features_gdf.iterrows():
+        for tile in tiles:
+            piece = feature.geometry.intersection(tile)
+            same_type = shapely.get_dimensions(piece) == shapely.get_dimensions(feature.geometry)
+            if same_type and not piece.is_empty:
+                rows.append({**feature.drop("geometry"), "geometry": piece})
+    pieces = gpd.GeoDataFrame(rows, crs=WGS84_CRS)
+    pieces.index = pd.Index([f"piece_{i}" for i in range(len(pieces))], name=FEATURES_INDEX)
+    assert len(pieces) > len(features_gdf)
+
+    whole = _embed(MeasureEmbedder(), regions_gdf, features_gdf)
+    split = _embed(MeasureEmbedder(), regions_gdf, pieces)
+
+    assert_frame_equal(split, whole, rtol=1e-7)
+    assert not _embed(CountEmbedder(), regions_gdf, pieces).equals(
+        _embed(CountEmbedder(), regions_gdf, features_gdf)
+    )
+
+
+def test_normalize(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame) -> None:
+    """Test counts per square kilometre, lengths per boundary length and areas per region area."""
+    flat_region = gpd.GeoDataFrame(
+        geometry=[Polygon([(18.0, 51.0), (18.01, 51.0), (18.02, 51.0)])],
+        index=pd.Index(["flat"], name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    regions = pd.concat([regions_gdf, flat_region])
+    result = _embed(MeasureEmbedder(normalize=True), regions, features_gdf)
+    expected = _expected_measures()
+    region_areas, region_perimeters = zip(
+        *(GEOD.geometry_area_perimeter(region) for region in (REGION_A, REGION_B))
+    )
+
+    np.testing.assert_allclose(
+        result.loc[["a", "b"], "amenity_bench_count"],
+        expected["amenity_bench_count"] / (np.abs(region_areas) / 1e6),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.loc[["a", "b"], "highway_primary_length"],
+        expected["highway_primary_length"] / np.array(region_perimeters),
+        rtol=1e-6,
+    )
+    np.testing.assert_allclose(
+        result.loc[["a", "b"], "landuse_forest_area"],
+        expected["landuse_forest_area"] / np.abs(region_areas),
+        rtol=1e-6,
+    )
+    assert (result.loc["flat"] == 0).all()  # a region without area gives 0, not NaN
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "expected_output_features",
+    [["amenity_parking", "leisure_park"], {"amenity": ["parking"], "leisure": "park"}],
+)
+def test_expected_output_features(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame, expected_output_features: Any
+) -> None:
+    """Test that every expected feature gets all measures and nothing else is returned."""
+    result = _embed(MeasureEmbedder(expected_output_features), regions_gdf, features_gdf)
+
+    assert list(result.columns) == [
+        "amenity_parking_count",
+        "amenity_parking_length",
+        "amenity_parking_area",
+        "leisure_park_count",
+        "leisure_park_length",
+        "leisure_park_area",
+    ]
+    assert (result.drop(columns=["amenity_parking_count", "amenity_parking_area"]) == 0).all().all()
+    assert result["amenity_parking_count"].tolist() == [0, 1]
+
+
+def test_empty_features(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test empty features with and without expected output features."""
+    empty = gpd.GeoDataFrame(index=pd.Index([], name=FEATURES_INDEX), geometry=[], crs=WGS84_CRS)
+    joint = gpd.GeoDataFrame(
+        index=pd.MultiIndex.from_arrays([[], []], names=[REGIONS_INDEX, FEATURES_INDEX]),
+        geometry=[],
+    )
+
+    with pytest.raises(ValueError):
+        MeasureEmbedder().transform(regions_gdf, empty, joint)
+    result = MeasureEmbedder(["amenity_pub"]).transform(regions_gdf, empty, joint)
+    assert list(result.columns) == ["amenity_pub_count", "amenity_pub_length", "amenity_pub_area"]
+    assert (result == 0).all().all()
+    assert result.dtypes.tolist() == [np.int64, np.float64, np.float64]
+    normalized = MeasureEmbedder(["amenity_pub"], normalize=True).transform(
+        regions_gdf, empty, joint
+    )
+    assert normalized.dtypes.tolist() == [np.float64, np.float64, np.float64]
+
+
+def test_projected_input(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame) -> None:
+    """Test that measures do not depend on the input CRS."""
+    result = _embed(MeasureEmbedder(), regions_gdf.to_crs(3857), features_gdf.to_crs(3857))
+
+    assert_frame_equal(result, _embed(MeasureEmbedder(), regions_gdf, features_gdf), rtol=1e-6)
+
+
+@pytest.mark.parametrize("crs", [WGS84_CRS, "EPSG:3857"])  # type: ignore
+def test_joint_with_intersections(
+    regions_gdf: gpd.GeoDataFrame,
+    features_gdf: gpd.GeoDataFrame,
+    crs: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that intersections from the joiner are measured instead of intersecting again."""
+    expected = _embed(MeasureEmbedder(), regions_gdf, features_gdf)
+    regions, features = regions_gdf.to_crs(crs), features_gdf.to_crs(crs)
+    joint = IntersectionJoiner().transform(regions, features, return_geom=True)
+
+    def _fail(*args: Any) -> None:
+        raise AssertionError("features were intersected again")
+
+    monkeypatch.setattr(shapely, "intersection", _fail)
+    result = MeasureEmbedder().transform(regions, features, joint)
+
+    assert_frame_equal(result, expected, rtol=1e-6)
+
+
+def test_split_long_edges_give_same_measures() -> None:
+    """Test that features with edges spanning many degrees give the same sums when cut."""
+    regions = gpd.GeoDataFrame(
+        geometry=[box(0, 50, 10, 70), box(10, 50, 20, 70)],
+        index=pd.Index(["west", "east"], name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    whole = gpd.GeoDataFrame(
+        {"x": ["line", "triangle"]},
+        geometry=[LineString([(0, 60), (20, 60)]), Polygon([(0, 50), (20, 60), (0, 60)])],
+        index=pd.Index(["line", "triangle"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    pieces = gpd.GeoDataFrame(
+        {"x": [value for value in whole["x"] for _ in range(20)]},
+        geometry=[
+            geometry.intersection(box(x, 40, x + 1, 80))
+            for geometry in whole.geometry
+            for x in range(20)
+        ],
+        crs=WGS84_CRS,
+    )
+    pieces.index = pd.Index([f"piece_{i}" for i in range(len(pieces))], name=FEATURES_INDEX)
+
+    assert_frame_equal(
+        _embed(MeasureEmbedder(), regions, pieces),
+        _embed(MeasureEmbedder(), regions, whole),
+        rtol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
+def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
+    """Test that each part type of a collection is measured, also a point lying on a line."""
+    collection = GeometryCollection([Point(17.002, 51.105), ROAD, PARKING])
+    features = gpd.GeoDataFrame(
+        {"x": ["mixed"]},
+        geometry=[collection],
+        index=pd.Index(["mixed"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint = IntersectionJoiner().transform(regions_gdf, features, return_geom=return_geom)
+
+    result = MeasureEmbedder().transform(regions_gdf, features, joint)
+
+    expected = pd.DataFrame(
+        {
+            "x_mixed_count": [1, 0],
+            "x_mixed_length": [
+                GEOD.geometry_length(ROAD.intersection(region)) for region in (REGION_A, REGION_B)
+            ],
+            "x_mixed_area": [0.0, _geodesic_area(PARKING)],
+        },
+        index=pd.Index(["a", "b"], name=REGIONS_INDEX),
+    )
+    assert_frame_equal(result, expected, rtol=1e-6)
+
+
+def test_polygon_touching_region(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test that a polygon edge lying on a region boundary adds no length and no area."""
+    # inside region b only [17.01, 17.015] x [51.101, 51.103], the rest lies on its boundary
+    polygon = Polygon(
+        [
+            (17.005, 51.101),
+            (17.015, 51.101),
+            (17.015, 51.103),
+            (17.01, 51.103),
+            (17.01, 51.109),
+            (17.005, 51.109),
+        ]
+    )
+    features = gpd.GeoDataFrame(
+        {"x": ["l_shape"]},
+        geometry=[polygon],
+        index=pd.Index(["l_shape"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+
+    result = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, features)
+
+    assert list(result.columns) == ["x_area"]
+    assert result.loc["b", "x_area"] == pytest.approx(
+        _geodesic_area(box(17.01, 51.101, 17.015, 51.103)), rel=1e-6
+    )
+
+
+def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test that a self-intersecting polygon is repaired instead of failing the intersection."""
+    bowtie = Polygon([(17.002, 51.102), (17.008, 51.108), (17.008, 51.102), (17.002, 51.108)])
+    features = gpd.GeoDataFrame(
+        {"landuse": ["grass"]},
+        geometry=[bowtie],
+        index=pd.Index(["bowtie"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+
+    result = _embed(MeasureEmbedder(), regions_gdf, features)
+
+    assert result.loc["a", "landuse_grass_area"] == pytest.approx(
+        _geodesic_area(shapely.make_valid(bowtie)), rel=1e-6
+    )
+    assert not features.geometry.iloc[0].is_valid  # input is not modified
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "measures,expected_columns",
+    [
+        ("area", ["x_area"]),
+        (["length", "area"], ["x_length", "x_area"]),
+        (["area", "count"], ["x_count", "x_area"]),
+    ],
+)
+def test_measures_select_geometry_types(
+    regions_gdf: gpd.GeoDataFrame,
+    mixed_features_gdf: gpd.GeoDataFrame,
+    measures: Any,
+    expected_columns: list[str],
+) -> None:
+    """Test that only the chosen measures of a feature column are returned."""
+    embedder = MeasureEmbedder(count_subcategories=False, expected_output_measures={"x": measures})
+    result = _embed(embedder, regions_gdf, mixed_features_gdf)
+    default = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, mixed_features_gdf)
+
+    assert list(default.columns) == ["x_count", "x_length", "x_area"]
+    assert list(result.columns) == expected_columns
+    for col in set(expected_columns) - {"x_count"}:
+        assert_series_equal(result[col], default[col])
+
+
+def test_count_measure_counts_features_once(
+    regions_gdf: gpd.GeoDataFrame, mixed_features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that "count" counts every feature once per region, whatever its geometry and parts."""
+    embedder = MeasureEmbedder(count_subcategories=False, expected_output_measures={"x": "count"})
+    result = _embed(embedder, regions_gdf, mixed_features_gdf)
+
+    # a: the polygon (two parts), the point, the line and the multipoint (two points); b: the
+    # polygon and the line
+    assert result["x_count"].tolist() == [4, 2]
+
+
+def test_subcategory_measures_override_column(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that measures of a subcategory take precedence over measures of its column."""
+    embedder = MeasureEmbedder(
+        expected_output_measures={"amenity": "count", "amenity_parking": "area"}
+    )
+    result = _embed(embedder, regions_gdf, features_gdf)
+
+    assert [col for col in result.columns if col.startswith("amenity")] == [
+        "amenity_bench_count",
+        "amenity_parking_area",
+    ]
+    assert result["amenity_bench_count"].tolist() == [2, 1]  # the multipoint counts once
+    assert "highway_primary_length" in result.columns  # features without a key keep defaults
+
+
+def test_measures_with_expected_output_features(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that expected features get only their chosen measures."""
+    embedder = MeasureEmbedder(
+        ["amenity_parking", "leisure_park"],
+        expected_output_measures={"amenity": "count", "leisure": ["area"]},
+    )
+    result = _embed(embedder, regions_gdf, features_gdf)
+
+    assert list(result.columns) == ["amenity_parking_count", "leisure_park_area"]
+    assert result["amenity_parking_count"].tolist() == [0, 2]
+
+
+@pytest.mark.parametrize("count_subcategories", [True, False])  # type: ignore
+def test_nested_measures(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame, count_subcategories: bool
+) -> None:
+    """Test measures nested like a grouped filter, for subcategories and for the group column."""
+    grouped = _grouped_features(features_gdf)
+    measures: GroupedOsmTagsMeasures = {
+        "x": {
+            "*": "area",
+            "amenity": {"*": "count", "parking": "area"},
+            "highway": {"primary": "length"},
+        }
+    }
+
+    result = _embed(
+        MeasureEmbedder(count_subcategories=count_subcategories, expected_output_measures=measures),
+        regions_gdf,
+        grouped,
+    )
+
+    measured = _expected_measures()
+    if count_subcategories:
+        expected = pd.DataFrame(
+            {
+                "x_amenity=bench_count": [2, 1],
+                "x_amenity=parking_area": measured["amenity_parking_area"],
+                "x_highway=primary_length": measured["highway_primary_length"],
+                "x_landuse=forest_area": measured["landuse_forest_area"],
+            }
+        )
+    else:
+        expected = pd.DataFrame(
+            {
+                # the sums of the subcategory columns above
+                "x_count": [2, 1],
+                "x_length": measured["highway_primary_length"],
+                "x_area": measured["amenity_parking_area"] + measured["landuse_forest_area"],
+            }
+        )
+    assert_frame_equal(result, expected.set_axis(measured.index), rtol=1e-6)
+
+
+def _grouped_features(features_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    tags = features_gdf.drop(columns="geometry").stack()
+    return gpd.GeoDataFrame(
+        {"x": [f"{key}={value}" for (_, key), value in tags.items()]},
+        geometry=features_gdf.geometry,
+        index=features_gdf.index,
+    )
+
+
+def test_partial_nested_measures_keep_defaults(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that tags missing from nested measures without "*" keep the default measures."""
+    grouped = _grouped_features(features_gdf)
+    measures: GroupedOsmTagsMeasures = {"x": {"highway": {"primary": "length"}}}
+
+    result = _embed(
+        MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
+        regions_gdf,
+        grouped,
+    )
+
+    default = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, grouped)
+    assert_frame_equal(result, default)
+
+
+def test_top_level_default_measures(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that a top-level "*" sets the measures of features without measures of their own."""
+    grouped = _grouped_features(features_gdf)
+    measures: GroupedOsmTagsMeasures = {"*": "count", "x": {"highway": {"primary": "length"}}}
+
+    result = _embed(
+        MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
+        regions_gdf,
+        grouped,
+    )
+    subcategories = _embed(MeasureEmbedder(expected_output_measures=measures), regions_gdf, grouped)
+
+    assert list(result.columns) == ["x_count", "x_length"]
+    # features counted once per region, except the road which has only a length
+    assert result["x_count"].tolist() == [3, 4]
+    assert_series_equal(
+        result["x_count"], subcategories.filter(like="_count").sum(axis=1), check_names=False
+    )
+    assert_series_equal(
+        result["x_length"], subcategories["x_highway=primary_length"], check_names=False
+    )
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "osm_filter,measures",
+    [
+        (GEOFABRIK_LAYERS, GEOFABRIK_LAYERS_MEASURES),
+        (SHORTBREAD_LAYERS, SHORTBREAD_LAYERS_MEASURES),
+        (SOURDOUGH_LAYERS, SOURDOUGH_LAYERS_MEASURES),
+    ],
+)
+def test_filter_measures_match_filters(
+    osm_filter: "GroupedOsmTagsFilter", measures: "GroupedOsmTagsMeasures"
+) -> None:
+    """Test that measures of schema filters name exactly their groups, and only existing tags."""
+    assert measures.keys() == osm_filter.keys()
+    for group, group_measures in measures.items():
+        if not isinstance(group_measures, dict):
+            continue
+        for key, key_measures in group_measures.items():
+            if key == "*":
+                continue
+            assert key in osm_filter[group], (group, key)
+            values = osm_filter[group][key]
+            if isinstance(key_measures, dict) and not isinstance(values, bool):
+                assert set(key_measures) - {"*"} <= set(values), (group, key)
+    # parsing validates the measure names
+    MeasureEmbedder(expected_output_measures=measures)
+
+
+def test_geofabrik_layers_measures() -> None:
+    """Test measures of Geofabrik subcategories falling back to their group."""
+    embedder = MeasureEmbedder(expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
+    assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
+    assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
+
+
+def test_unknown_measure() -> None:
+    """Test that a measure name other than count, length and area is rejected."""
+    measures: Any = {"x": ["area", "volume"]}
+    with pytest.raises(ValueError, match="volume"):
+        MeasureEmbedder(expected_output_measures=measures)
+
+
+@pytest.mark.parametrize("concatenate_vectors", [False, True])  # type: ignore
+def test_contextual_measure_embedder(
+    gdf_regions: gpd.GeoDataFrame, gdf_features: gpd.GeoDataFrame, concatenate_vectors: bool
+) -> None:
+    """Test that measures are averaged over neighbours like in the ContextualCountEmbedder."""
+    joint = IntersectionJoiner().transform(gdf_regions, gdf_features)
+    measures: Any = {"amenity": "count"}
+    base = MeasureEmbedder(count_subcategories=False, expected_output_measures=measures).transform(
+        gdf_regions, gdf_features, joint
+    )
+    assert list(base.columns) == ["leisure_area", "amenity_count"]
+    # the three hexagons are all neighbours of each other
+    neighbours_average = (base.sum() - base) / 2
+
+    result = ContextualMeasureEmbedder(
+        H3Neighbourhood(),
+        neighbourhood_distance=1,
+        concatenate_vectors=concatenate_vectors,
+        expected_output_measures=measures,
+    ).transform(gdf_regions, gdf_features, joint)
+
+    if concatenate_vectors:
+        expected = pd.concat([base.add_suffix("_0"), neighbours_average.add_suffix("_1")], axis=1)
+    else:
+        expected = base + neighbours_average / 4
+    assert_frame_equal(result, expected, check_dtype=False)

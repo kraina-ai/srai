@@ -34,8 +34,13 @@ References:
     3. https://taginfo.openstreetmap.org/
 """
 
+from typing import TYPE_CHECKING
+
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
+
+if TYPE_CHECKING:  # pragma: no cover
+    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures, Measure
 
 SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
     "advertising": {
@@ -1273,3 +1278,246 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
         ]
     },
 }
+
+_POINTS_AND_AREAS: "list[Measure]" = ["count", "area"]
+_LINES_AND_AREAS: "list[Measure]" = ["length", "area"]
+SOURDOUGH_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
+    # layers of points of interest, also mapped as areas
+    **{
+        group: _POINTS_AND_AREAS
+        for group in (
+            "advertising",
+            "amenities",
+            "clubs",
+            "craft",
+            "education",
+            "emergency",
+            "healthcare",
+            "offices",
+            "shops",
+            "tourism",
+        )
+    },
+    # area layers
+    **{group: "area" for group in ("buildings", "landcover", "landuse", "water")},
+    "aerialways": {"*": "length", "aerialway": {"pylon": "count", "station": _POINTS_AND_AREAS}},
+    "aeroways": {
+        "*": _POINTS_AND_AREAS,
+        "aeroway": {
+            value: _LINES_AND_AREAS
+            for value in ("airstrip", "runway", "stopway", "taxilane", "taxiway")
+        },
+    },
+    "barriers": {
+        "*": "count",
+        "barrier": {
+            **{
+                value: "length"
+                for value in (
+                    "berm",
+                    "cable_barrier",
+                    "city_wall",
+                    "ditch",
+                    "embankment",
+                    "fence",
+                    "floating_boom",
+                    "guard_rail",
+                    "handrail",
+                    "jersey_barrier",
+                    "kerb",
+                    "retaining_wall",
+                    "wall",
+                    "wire_fence",
+                )
+            },
+            **{value: ["count", "length"] for value in ("chain", "rope", "yes")},
+            **{value: _LINES_AND_AREAS for value in ("avalanche_protection", "hedge")},
+            "debris": "area",
+        },
+    },
+    "geological": {
+        "*": _POINTS_AND_AREAS,
+        "geological": {
+            "fault": "length",
+            "moraine": _LINES_AND_AREAS,
+            "volcanic_caldera_rim": "length",
+        },
+    },
+    "highways": {
+        "*": "length",
+        "highway": {
+            "pedestrian": _LINES_AND_AREAS,
+            "platform": _LINES_AND_AREAS,
+            **{
+                value: "count"
+                for value in (
+                    "bus_stop",
+                    "crossing",
+                    "elevator",
+                    "emergency_access_point",
+                    "give_way",
+                    "milestone",
+                    "mini_roundabout",
+                    "motorway_junction",
+                    "passing_place",
+                    "speed_camera",
+                    "stop",
+                    "street_lamp",
+                    "traffic_signals",
+                    "turning_circle",
+                    "turning_loop",
+                )
+            },
+        },
+        "junction": {
+            "*": "count",
+            **{value: "length" for value in ("circular", "jughandle", "roundabout")},
+        },
+    },
+    "historic": {
+        "*": _POINTS_AND_AREAS,
+        "historic": {
+            value: "length"
+            for value in ("aqueduct", "citywalls", "hollow_way", "railway", "road", "roman_road")
+        },
+    },
+    "leisure": {
+        "*": _POINTS_AND_AREAS,
+        "leisure": {"track": _LINES_AND_AREAS},
+        "golf": {
+            "*": "area",
+            "cartpath": "length",
+            "hole": "length",
+            "path": "length",
+            "pin": "count",
+        },
+    },
+    "man_made": {
+        "*": _POINTS_AND_AREAS,
+        "man_made": {
+            **{
+                value: "length"
+                for value in ("cutline", "goods_conveyor", "guy_wire", "pipeline", "snow_fence")
+            },
+            **{
+                value: _LINES_AND_AREAS
+                for value in (
+                    "breakwater",
+                    "dyke",
+                    "embankment",
+                    "groyne",
+                    "pier",
+                    "quay",
+                    "reinforced_slope",
+                    "tunnel",
+                )
+            },
+            "bridge": "area",
+        },
+    },
+    "military": {"*": _POINTS_AND_AREAS, "military": {"trench": "length"}},
+    "natural": {
+        "*": _POINTS_AND_AREAS,
+        "natural": {
+            value: "length"
+            for value in (
+                "arete",
+                "cliff",
+                "crevasse",
+                "earth_bank",
+                "gully",
+                "ridge",
+                "tree_row",
+                "valley",
+            )
+        },
+    },
+    "power": {
+        "*": _POINTS_AND_AREAS,
+        "power": {value: "length" for value in ("cable", "line", "minor_line")},
+    },
+    "public_transport": {
+        "*": _POINTS_AND_AREAS,
+        "public_transport": {"platform": ["count", "length", "area"]},
+    },
+    "railways": {
+        "*": "length",
+        "railway": {
+            **{
+                value: "count"
+                for value in (
+                    "buffer_stop",
+                    "crossing",
+                    "crossover",
+                    "defect_detector",
+                    "derail",
+                    "halt",
+                    "hirail_access",
+                    "junction",
+                    "level_crossing",
+                    "milestone",
+                    "owner_change",
+                    "phone",
+                    "platform_marker",
+                    "power_supply",
+                    "radio",
+                    "railway_crossing",
+                    "signal",
+                    "spur_junction",
+                    "stop",
+                    "subway_entrance",
+                    "switch",
+                    "train_station_entrance",
+                    "tram_crossing",
+                    "tram_level_crossing",
+                    "tram_stop",
+                    "vacancy_detection",
+                    "ventilation_shaft",
+                )
+            },
+            **{
+                value: _POINTS_AND_AREAS
+                for value in (
+                    "facility",
+                    "loading_ramp",
+                    "service_station",
+                    "signal_box",
+                    "site",
+                    "station",
+                    "turntable",
+                    "workshop",
+                    "yard",
+                )
+            },
+            "platform": _LINES_AND_AREAS,
+        },
+    },
+    "waterways": {
+        "*": "length",
+        "waterway": {
+            **{
+                value: "count"
+                for value in (
+                    "access_point",
+                    "lock_gate",
+                    "milestone",
+                    "sluice_gate",
+                    "stream_end",
+                    "waterfall",
+                )
+            },
+            **{value: _LINES_AND_AREAS for value in ("dam", "fairway", "rapids")},
+            "boatyard": _POINTS_AND_AREAS,
+            "dock": "area",
+            "weir": ["count", "length"],
+        },
+    },
+}
+"""
+Measures of `SOURDOUGH_LAYERS` groups for the `MeasureEmbedder`.
+
+Sourdough layers keep the geometry of OSM objects, so the measures follow how each tag is mapped in
+OSM: points of interest (also mapped as areas) are counted and measured by area, linear features
+(roads, railways, waterways, power lines, fences, walls, cliffs, ...) by length and land areas by
+area. Values that are mapped both as lines and areas (e.g. platforms, piers) get both measures.
+"""

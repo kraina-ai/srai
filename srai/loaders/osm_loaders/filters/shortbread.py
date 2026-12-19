@@ -25,8 +25,13 @@ References:
     1. https://shortbread-tiles.org/schema/1.1/
 """
 
+from typing import TYPE_CHECKING
+
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
+
+if TYPE_CHECKING:  # pragma: no cover
+    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
 
 SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
     "water": {
@@ -308,3 +313,34 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
         ],
     },
 }
+
+SHORTBREAD_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
+    # water_polygons, with waterways of water_lines
+    "water": {
+        "*": "area",
+        "waterway": {value: "length" for value in ("canal", "river", "stream", "drain", "ditch")},
+    },
+    "dams": ["length", "area"],  # dam_lines and dam_polygons
+    "piers": ["length", "area"],  # pier_lines and pier_polygons
+    "land": "area",
+    "sites": "area",
+    "buildings": "area",
+    # streets, with areas of street_polygons
+    "streets": {
+        "*": "length",
+        "highway": {"pedestrian": ["length", "area"], "service": ["length", "area"]},
+        "area:aeroway": {"runway": "area", "taxiway": "area"},
+    },
+    "bridges": "area",
+    "aerialways": "length",
+    "public_transport": "count",
+    "pois": "count",
+}
+"""
+Measures of `SHORTBREAD_LAYERS` groups for the `MeasureEmbedder`, after the geometry of their
+layers.
+
+Point layers are counted (with features that the schema converts from polygons to points), line
+layers measured by length and polygon layers by area. Groups merging layers of several geometry
+types get the measures of each of them.
+"""
