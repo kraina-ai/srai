@@ -79,7 +79,6 @@ class A5Regionalizer(Regionalizer):
             rings = [polygon.exterior.coords, *(hole.coords for hole in polygon.interiors)]
             cells.update(a5.uncompact(a5.polygon_to_cells(rings, self.resolution, options)))
 
-        # ponytail: cells crossing the antimeridian get unwrapped boundaries, split them if needed
         sorted_cells = sorted(cells)
         gdf_a5 = gpd.GeoDataFrame(
             data={REGIONS_INDEX: [a5.u64_to_hex(cell) for cell in sorted_cells]},
