@@ -19,7 +19,7 @@ from srai.constants import WGS84_CRS
 from srai.loaders import VectorTiles
 from srai.loaders.osm_loaders import OSMTileLoader
 from srai.loaders.osm_loaders import osm_tile_loader as module
-from srai.loaders.vector_tiles import _MBTiles
+from srai.loaders.vector_loaders.vector_tiles import _MBTiles
 
 pytest.importorskip("ml2drender")
 
@@ -289,6 +289,20 @@ def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         OSMTileLoader(
             zoom=ZOOM, style=style, vector_tiles={"water": VectorTiles(mbtiles.path)}
         ).get_tile_by_x_y(560, 341)
+    # nothing is downloaded of a source below its minzoom, of which MapLibre draws nothing
+    fetched: list[int] = []
+
+    async def fetch(self: VectorTiles, zoom: int, *args: Any) -> None:
+        fetched.append(zoom)
+
+    monkeypatch.setattr(VectorTiles, "_fetch", fetch)
+    loader.get_tile_by_x_y(560, 341)
+    assert ZOOM - 1 in fetched
+    fetched.clear()
+    high = _MBTiles(tmp_path / "high.mbtiles", {"minzoom": ZOOM, "maxzoom": 14})
+    loader = OSMTileLoader(zoom=ZOOM, style=style, vector_tiles={"osm": VectorTiles(high.path)})
+    assert _colors(loader.get_tile_by_x_y(560, 341)) != {(0, 0, 255)}
+    assert fetched == []
     # a source only of symbol layers left out is not read: this archive does not exist
     labels = style | {
         "sources": style["sources"] | {"labels": style["sources"]["osm"]},

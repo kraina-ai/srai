@@ -1,9 +1,9 @@
 """
 Vector tiles.
 
-This module implements reading vector tiles of areas from tile archives: VersaTiles containers,
-local or remote, and local PMTiles and MBTiles files. Tiles of remote archives are downloaded with
-HTTP range requests and kept in a local MBTiles file, so each is downloaded once.
+This module implements reading vector tiles of areas from tile archives: VersaTiles containers
+and PMTiles files, local or remote, and local MBTiles files. Tiles of remote archives are
+downloaded with HTTP range requests and kept in a local MBTiles file, so each is downloaded once.
 """
 
 import asyncio
@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union, cast
 from urllib.parse import urlparse
 
 import geopandas as gpd
@@ -57,10 +57,10 @@ class VectorTiles:
     """
     Vector tiles of an archive, downloaded for areas.
 
-    The archive is a VersaTiles container [1], local or remote, or a local PMTiles [2] or
-    MBTiles [3] file, of Mapbox vector tiles. Tiles of a remote container are read with HTTP range
-    requests, as `versatiles convert --bbox` does, and kept in an MBTiles file in `storage_path`
-    (one for each version of the container), so each is downloaded once.
+    The archive is a VersaTiles container [1] or a PMTiles file [2], local or remote, or a local
+    MBTiles [3] file, of Mapbox vector tiles. Tiles of a remote archive are read with HTTP range
+    requests, as `versatiles convert --bbox` and `pmtiles extract` do, and kept in an MBTiles file
+    in `storage_path` (one for each version of the archive), so each is downloaded once.
 
     By default the archive is VersaTiles' planet of OpenStreetMap, in the Shortbread schema [4] of
     the vector map of openstreetmap.org. Their download service is meant for downloading parts of
@@ -85,10 +85,11 @@ class VectorTiles:
         Initialize VectorTiles.
 
         Args:
-            source (Union[str, Path], optional): URL or path of a `.versatiles` container, or path
-                of a `.pmtiles` or `.mbtiles` file. Defaults to VersaTiles' planet of OpenStreetMap.
+            source (Union[str, Path], optional): URL or path of a `.versatiles` container or a
+                `.pmtiles` file, or path of an `.mbtiles` file. Defaults to VersaTiles' planet of
+                OpenStreetMap.
             storage_path (Union[str, Path], optional): directory of the downloaded tiles of remote
-                containers. Defaults to "files/vector_tiles".
+                archives. Defaults to "files/vector_tiles".
             verbose (bool, optional): should show the progress of downloads. Defaults to False.
         """
         self.source = str(source)
@@ -97,14 +98,14 @@ class VectorTiles:
         self.remote = urlparse(self.source).scheme in ("http", "https")
         self._suffix = Path(urlparse(self.source).path if self.remote else self.source).suffix
         modules = {".versatiles": ["brotli"], ".pmtiles": ["pmtiles"], ".mbtiles": []}
-        if self._suffix not in modules or (self.remote and self._suffix != ".versatiles"):
+        if self._suffix not in modules or (self.remote and self._suffix == ".mbtiles"):
             raise ValueError(
-                "source must be an URL or path of a .versatiles container, or a path of a"
-                f" .pmtiles or .mbtiles file, not {self.source}"
+                "source must be an URL or path of a .versatiles container or a .pmtiles file, or a"
+                f" path of an .mbtiles file, not {self.source}"
             )
         modules[self._suffix] += ["httpx"] if self.remote else []
         import_optional_dependencies(dependency_group="osm", modules=modules[self._suffix])
-        self._archive: Optional[Union[_VersaTiles, _PMTiles, _MBTiles]] = None
+        self._archive: Optional[Union[_VersaTiles, _RemotePMTiles, _PMTiles, _MBTiles]] = None
         self._cache: Optional[_MBTiles] = None
 
     def tilejson(self) -> dict[str, Any]:
@@ -142,7 +143,7 @@ class VectorTiles:
                 shift = top - zoom
                 xy = {(x >> shift, y >> shift) for x, y in zip(tiles["x"], tiles["y"])}
                 await self._fetch(zoom, xy, read)
-            return self._cache.path
+            return self._local_path()
 
         return self._call(download)
 
@@ -192,17 +193,25 @@ class VectorTiles:
 
     async def _tilejson(self, read: Read) -> dict[str, Any]:
         if self._archive is None:
-            if self._suffix == ".pmtiles":
+            if self._suffix == ".pmtiles" and not self.remote:
                 self._archive = _PMTiles(Path(self.source))
             elif self._suffix == ".mbtiles":
                 self._archive = _MBTiles(Path(self.source))
             else:
-                archive = await _VersaTiles.open(read)
+                archive: Union[_VersaTiles, _RemotePMTiles]
+                if self._suffix == ".pmtiles":
+                    archive = await _RemotePMTiles.open(read)
+                else:
+                    archive = await _VersaTiles.open(read)
                 if self.remote:
                     name = f"{Path(urlparse(self.source).path).stem}_{archive.key}.mbtiles"
                     self._cache = _MBTiles(self.storage_path / name, archive.tilejson)
                 self._archive = archive
         return self._archive.tilejson
+
+    def _local_path(self) -> Path:
+        """Return the local archive of the tiles: the cache of a remote archive, once opened."""
+        return self._cache.path if self._cache is not None else Path(self.source)
 
     async def _fetch(self, zoom: int, xy: set[XY], read: Read) -> None:
         """Keep the tiles of a remote archive missing in its cache."""
@@ -286,19 +295,78 @@ class _VersaTiles:
         return self._indexes[block]
 
 
+class _RemotePMTiles:
+    """A PMTiles file, version 3 (https://github.com/protomaps/PMTiles), read in ranges."""
+
+    def __init__(self, header: dict[str, Any], root: bytes, metadata: dict[str, Any]) -> None:
+        from pmtiles.tile import deserialize_directory
+
+        # differs between versions: the header and the root directory change with any tile
+        self.key = hashlib.sha1(json.dumps(header, default=str).encode() + root).hexdigest()[:12]
+        self.header = header
+        self.tilejson = {**metadata, "minzoom": header["min_zoom"], "maxzoom": header["max_zoom"]}
+        self.compression = _pmtiles_compression(header["tile_compression"])
+        self.root = deserialize_directory(root)
+        self._leaves: dict[tuple[int, int], list[Any]] = {}
+
+    @classmethod
+    async def open(cls, read: Read) -> "_RemotePMTiles":
+        from pmtiles.tile import Compression, TileType, deserialize_header
+
+        first = await read(0, 127)
+        if first[:7] != b"PMTiles" or first[7] != 3:
+            raise ValueError("Not a PMTiles file of version 3")
+        header = cast("dict[str, Any]", deserialize_header(first))
+        if header["tile_type"] != TileType.MVT:
+            raise ValueError("Not a PMTiles file of Mapbox vector tiles")
+        if header["internal_compression"] != Compression.GZIP:
+            raise ValueError("Directories of the PMTiles file are not gzip compressed")
+        root = await read(header["root_offset"], header["root_length"])
+        length = header["metadata_length"]
+        metadata = gzip.decompress(await read(header["metadata_offset"], length)) if length else b""
+        return cls(header, root, json.loads(metadata or b"{}"))
+
+    async def tiles(self, zoom: int, xy: Iterable[XY], read: Read) -> dict[XY, bytes]:
+        from pmtiles.tile import zxy_to_tileid
+
+        ranges = {}
+        # one by one, in the order of the file: nearby tiles share leaf directories, read once
+        for x, y in sorted(xy, key=lambda key: zxy_to_tileid(zoom, *key)):
+            entry = await self._entry(zxy_to_tileid(zoom, x, y), read)
+            if entry is not None:
+                ranges[(x, y)] = (self.header["tile_data_offset"] + entry.offset, entry.length)
+        blobs = await _read_ranges(read, ranges)
+        return {key: _decompress(blob, self.compression) for key, blob in blobs.items()}
+
+    async def _entry(self, tile_id: int, read: Read) -> Optional[Any]:
+        """Return the directory entry of a tile, reading leaf directories on the way."""
+        from pmtiles.tile import deserialize_directory, find_tile
+
+        directory = self.root
+        for _ in range(4):  # the root directory and up to three levels of leaves
+            entry = find_tile(directory, tile_id)
+            if entry is None or entry.run_length > 0:
+                return entry
+            key = (entry.offset, entry.length)
+            if key not in self._leaves:
+                offset = self.header["leaf_directory_offset"] + entry.offset
+                self._leaves[key] = deserialize_directory(await read(offset, entry.length))
+            directory = self._leaves[key]
+        raise ValueError("PMTiles directories deeper than four levels")
+
+
 class _PMTiles:
     """A PMTiles file (https://github.com/protomaps/PMTiles)."""
 
     def __init__(self, path: Path) -> None:
-        from pmtiles.tile import Compression, TileType
+        from pmtiles.tile import TileType
 
         self.path = path
         with self._reader() as reader:
             header = reader.header()
             if header["tile_type"] != TileType.MVT:
                 raise ValueError(f"{path} does not have Mapbox vector tiles")
-            compressions = {Compression.GZIP: 1, Compression.BROTLI: 2, Compression.ZSTD: 3}
-            self.compression = compressions.get(header["tile_compression"], 0)
+            self.compression = _pmtiles_compression(header["tile_compression"])
             self.tilejson = {
                 **reader.metadata(),
                 "minzoom": header["min_zoom"],
@@ -352,6 +420,8 @@ class _MBTiles:
             raise FileNotFoundError(path)
         with self._connect() as connection:
             values = dict(connection.execute("SELECT name, value FROM metadata").fetchall())
+        if values.get("format", "pbf") != "pbf":
+            raise ValueError(f"{path} does not have Mapbox vector tiles")
         self.tilejson = {
             **json.loads(values.get("json", "{}")),
             "minzoom": int(values.get("minzoom", 0)),
@@ -430,6 +500,14 @@ def _decompress(data: bytes, compression: int) -> bytes:
         decompressed: bytes = brotli.decompress(data)
         return decompressed
     raise ValueError("Zstandard compressed tiles are not supported")
+
+
+def _pmtiles_compression(compression: Any) -> int:
+    """Return the compression code of VersaTiles (see `_decompress`) of a PMTiles compression."""
+    from pmtiles.tile import Compression
+
+    codes = {Compression.GZIP: 1, Compression.BROTLI: 2, Compression.ZSTD: 3}
+    return codes.get(compression, 0)
 
 
 def _client() -> "httpx.AsyncClient":

@@ -15,7 +15,7 @@ import pytest
 from shapely.geometry import Polygon
 
 from srai.loaders import VectorTiles
-from srai.loaders import vector_tiles as module
+from srai.loaders.vector_loaders import vector_tiles as module
 
 brotli = pytest.importorskip("brotli")
 
@@ -237,8 +237,56 @@ def test_retry_after(monkeypatch: pytest.MonkeyPatch, delay: str) -> None:
 
 
 def test_wrong_source() -> None:
-    """Test if a source of another format, or a remote file of other than VersaTiles, raises."""
+    """Test if a source of another format, or a remote MBTiles file, raises."""
     with pytest.raises(ValueError):
         VectorTiles("osm.osm.pbf")
     with pytest.raises(ValueError):
-        VectorTiles("https://download.test/osm.pmtiles")
+        VectorTiles("https://download.test/osm.mbtiles")
+
+
+def test_remote_pmtiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if tiles of a remote PMTiles file with leaf directories are read in ranges."""
+    import io
+    import random
+
+    from pmtiles.tile import Compression, TileType, zxy_to_tileid
+    from pmtiles.writer import Writer
+
+    # tiles written out of order (not clustered), for leaf directories
+    tiles = {
+        (14, x, y): b"tile %d/%d" % (x, y) for x in range(8000, 9000) for y in range(5460, 5480)
+    }
+    tiles.update({key: value for key, value in TILES.items() if key[0] >= 9})
+    buffer = io.BytesIO()
+    writer = Writer(buffer)
+    for key in random.Random(0).sample(sorted(tiles), len(tiles)):
+        writer.write_tile(zxy_to_tileid(*key), gzip.compress(tiles[key]))
+    header = {"tile_type": TileType.MVT, "tile_compression": Compression.GZIP}
+    writer.finalize(header, METADATA)
+    archive = buffer.getvalue()
+    url = "https://download.test/planet.pmtiles"
+    ranges: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == url
+        ranges.append(request.headers["Range"])
+        start, end = map(int, request.headers["Range"][len("bytes=") :].split("-"))
+        return httpx.Response(206, content=archive[start : end + 1])
+
+    monkeypatch.setattr(
+        module, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    vector_tiles = VectorTiles(url, storage_path=tmp_path)
+    assert vector_tiles.tilejson() == METADATA | {"minzoom": 9, "maxzoom": 14}
+    assert int.from_bytes(archive[48:56], "little") > 0  # leaf directories
+    xy = [(8964, 5470), (8964, 5471), (8001, 5479), (0, 0)]
+    expected = {(x, y): tiles[(14, x, y)] for x, y in xy if (14, x, y) in tiles}
+    assert vector_tiles.get_tiles(14, xy) == expected
+    assert vector_tiles.get_tiles(10, [(560, 341)]) == {(560, 341): TILES[(10, 560, 341)]}
+
+    ranges.clear()
+    again = VectorTiles(url, storage_path=tmp_path)
+    assert again.get_tiles(14, xy) == expected
+    # the cache is found from the header, root directory and metadata; (0, 0), missing in the
+    # file, is looked up in a leaf directory
+    assert len(ranges) == 3 + 1

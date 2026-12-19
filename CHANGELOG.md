@@ -15,10 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TILE_STYLES` with MapLibre styles of OpenFreeMap and VersaTiles for `OSMTileLoader`, which keeps the limits of their terms of use
 - `symbols` and `tile_size` arguments in `OSMTileLoader`: labels and icons, icons only (default) or neither, and 256 or 512 pixel tiles
 - `ml2drender` library to the `osm` dependencies group (Python 3.11 and newer)
-- `VectorTiles` reading vector tiles of areas from VersaTiles containers, local or remote (downloaded with range requests and kept in an MBTiles file), and local PMTiles and MBTiles files, by default from VersaTiles' planet of OpenStreetMap
+- `VectorTiles` reading vector tiles of areas from VersaTiles containers and PMTiles files, local or remote (downloaded with range requests and kept in an MBTiles file), and local MBTiles files, by default from VersaTiles' planet of OpenStreetMap
 - `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
 - `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
+- `srai.loaders.vector_loaders` module with `VectorTiles`, the loaders of features of vector tiles and `render_styles`, drawing views of MapLibre styles from local archives of `VectorTiles` for `OSMTileLoader`
+- `VectorTilesLoader`, `ShortbreadLoader` and `ProtomapsLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders, without GDAL, kept in GeoParquet files; by default from VersaTiles' planet of OpenStreetMap and the latest build of the planet of Protomaps
+- `SHORTBREAD_TILES` and `PROTOMAPS_TILES` filters of vector tiles schemas, and `SHORTBREAD_TILES_MEASURES` and `PROTOMAPS_TILES_MEASURES` of their measures for `MeasureEmbedder`
 
 ### Changed
 
