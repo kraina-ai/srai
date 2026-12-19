@@ -304,7 +304,7 @@ class _RemotePMTiles:
         # differs between versions: the header and the root directory change with any tile
         self.key = hashlib.sha1(json.dumps(header, default=str).encode() + root).hexdigest()[:12]
         self.header = header
-        self.tilejson = {**metadata, "minzoom": header["min_zoom"], "maxzoom": header["max_zoom"]}
+        self.tilejson = metadata | {"minzoom": header["min_zoom"], "maxzoom": header["max_zoom"]}
         self.compression = _pmtiles_compression(header["tile_compression"])
         self.root = deserialize_directory(root)
         self._leaves: dict[tuple[int, int], list[Any]] = {}

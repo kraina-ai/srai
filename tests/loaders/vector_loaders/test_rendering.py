@@ -40,7 +40,7 @@ def test_render() -> None:
     """Test if views are drawn from the archive, with each style, and nothing is downloaded."""
     from ml2drender import View
 
-    empty = {**BUILDINGS, "layers": BUILDINGS["layers"][:1]}
+    empty = BUILDINGS | {"layers": BUILDINGS["layers"][:1]}
     views = [View.tile(15, 2 * 8964 + 1, 2 * 5470 + 1, 256), View.tile(15, 0, 0, 256)]
     (buildings, background), (outside, _) = _render(
         [BUILDINGS, empty], {"shortbread": SHORTBREAD}, views
@@ -57,7 +57,7 @@ def test_offline() -> None:
     """Test if other files of a style are an error without fetch, and remote archives too."""
     from ml2drender import View
 
-    style = {**BUILDINGS, "sprite": "https://example.test/sprite"}
+    style = BUILDINGS | {"sprite": "https://example.test/sprite"}
     style["layers"] = [
         *BUILDINGS["layers"],
         {

@@ -302,7 +302,7 @@ def test_vector_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     high = _MBTiles(tmp_path / "high.mbtiles", {"minzoom": ZOOM, "maxzoom": 14})
     loader = OSMTileLoader(zoom=ZOOM, style=style, vector_tiles={"osm": VectorTiles(high.path)})
     assert _colors(loader.get_tile_by_x_y(560, 341)) != {(0, 0, 255)}
-    assert fetched == []
+    assert not fetched
     # a source only of symbol layers left out is not read: this archive does not exist
     labels = style | {
         "sources": style["sources"] | {"labels": style["sources"]["osm"]},
