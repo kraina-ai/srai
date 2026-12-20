@@ -452,3 +452,32 @@ def test_preprocessing(
     for x, y in zip(input, expected):
         result = loader._sanitize_and_normalize(x, column_name)
         check.equal(result, str(y))
+
+
+def test_osm_tags_flat_exact_oneway_match() -> None:
+    """Test `OSMWayLoader.osm_tags_flat` only leaves exact `oneway` key unexpanded."""
+    loader = OSMWayLoader(
+        network_type=OSMNetworkType.DRIVE,
+        osm_way_tags={
+            "oneway": ["False", "True"],
+            "way": ["primary", "secondary"],
+            "one": ["yes"],
+        },
+    )
+
+    assert loader.osm_tags_flat == ["oneway", "way-primary", "way-secondary", "one-yes"]
+
+
+def test_load_raises_when_nodes_empty(
+    first_polygon_area_gdf: gpd.GeoDataFrame, mocker: MockerFixture
+) -> None:
+    """Test `OSMWayLoader.load` raises `LoadedDataIsEmptyException` when nodes are empty."""
+    loader = OSMWayLoader(network_type=OSMNetworkType.DRIVE)
+    mocker.patch.object(
+        OSMWayLoader,
+        "_graph_from_gdf",
+        return_value=(gpd.GeoDataFrame(), gpd.GeoDataFrame({"highway": ["primary"]})),
+    )
+
+    with pytest.raises(LoadedDataIsEmptyException):
+        loader.load(first_polygon_area_gdf)

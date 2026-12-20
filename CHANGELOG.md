@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
 - Helper columns used for stratification left in the train split by the `TrajectoryDataset.train_test_split` method
 - Docstrings of the `train_test_split` methods in datasets now state that `force_split=True` discards rows from the overwritten split
+- `OSMWayLoader` matching any substring of `"oneway"` in `osm_tags_flat` instead of exact `"oneway"`, and checking `gdf_edges_raw.empty` twice instead of `gdf_nodes_raw.empty or gdf_edges_raw.empty`
 
 ## [0.10.2] - 2025-11-04
 
