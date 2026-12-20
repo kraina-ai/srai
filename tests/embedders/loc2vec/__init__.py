@@ -1,0 +1,1 @@
+"""Loc2Vec tests."""

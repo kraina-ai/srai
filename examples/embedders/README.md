@@ -12,4 +12,5 @@ Examples illustrating the usage of every Joiner.
 - [GeoVexEmbedder](geovex_embedder.ipynb)
 - [GTFS2VecEmbedder](gtfs2vec_embedder.ipynb)
 - [Highway2VecEmbedder](highway2vec_embedder.ipynb)
+- [Loc2VecEmbedder](loc2vec_embedder.ipynb)
 - [S2VecEMbedder](s2vec_embedder.ipynb)

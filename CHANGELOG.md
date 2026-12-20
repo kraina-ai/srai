@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `srai.loaders.vector_loaders` module with `VectorTiles`, the loaders of features of vector tiles and `render_styles`, drawing views of MapLibre styles from local archives of `VectorTiles` for `OSMTileLoader`
 - `VectorTilesLoader`, `ShortbreadLoader` and `ProtomapsLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders, without GDAL, kept in GeoParquet files; by default from VersaTiles' planet of OpenStreetMap and the latest build of the planet of Protomaps
 - `SHORTBREAD_TILES` and `PROTOMAPS_TILES` filters of vector tiles schemas, and `SHORTBREAD_TILES_MEASURES` and `PROTOMAPS_TILES_MEASURES` of their measures for `MeasureEmbedder`
+- `Loc2VecEmbedder` learning embeddings of regions from map tiles with a triplet network (SoftPN loss), after the Loc2Vec post of Sentiance (2018): 12 binary channels rendered from Shortbread vector tiles by `Loc2VecTileRenderer`, training on frames of several cities with batches of one city each, opt-in L2 normalization of embeddings; `fit` stops on its own on a spatial validation split, like hex2vec and GeoVeX
 
 ### Changed
 
