@@ -200,6 +200,7 @@ Regionalization is a process of dividing a given area into smaller regions. This
 
 * `H3Regionalizer` - regionalization using [Uber's H3 library](https://github.com/uber/h3)
 * `S2Regionalizer` - regionalization using [Google's S2 library](https://github.com/google/s2geometry)
+* `A5Regionalizer` - regionalization using [A5 equal-area pentagonal grid](https://a5geo.org/)
 * `VoronoiRegionalizer` - regionalization using Voronoi diagram
 * `AdministativeBoundaryRegionalizer` - regionalization using administrative boundaries
 
