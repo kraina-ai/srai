@@ -43,11 +43,11 @@ def test_neighbours_at_distance() -> None:
     """Test rings of neighbours."""
     neighbourhood = A5Neighbourhood()
 
-    assert neighbourhood.get_neighbours_at_distance(CENTER, 0) == set()
+    assert not neighbourhood.get_neighbours_at_distance(CENTER, 0)
     assert neighbourhood.get_neighbours_at_distance(CENTER, 0, include_center=True) == {CENTER}
     assert neighbourhood.get_neighbours_at_distance(CENTER, 1) == EDGE_NEIGHBOURS
     assert neighbourhood.get_neighbours_at_distance(CENTER, 2) == SECOND_RING
-    assert neighbourhood.get_neighbours_at_distance(CENTER, -1) == set()
+    assert not neighbourhood.get_neighbours_at_distance(CENTER, -1)
 
 
 def test_neighbours_up_to_distance() -> None:
@@ -55,8 +55,8 @@ def test_neighbours_up_to_distance() -> None:
     neighbourhood = A5Neighbourhood()
 
     assert neighbourhood.get_neighbours_up_to_distance(CENTER, 2) == EDGE_NEIGHBOURS | SECOND_RING
-    assert neighbourhood.get_neighbours_up_to_distance(CENTER, 0) == set()
-    assert neighbourhood.get_neighbours_up_to_distance(CENTER, -1) == set()
+    assert not neighbourhood.get_neighbours_up_to_distance(CENTER, 0)
+    assert not neighbourhood.get_neighbours_up_to_distance(CENTER, -1)
 
 
 def test_neighbours_are_symmetric() -> None:
