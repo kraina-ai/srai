@@ -4,6 +4,7 @@ Measure Embedder.
 This module contains measure embedder implementation.
 """
 
+from collections.abc import Sequence
 from typing import Any, Literal, Optional, Union
 
 import geopandas as gpd
@@ -39,6 +40,11 @@ _EQUAL_AREA_CRS = "EPSG:6933"  # WGS 84 / NSIDC EASE-Grid 2.0 Global, cylindrica
 # edges are straight in WGS84 coordinates, like in the intersection; densified edges keep sums of
 # split features equal to the whole (a 20-degree edge drifts by up to a few percent otherwise)
 _MAX_SEGMENT_DEGREES = 0.01
+_MULTI_PART_TYPE_IDS = (4, 5, 6, 7)  # MultiPoint, MultiLineString, MultiPolygon, GeometryCollection
+# internal column names, unlike feature columns
+_MEASURE = "__measure_name"
+_VALUE = "__measure_value"
+_FEATURES = "features"  # encodings of features counted once per region
 
 
 class MeasureEmbedder(CountEmbedder):
@@ -111,12 +117,6 @@ class MeasureEmbedder(CountEmbedder):
         self._default_measures: Optional[tuple[Measure, ...]] = None
         """Measures of features without measures of their own, set with a top-level `"*"`."""
         self._parse_measures(expected_output_measures or {}, prefix="", depth=0)
-        self._open_columns = {
-            col
-            for col in (expected_output_measures or {})
-            if col != ALL_MEASURES_KEY and col not in self._own_measures
-        }
-        """Columns with nested measures but no `"*"`, whose unlisted tags get the default ones."""
 
     def transform(
         self,
@@ -148,9 +148,10 @@ class MeasureEmbedder(CountEmbedder):
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
             features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
             joint_gdf (gpd.GeoDataFrame): Joiner result with region-feature multi-index.
-                If it has a geometry column (`IntersectionJoiner` with `return_geom=True`), its
-                geometries are measured as the parts of features inside regions. Otherwise
-                features are intersected with regions here, after repairing invalid geometries.
+                If it has a geometry column (`IntersectionJoiner` with `return_geom=True`) in WGS84
+                (or without a CRS), its geometries are measured as the parts of features inside
+                regions. Otherwise features are intersected with regions here in WGS84, after
+                repairing invalid geometries.
 
         Returns:
             pd.DataFrame: Embedding for each region in regions_gdf.
@@ -187,8 +188,6 @@ class MeasureEmbedder(CountEmbedder):
         # a polygon touching a region adds no length. Collections give a component per type.
         geometries = features.to_numpy()
         owners, dimensions, components = _components(geometries)
-        invalid = ~shapely.is_valid(components)
-        components[invalid] = shapely.make_valid(components[invalid])
         rows = pd.DataFrame(
             {"pair": np.arange(len(joint_gdf)), "owner": features.index.get_indexer(feature_ids)}
         ).merge(pd.DataFrame({"owner": owners, "component": np.arange(len(owners))}), on="owner")
@@ -196,12 +195,17 @@ class MeasureEmbedder(CountEmbedder):
 
         parts = np.empty(len(rows), dtype=object)
         from_joint = np.zeros(len(rows), dtype=bool)
-        if GEOMETRY_COLUMN in joint_gdf.columns:
-            # the joiner intersected whole features, which is enough for single-type ones
+        if GEOMETRY_COLUMN in joint_gdf.columns and (
+            joint_gdf.crs is None or joint_gdf.crs.equals(WGS84_CRS)
+        ):
+            # the joiner intersected whole features in WGS84, enough for single-type ones
             from_joint = shapely.get_type_id(geometries[owners[component_rows]]) != 7
-            parts[from_joint] = _to_wgs84(joint_gdf).to_numpy()[pair_rows[from_joint]]
+            parts[from_joint] = joint_gdf.geometry.to_numpy()[pair_rows[from_joint]]
         to_intersect = ~from_joint
         if to_intersect.any():
+            needed = np.unique(component_rows[to_intersect])
+            invalid = needed[~shapely.is_valid(components[needed])]
+            components[invalid] = shapely.make_valid(components[invalid])
             parts[to_intersect] = shapely.intersection(
                 components[component_rows[to_intersect]],
                 regions.reindex(region_ids[pair_rows[to_intersect]]).to_numpy(),
@@ -218,15 +222,15 @@ class MeasureEmbedder(CountEmbedder):
             {
                 REGIONS_INDEX: pl.from_pandas(region_ids[pair_rows].to_series()),
                 FEATURES_INDEX: pl.from_pandas(feature_ids[pair_rows].to_series()),
-                "_measure": _measure_names(row_dimensions),
-                "_value": measures,
+                _MEASURE: _measure_names(row_dimensions),
+                _VALUE: measures,
             }
         ).lazy()
         tag_encodings = self._tag_encodings(features_gdf, feature_encodings, feature_columns)
         sums = (
-            rows_df.join(tag_encodings, on=[FEATURES_INDEX, "_measure"], how="left")
-            .group_by(REGIONS_INDEX, "_measure")
-            .agg((pl.col(col) * pl.col("_value")).sum() for col in feature_columns)
+            rows_df.join(tag_encodings, on=[FEATURES_INDEX, _MEASURE], how="left")
+            .group_by(REGIONS_INDEX, _MEASURE)
+            .agg((pl.col(col) * pl.col(_VALUE)).sum() for col in feature_columns)
         )
 
         regions_df = pl.from_pandas(regions_gdf[[]], include_index=True).lazy()
@@ -239,7 +243,7 @@ class MeasureEmbedder(CountEmbedder):
             )
         for measure in MEASURES:
             regions_df = regions_df.join(
-                sums.filter(pl.col("_measure") == measure).select(
+                sums.filter(pl.col(_MEASURE) == measure).select(
                     REGIONS_INDEX,
                     *(pl.col(col).alias(f"{col}_{measure}") for col in feature_columns),
                 ),
@@ -247,13 +251,15 @@ class MeasureEmbedder(CountEmbedder):
                 how="left",
                 maintain_order="left",
             )
-        counted = [col for col in feature_columns if "count" in self._measures_of(col, ())]
+        counted = [
+            col for col in feature_columns if "count" in self._measures_of(col, (), feature_columns)
+        ]
         if counted:
             # features counted once per region they intersect, whatever their geometry type
             joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
             regions_df = regions_df.join(
                 joint_df.join(
-                    tag_encodings.filter(pl.col("_measure") == "count").drop("_measure"),
+                    tag_encodings.filter(pl.col(_MEASURE) == _FEATURES).drop(_MEASURE),
                     on=FEATURES_INDEX,
                     how="left",
                 )
@@ -277,13 +283,15 @@ class MeasureEmbedder(CountEmbedder):
         for feature, measure in output_columns:
             col = f"{feature}_{measure}"
             dtype = pl.Int64 if self._is_integer(measure) else pl.Float64
-            source = col
+            sources = [col]
             if measure == "count" and feature in counted:
-                source = f"_features_{feature}"
-            if source not in measured_columns:
+                # without subcategories, points of tags without measures are counted as points
+                sources = [f"_features_{feature}"] + ([] if self.count_subcategories else [col])
+            sources = [source for source in sources if source in measured_columns]
+            if not sources:
                 values.append(pl.lit(0, dtype).alias(col))
                 continue
-            value = pl.col(source).fill_null(0)
+            value = pl.sum_horizontal(pl.col(source).fill_null(0) for source in sources)
             if self.normalize:
                 region_measure = pl.col(f"_{measure}")
                 value = pl.when(region_measure > 0).then(value / region_measure).otherwise(0)
@@ -299,36 +307,63 @@ class MeasureEmbedder(CountEmbedder):
         """Whether a measure is returned as integers (counts without normalization)."""
         return measure == "count" and not self.normalize
 
-    def _measures_of(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
+    def _measures_of(
+        self, feature: str, default: tuple[Measure, ...], columns: Sequence[str] = ()
+    ) -> tuple[Measure, ...]:
         """
         Get the measures set in `expected_output_measures` for a feature.
 
         Args:
             feature (str): Feature name without the measure suffix, e.g. `amenity_pub`.
-            default (tuple[Measure, ...]): Measures returned if the feature has no key.
+            default (tuple[Measure, ...]): Measures of features without measures of their own.
+            columns (Sequence[str], optional): All feature columns, to tell which column the names
+                in `expected_output_measures` belong to without `count_subcategories`. Defaults to
+                the feature alone.
 
         Returns:
-            tuple[Measure, ...]: Measures of the feature key or, with `count_subcategories`,
-            of the longest feature column name the feature starts with.
+            tuple[Measure, ...]: Measures of the feature key or, with `count_subcategories`, of the
+            longest name the feature starts with. Without `count_subcategories`, measures of all
+            names in the column, and the default ones if some of its tags have no measures.
         """
         if self.count_subcategories:
             return self._tag_measures(feature, default)
         default = self._default_measures or default
-        measures = self.expected_output_measures.get(feature)
-        if measures is None:
+        names = [
+            name
+            for name in self._own_measures
+            if _column_of(name, columns or (feature,)) == feature
+        ]
+        if not names:
             return default
-        if feature in self._open_columns:
-            return tuple(m for m in MEASURES if m in measures or m in default)
-        return measures
+        measures = {measure for name in names for measure in self._own_measures[name]}
+        if feature not in self._own_measures:  # tags without measures get the default ones
+            measures.update(default)
+        return tuple(m for m in MEASURES if m in measures)
 
     def _tag_measures(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
         """Get the measures of a subcategory, or of the closest level above it with own ones."""
+        return self._explicit_measures(feature) or default
+
+    def _explicit_measures(
+        self, feature: str, column: Optional[str] = None
+    ) -> Optional[tuple[Measure, ...]]:
+        """
+        Get the measures set for a subcategory, by its name or the closest level above it.
+
+        Levels are limited to the given column if set. Returns None if the subcategory falls back to
+        the measures of its geometry types.
+        """
         if feature in self.expected_output_measures:
             return self.expected_output_measures[feature]
-        levels = [col for col in self._own_measures if feature.startswith((f"{col}_", f"{col}="))]
+        levels = [
+            name
+            for name in self._own_measures
+            if feature.startswith((f"{name}_", f"{name}="))
+            and (column is None or _column_of(name, (column,)) == column)
+        ]
         if levels:
             return self._own_measures[max(levels, key=len)]
-        return self._default_measures or default
+        return self._default_measures
 
     def _tag_encodings(
         self,
@@ -339,29 +374,34 @@ class MeasureEmbedder(CountEmbedder):
         """
         Get feature encodings for each measure, zeroed for measures that a feature's tag skips.
 
-        Without `count_subcategories`, a feature adds to a measure of its column only if its
-        subcategory (e.g. `traffic_barrier=fence`) has that measure, so a column measures the
-        same as the sum of its subcategories.
+        Besides the measures, the `"features"` encodings select features counted once per region
+        (`"count"` set in `expected_output_measures`). Without `count_subcategories`, a feature adds
+        to a measure of its column only if its subcategory (e.g. `traffic_barrier=fence`) has that
+        measure, so a column measures the same as the sum of its subcategories. Subcategories
+        without measures add the measures of their geometry types: points to the counts, lines to
+        the lengths and polygons to the areas.
         """
-        measures = pl.LazyFrame({"_measure": list(MEASURES)})
-        if self.count_subcategories or not self._own_measures:
+        measures = pl.LazyFrame({_MEASURE: [*MEASURES, _FEATURES]})
+        if self.count_subcategories or not (self._own_measures or self._default_measures):
             return feature_encodings.join(measures, how="cross")
         frames = []
-        for measure in MEASURES:
+        for measure in (*MEASURES, _FEATURES):
             allowed = pd.DataFrame(index=features_gdf.index)
             for col in feature_columns:
                 tag_allows = {
-                    value: measure in self._tag_measures(f"{col}_{value}", MEASURES)
+                    value: _tag_allows(self._explicit_measures(f"{col}_{value}", col), measure)
                     for value in features_gdf[col].dropna().unique()
                 }
                 allowed[col] = [tag_allows.get(value, True) for value in features_gdf[col]]
             frames.append(
-                pl.from_pandas(allowed, include_index=True).with_columns(_measure=pl.lit(measure))
+                pl.from_pandas(allowed, include_index=True).with_columns(
+                    pl.lit(measure).alias(_MEASURE)
+                )
             )
         tag_allows_df = pl.concat(frames).lazy()
         return feature_encodings.join(tag_allows_df, on=FEATURES_INDEX, suffix="_allowed").select(
             FEATURES_INDEX,
-            "_measure",
+            _MEASURE,
             *(pl.col(col) * pl.col(f"{col}_allowed").cast(pl.Int64) for col in feature_columns),
         )
 
@@ -411,7 +451,7 @@ class MeasureEmbedder(CountEmbedder):
         output_columns: list[tuple[str, Measure]] = []
         for feature in features:
             default = MEASURES if found is None else found.get(feature, ())
-            allowed = self._measures_of(feature, default)
+            allowed = self._measures_of(feature, default, features)
             output_columns.extend((feature, measure) for measure in MEASURES if measure in allowed)
         return output_columns
 
@@ -426,19 +466,39 @@ class MeasureEmbedder(CountEmbedder):
         feature_measures = pl.DataFrame(
             {
                 FEATURES_INDEX: pl.from_pandas(component_ids.to_series()),
-                "_measure": _measure_names(dimensions),
+                _MEASURE: _measure_names(dimensions),
             }
         ).lazy()
         found = _collect_streaming(
             feature_encodings.join(feature_measures, on=FEATURES_INDEX)
-            .group_by("_measure")
+            .group_by(_MEASURE)
             .agg(pl.col(col).max() for col in feature_columns)
         )
-        found_by_measure = {row.pop("_measure"): row for row in found.iter_rows(named=True)}
+        found_by_measure = {row.pop(_MEASURE): row for row in found.iter_rows(named=True)}
         return {
             col: tuple(m for m in MEASURES if found_by_measure.get(m, {}).get(col))
             for col in feature_columns
         }
+
+
+def _column_of(name: str, columns: Sequence[str]) -> Optional[str]:
+    """Get the longest column that a feature name (a subcategory or the column itself) is in."""
+    containing = [col for col in columns if name == col or name.startswith((f"{col}_", f"{col}="))]
+    return max(containing, key=len) if containing else None
+
+
+def _tag_allows(explicit: Optional[tuple[Measure, ...]], measure: str) -> bool:
+    """
+    Whether a subcategory adds to a measure (or to the features counted once, `"features"`).
+
+    Subcategories without measures (None) add the measures of their geometry types.
+    """
+    if measure == _FEATURES:
+        return explicit is not None and "count" in explicit
+    if explicit is None:
+        return True
+    # points of subcategories counted once per region are not counted again
+    return measure != "count" and measure in explicit
 
 
 def _to_wgs84(gdf: gpd.GeoDataFrame) -> gpd.GeoSeries:
@@ -479,10 +539,12 @@ def _components(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndar
 
 
 def _flat_parts(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Get single-part geometries and their owner positions, also from collections."""
+    """Get single-part geometries and their owner positions, also from nested collections."""
     parts, part_owners = shapely.get_parts(geometries, return_index=True)
-    parts, subpart_owners = shapely.get_parts(parts, return_index=True)
-    return parts, part_owners[subpart_owners]
+    while np.isin(shapely.get_type_id(parts), _MULTI_PART_TYPE_IDS).any():
+        parts, subpart_owners = shapely.get_parts(parts, return_index=True)
+        part_owners = part_owners[subpart_owners]
+    return parts, part_owners
 
 
 def _typed_parts(

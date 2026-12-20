@@ -278,7 +278,7 @@ def test_joint_with_intersections(
     crs: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test that intersections from the joiner are measured instead of intersecting again."""
+    """Test that WGS84 intersections from the joiner are measured instead of intersecting again."""
     expected = _embed(MeasureEmbedder(), regions_gdf, features_gdf)
     regions, features = regions_gdf.to_crs(crs), features_gdf.to_crs(crs)
     joint = IntersectionJoiner().transform(regions, features, return_geom=True)
@@ -286,7 +286,8 @@ def test_joint_with_intersections(
     def _fail(*args: Any) -> None:
         raise AssertionError("features were intersected again")
 
-    monkeypatch.setattr(shapely, "intersection", _fail)
+    if crs == WGS84_CRS:  # projected intersections differ, so features are intersected in WGS84
+        monkeypatch.setattr(shapely, "intersection", _fail)
     result = MeasureEmbedder().transform(regions, features, joint)
 
     assert_frame_equal(result, expected, rtol=1e-6)
@@ -348,6 +349,37 @@ def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -
         index=pd.Index(["a", "b"], name=REGIONS_INDEX),
     )
     assert_frame_equal(result, expected, rtol=1e-6)
+
+
+def test_nested_geometry_collection(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test that points of collections nested in collections are counted."""
+    nested = GeometryCollection([GeometryCollection([GeometryCollection([Point(17.002, 51.105)])])])
+    features = gpd.GeoDataFrame(
+        {"x": ["nested"]},
+        geometry=[nested],
+        index=pd.Index(["nested"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+
+    result = _embed(MeasureEmbedder(), regions_gdf, features)
+
+    assert result["x_nested_count"].tolist() == [1, 0]
+
+
+def test_feature_column_named_like_internal_columns(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that feature columns are measured whatever their names."""
+    renamed = features_gdf.rename(columns={"amenity": "_value", "landuse": "_measure"})
+
+    embedder = MeasureEmbedder(count_subcategories=False)
+    result = _embed(embedder, regions_gdf, renamed)
+
+    expected = _embed(embedder, regions_gdf, features_gdf)
+    expected.columns = expected.columns.str.replace("amenity", "_value").str.replace(
+        "landuse", "_measure"
+    )
+    assert_frame_equal(result, expected)
 
 
 def test_polygon_touching_region(regions_gdf: gpd.GeoDataFrame) -> None:
@@ -532,6 +564,38 @@ def test_partial_nested_measures_keep_defaults(
     assert_frame_equal(result, default)
 
 
+@pytest.mark.parametrize(  # type: ignore
+    "measures",
+    [
+        {"x": {"amenity": {"parking": "count"}}},
+        {"x": {"*": "count", "amenity": {"parking": "area"}}},
+        {"x": "count", "x_amenity=parking": "area"},
+        {"x_amenity=parking": ["count", "area"], "x_highway=primary": "count"},
+    ],
+)
+def test_group_columns_sum_subcategories(
+    regions_gdf: gpd.GeoDataFrame,
+    features_gdf: gpd.GeoDataFrame,
+    measures: "GroupedOsmTagsMeasures",
+) -> None:
+    """Test that a column measures the sum of its subcategories, given flat or nested."""
+    grouped = _grouped_features(features_gdf)
+
+    group = _embed(
+        MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
+        regions_gdf,
+        grouped,
+    )
+    subcategories = _embed(MeasureEmbedder(expected_output_measures=measures), regions_gdf, grouped)
+
+    for col in group.columns:
+        measure = col.rsplit("_", 1)[1]
+        summed = subcategories.filter(regex=f"^x_.*_{measure}$").sum(axis=1)
+        assert_series_equal(group[col], summed, check_names=False, check_dtype=False, rtol=1e-6)
+    sub_measures = {col.rsplit("_", 1)[1] for col in subcategories.columns}
+    assert sub_measures <= {col.rsplit("_", 1)[1] for col in group.columns}
+
+
 def test_top_level_default_measures(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
 ) -> None:
@@ -589,6 +653,13 @@ def test_geofabrik_layers_measures() -> None:
     embedder = MeasureEmbedder(expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
     assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
     assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
+
+
+def test_shortbread_layers_measures() -> None:
+    """Test that runways and taxiways of streets keep lengths and areas."""
+    embedder = MeasureEmbedder(expected_output_measures=SHORTBREAD_LAYERS_MEASURES)
+    assert embedder._measures_of("streets_aeroway=runway", ()) == ("length", "area")
+    assert embedder._measures_of("streets_highway=primary", ()) == ("length",)
 
 
 def test_unknown_measure() -> None:

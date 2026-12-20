@@ -329,6 +329,8 @@ SHORTBREAD_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
     "streets": {
         "*": "length",
         "highway": {"pedestrian": ["length", "area"], "service": ["length", "area"]},
+        # an area tagged with both aeroway and area:aeroway keeps the aeroway tag
+        "aeroway": {"runway": ["length", "area"], "taxiway": ["length", "area"]},
         "area:aeroway": {"runway": "area", "taxiway": "area"},
     },
     "bridges": "area",
