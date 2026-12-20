@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `plot_all_neighbourhood` painting all neighbours with the colour of other regions, because `GeoDataFrame.explore` casts the distances to strings before matching them with the categories
 - `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell
 - `H3Regionalizer` crashing on geometries with Z coordinates
 - Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
