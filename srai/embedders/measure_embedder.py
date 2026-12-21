@@ -169,7 +169,10 @@ class MeasureEmbedder(CountEmbedder):
                 raise ValueError(
                     "Cannot embed with empty features_gdf and no expected_output_features."
                 )
-            output_columns = self._output_columns(list(self.expected_output_features), None)
+            columns = [col for col in features_gdf.columns if col != GEOMETRY_COLUMN]
+            output_columns = self._output_columns(
+                list(self.expected_output_features), None, columns
+            )
             return pd.DataFrame(
                 {
                     f"{feature}_{measure}": np.zeros(
@@ -276,7 +279,9 @@ class MeasureEmbedder(CountEmbedder):
             )
             output_columns = self._output_columns(feature_columns, found)
         else:
-            output_columns = self._output_columns(list(self.expected_output_features), None)
+            output_columns = self._output_columns(
+                list(self.expected_output_features), None, feature_columns
+            )
 
         measured_columns = regions_df.collect_schema().names()
         values = []
@@ -440,18 +445,24 @@ class MeasureEmbedder(CountEmbedder):
         return tuple(m for m in MEASURES if m in found)
 
     def _output_columns(
-        self, features: list[str], found: Optional[dict[str, tuple[Measure, ...]]]
+        self,
+        features: list[str],
+        found: Optional[dict[str, tuple[Measure, ...]]],
+        columns: Sequence[str] = (),
     ) -> list[tuple[str, Measure]]:
         """
         List output features and measures, in the order of output columns.
 
         Features without a key in `expected_output_measures` get the measures found for them, or
-        all measures if `found` is None (expected output features).
+        all measures if `found` is None (expected output features). Names in
+        `expected_output_measures` belong to the longest of the features and other `columns` of
+        features_gdf they start with.
         """
+        all_columns = list(dict.fromkeys([*features, *columns]))
         output_columns: list[tuple[str, Measure]] = []
         for feature in features:
             default = MEASURES if found is None else found.get(feature, ())
-            allowed = self._measures_of(feature, default, features)
+            allowed = self._measures_of(feature, default, all_columns)
             output_columns.extend((feature, measure) for measure in MEASURES if measure in allowed)
         return output_columns
 

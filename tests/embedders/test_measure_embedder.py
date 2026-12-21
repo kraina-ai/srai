@@ -1,7 +1,7 @@
 """MeasureEmbedder and ContextualMeasureEmbedder tests."""
 
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
 import geopandas as gpd
 import numpy as np
@@ -594,6 +594,31 @@ def test_group_columns_sum_subcategories(
         assert_series_equal(group[col], summed, check_names=False, check_dtype=False, rtol=1e-6)
     sub_measures = {col.rsplit("_", 1)[1] for col in subcategories.columns}
     assert sub_measures <= {col.rsplit("_", 1)[1] for col in group.columns}
+
+
+@pytest.mark.parametrize("expected_output_features", [None, ["building"]])  # type: ignore
+def test_measures_of_columns_starting_like_other_columns(
+    regions_gdf: gpd.GeoDataFrame, expected_output_features: Optional[list[str]]
+) -> None:
+    """Test that measures of a column do not go to a column its name starts with."""
+    features = gpd.GeoDataFrame(
+        {"building": ["yes", None], "building_part": [None, "yes"]},
+        geometry=[Point(17.002, 51.105), PARKING],
+        index=pd.Index(["building", "part"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    embedder = MeasureEmbedder(
+        expected_output_features,
+        count_subcategories=False,
+        expected_output_measures={"building": "count", "building_part": "area"},
+    )
+
+    result = _embed(embedder, regions_gdf, features)
+
+    expected = (
+        ["building_count"] if expected_output_features else ["building_count", "building_part_area"]
+    )
+    assert list(result.columns) == expected
 
 
 def test_top_level_default_measures(
