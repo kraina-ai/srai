@@ -255,8 +255,8 @@ def _keep_clusters_together(
     inverse = inverse.reshape(-1)  # numpy 2 keeps the dimensions of the input
     if len(coordinates) < 2:
         # All points are in one place, so they are one cluster. Automatic values fit only if they
-        # are already in one region, given values move them to one region anyway.
-        if distance is neighbours is None:
+        # are already in one region, given positive values move them to one region anyway.
+        if not ((distance or 0) > 0 or (neighbours or 0) > 0):
             return groups
         clusters = np.zeros(len(groups), dtype=np.intp)
         _warn_if_too_large(len(groups), max_cluster_size)
@@ -547,6 +547,8 @@ def _get_h3_cells(points: gpd.GeoSeries, resolution: int) -> npt.NDArray[Any]:
 
 
 def _check_overlaps(regions: gpd.GeoSeries) -> None:
+    if regions.empty:
+        return
     geometries = shapely.make_valid(regions.to_numpy())
     areas = shapely.area(geometries)
 

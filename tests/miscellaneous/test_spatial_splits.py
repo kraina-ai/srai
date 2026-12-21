@@ -1097,6 +1097,13 @@ def test_overlaps_checked_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
         _inputs._check_overlaps(overlapping)
 
 
+def test_empty_regions() -> None:
+    """Test if empty regions raise the error about points outside of them."""
+    points = [Point(0.5, 0.5), Point(1.5, 0.5)]
+    with pytest.raises(ValueError, match="points outside of the provided regions"):
+        spatial_split(points, [0.5, 0.5], gpd.GeoSeries([], crs=WGS84_CRS), verbose=False)
+
+
 def test_nearest_distances_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test if nearest distances don't depend on the size of the batches."""
     rng = np.random.default_rng(0)
@@ -1114,6 +1121,8 @@ def test_nearest_distances_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
         ({"keep_clusters": True, "cluster_distance": None}, 2),
         ({"keep_clusters": True, "cluster_distance": 1}, 1),
         ({"keep_clusters": False, "cluster_distance": None, "cluster_neighbours": 1}, 1),
+        ({"keep_clusters": True, "cluster_distance": 0}, 2),
+        ({"keep_clusters": True, "cluster_distance": None, "cluster_neighbours": 0}, 2),
     ],
 )
 def test_points_in_one_place(params: dict[str, Any], expected_regions: int) -> None:
