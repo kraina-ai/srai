@@ -73,8 +73,8 @@ class CountEmbedder(Embedder):
                 subcategories, so whole columns are counted with a warning. Defaults to True.
         """
         self.count_subcategories = count_subcategories
-        self._legacy_feature_names = False
-        """Whether to name subcategories `column_value`, like before (for older trained models)."""
+        self._feature_names_format: Optional[str] = FEATURE_NAMES_FORMAT
+        """Format of feature names (None for older trained models, which use `column_value`)."""
         self._parse_expected_output_features(expected_output_features)
 
     def transform(
@@ -263,7 +263,7 @@ class CountEmbedder(Embedder):
 
     def _feature_name(self, column: str, value: str) -> str:
         """Get the name of a feature value, `column_value` for older trained models."""
-        if self._legacy_feature_names:
+        if self._feature_names_format != FEATURE_NAMES_FORMAT:
             return f"{column}_{value}"
         return feature_name(column, value)
 

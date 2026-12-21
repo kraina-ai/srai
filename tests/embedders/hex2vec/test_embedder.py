@@ -159,9 +159,15 @@ def test_embedder_save_load() -> None:
         ]
         config_path.write_text(json.dumps(config))
         legacy_embedder = Hex2VecEmbedder.load(tmp_models_dir / "test_model")
-        assert legacy_embedder._legacy_feature_names
         assert_frame_equal(
             result_df, legacy_embedder.transform(regions_gdf, features_gdf, joint_gdf), atol=1e-5
+        )
+
+        # and keeps them after saving it again
+        legacy_embedder.save(tmp_models_dir / "test_model")
+        resaved_embedder = Hex2VecEmbedder.load(tmp_models_dir / "test_model")
+        assert_frame_equal(
+            result_df, resaved_embedder.transform(regions_gdf, features_gdf, joint_gdf), atol=1e-5
         )
 
         # safely clean up tmp_models directory

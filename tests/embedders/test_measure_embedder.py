@@ -326,6 +326,27 @@ def test_split_long_edges_give_same_measures() -> None:
 
 
 @pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
+@pytest.mark.parametrize("feature_id", ["far", 7])  # type: ignore
+def test_no_intersections(
+    regions_gdf: gpd.GeoDataFrame, return_geom: bool, feature_id: Union[str, int]
+) -> None:
+    """Test that features outside of all regions give zeros."""
+    features = gpd.GeoDataFrame(
+        {"amenity": ["pub"]},
+        geometry=[Point(0, 0)],
+        index=pd.Index([feature_id], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint = IntersectionJoiner().transform(regions_gdf, features, return_geom=return_geom)
+    assert joint.empty
+
+    result = MeasureEmbedder().transform(regions_gdf, features, joint)
+
+    expected = pd.DataFrame({"amenity=pub|count": [0, 0]}, index=regions_gdf.index)
+    assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
 def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
     """Test that each part type of a collection is measured, also a point lying on a line."""
     collection = GeometryCollection([Point(17.002, 51.105), ROAD, PARKING])

@@ -263,7 +263,7 @@ folium_map = plot_regions(
     colormap=["rgba(0,0,0,0.1)"],
     tiles_style="https://tiles.openfreemap.org/styles/positron",
 )
-plot_numeric_data(regions, "amenity_bicycle_parking", embeddings, map=folium_map)
+plot_numeric_data(regions, "amenity=bicycle_parking", embeddings, map=folium_map)
 ```
 
 <p align="center">

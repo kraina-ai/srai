@@ -244,14 +244,15 @@ class MeasureEmbedder(CountEmbedder):
             measures[is_type] = measure_parts(parts[is_type])
 
         feature_encodings, feature_columns = self._encode_features(features_gdf)
-        rows_df = pl.DataFrame(
-            {
-                REGIONS_INDEX: pl.from_pandas(region_ids[pair_rows].to_series()),
-                FEATURES_INDEX: pl.from_pandas(feature_ids[pair_rows].to_series()),
-                _MEASURE: _measure_names(row_dimensions),
-                _VALUE: measures,
-            }
-        ).lazy()
+        # types are set, as a joint without any rows has no values to infer them from
+        rows_df = (
+            pl.from_pandas(joint_gdf[[]], include_index=True)[pair_rows]
+            .with_columns(
+                pl.Series(_MEASURE, _measure_names(row_dimensions), dtype=pl.String),
+                pl.Series(_VALUE, measures, dtype=pl.Float64),
+            )
+            .lazy()
+        )
         tag_encodings = self._tag_encodings(features_gdf, feature_encodings, feature_columns)
         sums = (
             rows_df.join(tag_encodings, on=[FEATURES_INDEX, _MEASURE], how="left")
