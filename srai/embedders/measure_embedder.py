@@ -4,6 +4,7 @@ Measure Embedder.
 This module contains measure embedder implementation.
 """
 
+import warnings
 from itertools import chain
 from typing import Any, Literal, Optional, Union, cast
 
@@ -98,14 +99,15 @@ class MeasureEmbedder(CountEmbedder):
                 (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
                 given flat. Names are matched exactly with the columns and values of features_gdf
                 (and of `expected_output_features` filters): a subcategory gets the measures of its
-                name, else of its OSM key in a group (`traffic_barrier`), else the `"*"` measures
-                of its column. Features without measures get the default ones: those of
-                the geometry types found in features_gdf, or all three for expected output
-                features, or the `"*"` measures at the top of the dict if given. Without
-                `count_subcategories`, a column gets the measures of all names nested in it (and
-                the default ones if its tags without measures fall back to them), and each feature
-                adds only to the measures of its subcategory, so the column equals the sum of its
-                subcategories. Defaults to None.
+                name, else of its OSM key in a group (`traffic_barrier`), else the `"*"` measures of
+                its column. A warning lists malformed names (like `amenity=parking`) and names
+                missing from the `expected_output_features` filter of their column. Features without
+                measures get the default ones: those of the geometry types found in features_gdf, or
+                all three for expected output features, or the `"*"` measures at the top of the dict
+                if given. Without `count_subcategories`, a column gets the measures of all names
+                nested in it (and the default ones if its tags without measures fall back to them),
+                and each feature adds only to the measures of its subcategory, so the column equals
+                the sum of its subcategories. Defaults to None.
 
         Raises:
             ValueError: If `expected_output_measures` holds names other than "count", "length"
@@ -378,13 +380,59 @@ class MeasureEmbedder(CountEmbedder):
         return self._default_measures
 
     def _tags(self, features_gdf: gpd.GeoDataFrame) -> dict[str, set[str]]:
-        """Get the values of each feature column, in features_gdf or the expected filter."""
+        """
+        Get the values of each feature column, in features_gdf or the expected filter.
+
+        Warns about names in `expected_output_measures` that match none of them.
+        """
         tags = {col: values.copy() for col, values in self._filter_tags.items()}
         for col in features_gdf.columns:
             if col != GEOMETRY_COLUMN and features_gdf[col].dtype != bool:
                 values = features_gdf[col].dropna().unique()
                 tags.setdefault(col, set()).update(str(value) for value in values)
+        unmatched = self._unmatched_names(tags)
+        if unmatched:
+            warnings.warn(
+                "Measures of these names in expected_output_measures match no column and value "
+                f"and are not used: {unmatched}. Subcategories are named `column_value`, with "
+                "`group_key=value` for grouped filters.",
+                UserWarning,
+                stacklevel=3,
+            )
         return tags
+
+    def _unmatched_names(self, tags: dict[str, set[str]]) -> list[str]:
+        """
+        Get names with measures that cannot match a column and value.
+
+        A name is reported if it is malformed (`=` before the column), or if its column is in the
+        `expected_output_features` filter but its value or OSM key is not. Names missing only from
+        features_gdf are not reported, as a definition may cover more groups, keys and values than
+        are loaded in an area.
+        """
+        expected = (
+            [] if self.expected_output_features is None else list(self.expected_output_features)
+        )
+        columns = set(tags) | (set() if self.count_subcategories else set(expected))
+        matched = columns | set(expected) | {name.split("=", 1)[0] for name in expected}
+        for col, values in tags.items():
+            for value in values:
+                matched.update((f"{col}_{value}", f"{col}_{value.split('=', 1)[0]}"))
+        top_level_keys = {name: key for key, names in self._nested_names.items() for name in names}
+        unmatched = []
+        for name in self._own_measures:
+            if name in matched:
+                continue
+            if "=" in name and "_" not in name.split("=", 1)[0]:
+                unmatched.append(name)
+                continue
+            column = top_level_keys.get(name, name)
+            columns_of_name = [
+                col for col in columns if column == col or column.startswith(f"{col}_")
+            ]
+            if any(col in self._filter_tags for col in columns_of_name):
+                unmatched.append(name)
+        return sorted(unmatched)
 
     def _tag_encodings(
         self,

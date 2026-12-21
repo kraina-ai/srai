@@ -690,8 +690,9 @@ def test_filter_measures_match_filters(
             values = osm_filter[group][key]
             if isinstance(key_measures, dict) and not isinstance(values, bool):
                 assert set(key_measures) - {"*"} <= set(values), (group, key)
-    # parsing validates the measure names
-    MeasureEmbedder(expected_output_measures=measures)
+    # parsing validates the measure names, and all names match the filter
+    embedder = MeasureEmbedder(osm_filter, expected_output_measures=measures)
+    assert not embedder._unmatched_names(embedder._filter_tags)
 
 
 def test_geofabrik_layers_measures() -> None:
@@ -708,6 +709,44 @@ def test_shortbread_layers_measures() -> None:
     )
     assert embedder._measures_of("streets_aeroway=runway", ()) == ("length", "area")
     assert embedder._measures_of("streets_highway=primary", ()) == ("length",)
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "expected_output_features,unmatched",
+    [
+        (None, ["amenity=parking", "traffic=barrier"]),
+        (
+            {"traffic": {"barrier": ["fence", "wall"]}, "amenity": {"amenity": ["parking"]}},
+            ["amenity=parking", "amenity_amenity=parking_lot", "traffic=barrier", "traffic_fence"],
+        ),
+    ],
+)
+def test_unmatched_measure_names_warn(
+    regions_gdf: gpd.GeoDataFrame,
+    expected_output_features: Optional["GroupedOsmTagsFilter"],
+    unmatched: list[str],
+) -> None:
+    """Test that malformed names, and names missing from the filter of their column, warn."""
+    features = gpd.GeoDataFrame(
+        {"traffic": ["barrier=fence"], "amenity": ["amenity=parking"]},
+        geometry=[PARKING],
+        index=pd.Index(["parking"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    measures: GroupedOsmTagsMeasures = {
+        "traffic": {"barrier": {"fence": "length", "wall": "length"}},  # wall is not loaded
+        "traffic_fence": "count",  # the OSM key is missing
+        "traffic=barrier": "count",
+        "amenity=parking": "count",
+        "amenity_amenity=parking_lot": "count",
+        "landuse": "area",  # a column that is not loaded
+    }
+    embedder = MeasureEmbedder(expected_output_features, expected_output_measures=measures)
+
+    with pytest.warns(UserWarning, match="match no column and value") as record:
+        _embed(embedder, regions_gdf, features)
+
+    assert str(unmatched) in str(record[0].message)
 
 
 def test_unknown_measure() -> None:
