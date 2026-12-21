@@ -11,8 +11,9 @@ import h3
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
 from pyproj import Geod
-from shapely import GeometryCollection, LineString, MultiPolygon, Point, Polygon, box
+from shapely import GeometryCollection, LineString, MultiPolygon, Point, Polygon, STRtree, box
 from shapely.geometry.base import BaseGeometry
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import cross_val_score
@@ -1082,6 +1083,49 @@ def test_neighbours_bring_regions_back() -> None:
         points, [1 / 3] * 3, regions, cluster_distance=1, random_state=0, verbose=False
     )
     assert all(len(split) == 10 for split in splits)
+
+
+def test_overlaps_checked_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if overlaps are found when regions are checked one by one."""
+    monkeypatch.setattr(_inputs, "MAX_CLOSE_PAIRS", 2)
+    touching = gpd.GeoSeries([box(6, 6, 7, 7), box(0, 0, 1, 1), box(1, 0, 2, 1)], crs=WGS84_CRS)
+    _inputs._check_overlaps(touching)
+    overlapping = gpd.GeoSeries(
+        [box(6, 6, 7, 7), box(0, 0, 1, 1), box(0.9, 0, 2, 1)], crs=WGS84_CRS
+    )
+    with pytest.raises(ValueError, match="overlapping regions at positions: 1 and 2"):
+        _inputs._check_overlaps(overlapping)
+
+
+def test_nearest_distances_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if nearest distances don't depend on the size of the batches."""
+    rng = np.random.default_rng(0)
+    coordinates = np.column_stack([rng.uniform(-180, 180, 300), rng.uniform(-89, 89, 300)])
+    coordinates[:20, 0] = rng.uniform(179.9, 180, 20)  # next to the antimeridian
+    tree = STRtree(shapely.points(coordinates))
+    expected = _inputs._get_nearest_distances(tree, coordinates)
+    monkeypatch.setattr(_inputs, "MAX_CLOSE_PAIRS", 700)  # batches of 1 point
+    np.testing.assert_array_equal(_inputs._get_nearest_distances(tree, coordinates), expected)
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "params,expected_regions",
+    [
+        ({"keep_clusters": True, "cluster_distance": None}, 2),
+        ({"keep_clusters": True, "cluster_distance": 1}, 1),
+        ({"keep_clusters": False, "cluster_distance": None, "cluster_neighbours": 1}, 1),
+    ],
+)
+def test_points_in_one_place(params: dict[str, Any], expected_regions: int) -> None:
+    """Test if points in one place are moved to one region only by the given values."""
+    # The same place as longitudes 190 and -170, in regions on both sides of the antimeridian
+    points = gpd.GeoSeries([Point(190, 0), Point(190, 0), Point(-170, 0)], crs=WGS84_CRS)
+    regions = gpd.GeoSeries([box(185, -1, 195, 1), box(-175, -1, -165, 1)], crs=WGS84_CRS)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        groups = get_groups(points, regions, None, ratios=[0.5, 0.5], verbose=False, **params)
+    assert len(np.unique(groups)) == expected_regions
+    assert (expected_regions == 1) == any("largest cluster" in str(w.message) for w in caught)
 
 
 @pytest.mark.parametrize("neighbours", [-1, 1.5, True])  # type: ignore

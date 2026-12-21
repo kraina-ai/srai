@@ -254,7 +254,13 @@ def _keep_clusters_together(
     coordinates, inverse = np.unique(coordinates, axis=0, return_inverse=True)
     inverse = inverse.reshape(-1)  # numpy 2 keeps the dimensions of the input
     if len(coordinates) < 2:
-        return groups
+        # All points are in one place, so they are one cluster. Automatic values fit only if they
+        # are already in one region, given values move them to one region anyway.
+        if distance is neighbours is None:
+            return groups
+        clusters = np.zeros(len(groups), dtype=np.intp)
+        _warn_if_too_large(len(groups), max_cluster_size)
+        return _get_majority_groups(clusters, groups)
 
     tree = STRtree(shapely.points(coordinates))
     automatic_distances = list(
@@ -366,14 +372,7 @@ def _keep_clusters_together(
         # Given values are kept, the automatic ones are not used
         selected_distance, selected_neighbours = distances[-1], neighbours_options[0]
         clusters = get_clusters(selected_distance, selected_neighbours)
-        largest_cluster = np.bincount(clusters).max()
-        if largest_cluster > max_cluster_size:
-            warnings.warn(
-                f"The largest cluster has {largest_cluster} points, more than the largest region"
-                f" and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the smallest split. Splits can be far"
-                " from the expected ratios. Use a smaller cluster_distance or cluster_neighbours.",
-                stacklevel=4,
-            )
+        _warn_if_too_large(int(np.bincount(clusters).max()), max_cluster_size)
         selected = (selected_distance, selected_neighbours, _get_majority_groups(clusters, groups))
 
     selected_distance, selected_neighbours, new_groups = selected
@@ -387,6 +386,16 @@ def _keep_clusters_together(
             f" {moved} points ({moved / len(groups):.1%}) moved to another region.\n"
         )
     return new_groups
+
+
+def _warn_if_too_large(largest_cluster: int, max_cluster_size: float) -> None:
+    if largest_cluster > max_cluster_size:
+        warnings.warn(
+            f"The largest cluster has {largest_cluster} points, more than the largest region"
+            f" and {MAX_CLUSTER_SHARE_OF_SPLIT:.0%} of the smallest split. Splits can be far"
+            " from the expected ratios. Use a smaller cluster_distance or cluster_neighbours.",
+            stacklevel=5,
+        )
 
 
 def _get_neighbour_ranks(
@@ -482,15 +491,19 @@ def _get_nearest_distances(
         coordinates[sample[sample_positions]], coordinates[nearest]
     )
 
-    boxes, box_points = _get_search_boxes(coordinates[sample], upper)
-    box_positions, candidates = tree.query(boxes, predicate="intersects")
-    sources = box_points[box_positions]
-    other = sample[sources] != candidates
-    sources, candidates = sources[other], candidates[other]
-    candidate_distances = get_haversine_distances(
-        coordinates[sample[sources]], coordinates[candidates]
-    )
-    np.minimum.at(upper, sources, candidate_distances)
+    # Each point has up to 2 boxes (split by the antimeridian) and a box can contain all points
+    batch_size = max(1, MAX_CLOSE_PAIRS // (2 * len(coordinates)))
+    for start in range(0, len(sample), batch_size):
+        batch = slice(start, start + batch_size)
+        boxes, box_points = _get_search_boxes(coordinates[sample[batch]], upper[batch])
+        box_positions, candidates = tree.query(boxes, predicate="intersects")
+        sources = box_points[box_positions] + start
+        other = sample[sources] != candidates
+        sources, candidates = sources[other], candidates[other]
+        candidate_distances = get_haversine_distances(
+            coordinates[sample[sources]], coordinates[candidates]
+        )
+        np.minimum.at(upper, sources, candidate_distances)
     return upper
 
 
@@ -537,17 +550,22 @@ def _check_overlaps(regions: gpd.GeoSeries) -> None:
     geometries = shapely.make_valid(regions.to_numpy())
     areas = shapely.area(geometries)
 
-    left, right = STRtree(geometries).query(geometries, predicate="intersects")
-    pairs = left < right
-    left, right = left[pairs], right[pairs]
+    tree = STRtree(geometries)
+    # A region can intersect all regions, so a batch can't return more than MAX_CLOSE_PAIRS pairs
+    batch_size = max(1, MAX_CLOSE_PAIRS // len(geometries))
+    for start in range(0, len(geometries), batch_size):
+        left, right = tree.query(geometries[start : start + batch_size], predicate="intersects")
+        left += start
+        pairs = left < right
+        left, right = left[pairs], right[pairs]
 
-    overlaps = shapely.area(shapely.intersection(geometries[left], geometries[right]))
-    overlapping = overlaps > MAX_OVERLAP * np.minimum(areas[left], areas[right])
-    if overlapping.any():
-        raise ValueError(
-            "Regions cannot overlap. Found overlapping regions at positions:"
-            f" {left[overlapping][0]} and {right[overlapping][0]}."
-        )
+        overlaps = shapely.area(shapely.intersection(geometries[left], geometries[right]))
+        overlapping = overlaps > MAX_OVERLAP * np.minimum(areas[left], areas[right])
+        if overlapping.any():
+            raise ValueError(
+                "Regions cannot overlap. Found overlapping regions at positions:"
+                f" {left[overlapping][0]} and {right[overlapping][0]}."
+            )
 
 
 def _get_first_matching_regions(
