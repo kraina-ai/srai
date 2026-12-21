@@ -4,8 +4,8 @@ Measure Embedder.
 This module contains measure embedder implementation.
 """
 
-from collections.abc import Sequence
-from typing import Any, Literal, Optional, Union
+from itertools import chain
+from typing import Any, Literal, Optional, Union, cast
 
 import geopandas as gpd
 import numpy as np
@@ -14,6 +14,7 @@ import polars as pl
 import pyproj
 import shapely
 
+from srai._typing import is_expected_type
 from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
 from srai.embedders.count_embedder import CountEmbedder, _collect_streaming
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
@@ -95,8 +96,10 @@ class MeasureEmbedder(CountEmbedder):
                 `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets the
                 measures of the level itself. Nested names are joined like `CountEmbedder` columns
                 (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
-                given flat. A subcategory without a name of its own gets the `"*"` measures of the
-                closest level above it. Features without measures get the default ones: those of
+                given flat. Names are matched exactly with the columns and values of features_gdf
+                (and of `expected_output_features` filters): a subcategory gets the measures of its
+                name, else of its OSM key in a group (`traffic_barrier`), else the `"*"` measures
+                of its column. Features without measures get the default ones: those of
                 the geometry types found in features_gdf, or all three for expected output
                 features, or the `"*"` measures at the top of the dict if given. Without
                 `count_subcategories`, a column gets the measures of all names nested in it (and
@@ -116,7 +119,11 @@ class MeasureEmbedder(CountEmbedder):
         """Measures of feature names set directly, used for their unlisted subcategories."""
         self._default_measures: Optional[tuple[Measure, ...]] = None
         """Measures of features without measures of their own, set with a top-level `"*"`."""
+        self._nested_names: dict[str, set[str]] = {}
+        """Names parsed under each top-level key, including the key itself."""
         self._parse_measures(expected_output_measures or {}, prefix="", depth=0)
+        self._filter_tags = _filter_tags(expected_output_features)
+        """Values of the columns in the `expected_output_features` filter."""
 
     def transform(
         self,
@@ -169,9 +176,8 @@ class MeasureEmbedder(CountEmbedder):
                 raise ValueError(
                     "Cannot embed with empty features_gdf and no expected_output_features."
                 )
-            columns = [col for col in features_gdf.columns if col != GEOMETRY_COLUMN]
             output_columns = self._output_columns(
-                list(self.expected_output_features), None, columns
+                list(self.expected_output_features), None, self._tags(features_gdf)
             )
             return pd.DataFrame(
                 {
@@ -229,6 +235,7 @@ class MeasureEmbedder(CountEmbedder):
                 _VALUE: measures,
             }
         ).lazy()
+        tags = self._tags(features_gdf)
         tag_encodings = self._tag_encodings(features_gdf, feature_encodings, feature_columns)
         sums = (
             rows_df.join(tag_encodings, on=[FEATURES_INDEX, _MEASURE], how="left")
@@ -254,9 +261,7 @@ class MeasureEmbedder(CountEmbedder):
                 how="left",
                 maintain_order="left",
             )
-        counted = [
-            col for col in feature_columns if "count" in self._measures_of(col, (), feature_columns)
-        ]
+        counted = [col for col in feature_columns if "count" in self._measures_of(col, (), tags)]
         if counted:
             # features counted once per region they intersect, whatever their geometry type
             joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
@@ -277,11 +282,9 @@ class MeasureEmbedder(CountEmbedder):
             found = self._found_measures(
                 features.index[owners], dimensions, feature_encodings, feature_columns
             )
-            output_columns = self._output_columns(feature_columns, found)
+            output_columns = self._output_columns(feature_columns, found, tags)
         else:
-            output_columns = self._output_columns(
-                list(self.expected_output_features), None, feature_columns
-            )
+            output_columns = self._output_columns(list(self.expected_output_features), None, tags)
 
         measured_columns = regions_df.collect_schema().names()
         values = []
@@ -313,7 +316,10 @@ class MeasureEmbedder(CountEmbedder):
         return measure == "count" and not self.normalize
 
     def _measures_of(
-        self, feature: str, default: tuple[Measure, ...], columns: Sequence[str] = ()
+        self,
+        feature: str,
+        default: tuple[Measure, ...],
+        tags: Optional[dict[str, set[str]]] = None,
     ) -> tuple[Measure, ...]:
         """
         Get the measures set in `expected_output_measures` for a feature.
@@ -321,54 +327,64 @@ class MeasureEmbedder(CountEmbedder):
         Args:
             feature (str): Feature name without the measure suffix, e.g. `amenity_pub`.
             default (tuple[Measure, ...]): Measures of features without measures of their own.
-            columns (Sequence[str], optional): All feature columns, to tell which column the names
-                in `expected_output_measures` belong to without `count_subcategories`. Defaults to
-                the feature alone.
+            tags (dict[str, set[str]], optional): Values of each feature column, to find the column
+                and value of a subcategory, or the names in a column. Defaults to the values of the
+                `expected_output_features` filter.
 
         Returns:
-            tuple[Measure, ...]: Measures of the feature key or, with `count_subcategories`, of the
-            longest name the feature starts with. Without `count_subcategories`, measures of all
-            names in the column, and the default ones if some of its tags have no measures.
+            tuple[Measure, ...]: With `count_subcategories`, measures of the subcategory. Without,
+            measures of all names in the column, and the default ones if some of its tags have no
+            measures.
         """
+        tags = self._filter_tags if tags is None else tags
         if self.count_subcategories:
-            return self._tag_measures(feature, default)
+            tag = _tag_of(feature, tags)
+            if tag is not None:
+                return self._subcategory_measures(*tag) or default
+            key = feature.split("=", 1)[0]
+            return (
+                self._own_measures.get(feature)
+                or ("=" in feature and self._own_measures.get(key))
+                or self._default_measures
+                or default
+            )
         default = self._default_measures or default
-        names = [
-            name
-            for name in self._own_measures
-            if _column_of(name, columns or (feature,)) == feature
-        ]
-        if not names:
+        names = {feature, *self._nested_names.get(feature, ())}
+        for value in tags.get(feature, ()):
+            names.update((f"{feature}_{value}", f"{feature}_{value.split('=', 1)[0]}"))
+        own = [self._own_measures[name] for name in names if name in self._own_measures]
+        if not own:
             return default
-        measures = {measure for name in names for measure in self._own_measures[name]}
+        measures = set(chain.from_iterable(own))
         if feature not in self._own_measures:  # tags without measures get the default ones
             measures.update(default)
         return tuple(m for m in MEASURES if m in measures)
 
-    def _tag_measures(self, feature: str, default: tuple[Measure, ...]) -> tuple[Measure, ...]:
-        """Get the measures of a subcategory, or of the closest level above it with own ones."""
-        return self._explicit_measures(feature) or default
-
-    def _explicit_measures(
-        self, feature: str, column: Optional[str] = None
-    ) -> Optional[tuple[Measure, ...]]:
+    def _subcategory_measures(self, column: str, value: str) -> Optional[tuple[Measure, ...]]:
         """
-        Get the measures set for a subcategory, by its name or the closest level above it.
+        Get the measures set for a value of a column, by exact names.
 
-        Levels are limited to the given column if set. Returns None if the subcategory falls back to
-        the measures of its geometry types.
+        Tries the name of the subcategory (`traffic_barrier=fence`), of its OSM key in a group
+        (`traffic_barrier`) and of the column (`traffic`). Returns None if the subcategory falls
+        back to the measures of its geometry types.
         """
-        if feature in self.expected_output_measures:
-            return self.expected_output_measures[feature]
-        levels = [
-            name
-            for name in self._own_measures
-            if feature.startswith((f"{name}_", f"{name}="))
-            and (column is None or _column_of(name, (column,)) == column)
-        ]
-        if levels:
-            return self._own_measures[max(levels, key=len)]
+        names = [f"{column}_{value}"]
+        if "=" in value:
+            names.append(f"{column}_{value.split('=', 1)[0]}")
+        names.append(column)
+        for name in names:
+            if name in self._own_measures:
+                return self._own_measures[name]
         return self._default_measures
+
+    def _tags(self, features_gdf: gpd.GeoDataFrame) -> dict[str, set[str]]:
+        """Get the values of each feature column, in features_gdf or the expected filter."""
+        tags = {col: values.copy() for col, values in self._filter_tags.items()}
+        for col in features_gdf.columns:
+            if col != GEOMETRY_COLUMN and features_gdf[col].dtype != bool:
+                values = features_gdf[col].dropna().unique()
+                tags.setdefault(col, set()).update(str(value) for value in values)
+        return tags
 
     def _tag_encodings(
         self,
@@ -394,7 +410,7 @@ class MeasureEmbedder(CountEmbedder):
             allowed = pd.DataFrame(index=features_gdf.index)
             for col in feature_columns:
                 tag_allows = {
-                    value: _tag_allows(self._explicit_measures(f"{col}_{value}", col), measure)
+                    value: _tag_allows(self._subcategory_measures(col, str(value)), measure)
                     for value in features_gdf[col].dropna().unique()
                 }
                 allowed[col] = [tag_allows.get(value, True) for value in features_gdf[col]]
@@ -411,7 +427,7 @@ class MeasureEmbedder(CountEmbedder):
         )
 
     def _parse_measures(
-        self, measures: dict[str, Any], prefix: str, depth: int
+        self, measures: dict[str, Any], prefix: str, depth: int, top_level_key: str = ""
     ) -> tuple[Measure, ...]:
         """
         Flatten nested measures to feature names, like the expected output features of filters.
@@ -432,7 +448,7 @@ class MeasureEmbedder(CountEmbedder):
             else:
                 feature = f"{prefix}{'=' if depth == 2 else '_' if depth else ''}{name}"
             if isinstance(value, dict) and name != ALL_MEASURES_KEY and depth < 2:
-                parsed = self._parse_measures(value, feature, depth + 1)
+                parsed = self._parse_measures(value, feature, depth + 1, top_level_key or feature)
             else:
                 parsed = _parse_measure_spec(value, feature)
                 self._own_measures[feature] = parsed
@@ -441,6 +457,7 @@ class MeasureEmbedder(CountEmbedder):
                 for m in MEASURES
                 if m in parsed or m in self.expected_output_measures.get(feature, ())
             )
+            self._nested_names.setdefault(top_level_key or feature, set()).add(feature)
             found.update(self.expected_output_measures[feature])
         return tuple(m for m in MEASURES if m in found)
 
@@ -448,21 +465,18 @@ class MeasureEmbedder(CountEmbedder):
         self,
         features: list[str],
         found: Optional[dict[str, tuple[Measure, ...]]],
-        columns: Sequence[str] = (),
+        tags: dict[str, set[str]],
     ) -> list[tuple[str, Measure]]:
         """
         List output features and measures, in the order of output columns.
 
         Features without a key in `expected_output_measures` get the measures found for them, or
-        all measures if `found` is None (expected output features). Names in
-        `expected_output_measures` belong to the longest of the features and other `columns` of
-        features_gdf they start with.
+        all measures if `found` is None (expected output features).
         """
-        all_columns = list(dict.fromkeys([*features, *columns]))
         output_columns: list[tuple[str, Measure]] = []
         for feature in features:
             default = MEASURES if found is None else found.get(feature, ())
-            allowed = self._measures_of(feature, default, all_columns)
+            allowed = self._measures_of(feature, default, tags)
             output_columns.extend((feature, measure) for measure in MEASURES if measure in allowed)
         return output_columns
 
@@ -492,10 +506,37 @@ class MeasureEmbedder(CountEmbedder):
         }
 
 
-def _column_of(name: str, columns: Sequence[str]) -> Optional[str]:
-    """Get the longest column that a feature name (a subcategory or the column itself) is in."""
-    containing = [col for col in columns if name == col or name.startswith((f"{col}_", f"{col}="))]
-    return max(containing, key=len) if containing else None
+def _tag_of(feature: str, tags: dict[str, set[str]]) -> Optional[tuple[str, str]]:
+    """Get the column and value that a subcategory name is made of, from known values."""
+    matches = [
+        (col, feature[len(col) + 1 :])
+        for col, values in tags.items()
+        if feature.startswith(f"{col}_") and feature[len(col) + 1 :] in values
+    ]
+    return max(matches, key=lambda match: len(match[0])) if matches else None
+
+
+def _filter_tags(
+    osm_filter: Optional[Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter]],
+) -> dict[str, set[str]]:
+    """Get the values of each column in a filter, as `key=value` for grouped filters."""
+    if is_expected_type(osm_filter, OsmTagsFilter):
+        tags_filter = cast("OsmTagsFilter", osm_filter)
+        return {key: set(_filter_values(values)) for key, values in tags_filter.items()}
+    if is_expected_type(osm_filter, GroupedOsmTagsFilter):
+        grouped_filter = cast("GroupedOsmTagsFilter", osm_filter)
+        return {
+            group: {
+                f"{key}={value}" for key, values in tags.items() for value in _filter_values(values)
+            }
+            for group, tags in grouped_filter.items()
+        }
+    return {}
+
+
+def _filter_values(values: Union[bool, str, list[str]]) -> list[str]:
+    """Get the values of an OSM key in a filter (none for a boolean)."""
+    return [] if isinstance(values, bool) else [values] if isinstance(values, str) else values
 
 
 def _tag_allows(explicit: Optional[tuple[Measure, ...]], measure: str) -> bool:

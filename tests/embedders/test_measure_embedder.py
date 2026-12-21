@@ -31,7 +31,7 @@ from srai.neighbourhoods import H3Neighbourhood
 
 if TYPE_CHECKING:  # pragma: no cover
     from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
-    from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
+    from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 
 GEOD = pyproj.Geod(ellps="WGS84")
 REGION_A = box(17.00, 51.10, 17.01, 51.11)
@@ -486,14 +486,35 @@ def test_measures_with_expected_output_features(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
 ) -> None:
     """Test that expected features get only their chosen measures."""
+    expected_features: OsmTagsFilter = {"amenity": ["parking"], "leisure": ["park"]}
     embedder = MeasureEmbedder(
-        ["amenity_parking", "leisure_park"],
+        expected_features,
         expected_output_measures={"amenity": "count", "leisure": ["area"]},
     )
     result = _embed(embedder, regions_gdf, features_gdf)
 
     assert list(result.columns) == ["amenity_parking_count", "leisure_park_area"]
     assert result["amenity_parking_count"].tolist() == [0, 2]
+
+
+def test_measures_of_expected_feature_names(
+    regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
+) -> None:
+    """Test that expected features given as names are matched exactly, not by their prefix."""
+    embedder = MeasureEmbedder(
+        ["amenity_parking", "leisure_park", "leisure_garden"],
+        expected_output_measures={"amenity": "count", "leisure_park": "area"},
+    )
+    result = _embed(embedder, regions_gdf, features_gdf)
+
+    # amenity_parking is a column and value of features_gdf, leisure_garden is not known
+    assert list(result.columns) == [
+        "amenity_parking_count",
+        "leisure_park_area",
+        "leisure_garden_count",
+        "leisure_garden_length",
+        "leisure_garden_area",
+    ]
 
 
 @pytest.mark.parametrize("count_subcategories", [True, False])  # type: ignore
@@ -675,14 +696,16 @@ def test_filter_measures_match_filters(
 
 def test_geofabrik_layers_measures() -> None:
     """Test measures of Geofabrik subcategories falling back to their group."""
-    embedder = MeasureEmbedder(expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
+    embedder = MeasureEmbedder(GEOFABRIK_LAYERS, expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
     assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
     assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
 
 
 def test_shortbread_layers_measures() -> None:
     """Test that runways and taxiways of streets keep lengths and areas."""
-    embedder = MeasureEmbedder(expected_output_measures=SHORTBREAD_LAYERS_MEASURES)
+    embedder = MeasureEmbedder(
+        SHORTBREAD_LAYERS, expected_output_measures=SHORTBREAD_LAYERS_MEASURES
+    )
     assert embedder._measures_of("streets_aeroway=runway", ()) == ("length", "area")
     assert embedder._measures_of("streets_highway=primary", ()) == ("length",)
 
