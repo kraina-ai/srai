@@ -11,7 +11,6 @@ import h3
 import numpy as np
 import pandas as pd
 import pytest
-import shapely
 from pyproj import Geod
 from shapely import GeometryCollection, LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
@@ -971,7 +970,10 @@ def test_cluster_distance(points: gpd.GeoDataFrame) -> None:
         train, test = spatial_split(
             points, [0.8, 0.2], 7, cluster_distance=distance, random_state=0, verbose=False
         )
-        assert haversine_distances(points, train, test).min() > distance
+        lonlat = points.to_crs(WGS84_CRS).get_coordinates().to_numpy()
+        first, second = np.array(np.meshgrid(train, test)).reshape(2, -1)
+        _, _, distances = Geod(ellps="WGS84").inv(*lonlat[first].T, *lonlat[second].T)
+        assert distances.min() > 0.99 * distance  # clusters use a sphere instead of an ellipsoid
         assert len(test) / len(points) == pytest.approx(0.2, abs=0.02)
 
 
@@ -983,19 +985,6 @@ def test_chained_clusters_warning(points: gpd.GeoDataFrame) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         train_test_spatial_split(points, 7, verbose=False)
-
-
-def haversine_distances(
-    points: gpd.GeoDataFrame, first: np.ndarray, second: np.ndarray
-) -> np.ndarray:
-    """Great-circle distances in meters between all pairs of points from two sets."""
-    lonlat = np.radians(shapely.get_coordinates(points.geometry.to_crs(WGS84_CRS).to_numpy()))
-    (lon1, lat1), (lon2, lat2) = lonlat[first].T[:, :, None], lonlat[second].T[:, None, :]
-    a = (
-        np.sin((lat2 - lat1) / 2) ** 2
-        + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
-    )
-    return 2 * 6_371_008.8 * np.arcsin(np.sqrt(a))
 
 
 @pytest.mark.parametrize(  # type: ignore

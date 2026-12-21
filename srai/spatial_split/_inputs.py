@@ -13,7 +13,8 @@ import shapely
 from shapely import Point, STRtree
 from shapely.geometry.base import BaseGeometry
 
-from srai.constants import WGS84_CRS
+from srai.constants import EARTH_RADIUS_METERS, WGS84_CRS
+from srai.geometry import get_haversine_distances
 
 PointsInput = Union[gpd.GeoDataFrame, gpd.GeoSeries, Iterable[Union[Point, Sequence[float]]]]
 TargetInput = Union[str, Sequence[Any], npt.NDArray[Any], pd.Series]
@@ -27,8 +28,6 @@ MAX_OVERLAP = 1e-6
 CLUSTER_DISTANCE_MULTIPLIER = 2
 CLUSTER_DISTANCE_QUANTILES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
 MAX_CLUSTER_SHARE_OF_SPLIT = 0.1
-# Mean radius of the Earth in meters, distances between the points are measured on a sphere
-EARTH_RADIUS = 6_371_008.8
 # Number of points used to estimate the distances to the nearest neighbour
 NEAREST_NEIGHBOUR_SAMPLE = 100_000
 # At most this many pairs of close points are kept in memory, also within a batch of the query
@@ -249,15 +248,15 @@ def _keep_clusters_together(
     which no cluster is larger than `max_cluster_size` and at least `min_groups` regions are left.
     Given values are never changed.
     """
-    lonlat = shapely.get_coordinates(points.to_crs(WGS84_CRS).to_numpy())
-    lonlat[:, 0] = (lonlat[:, 0] + 180) % 360 - 180  # longitudes from 0 to 360 are also used
-    lonlat, inverse = np.unique(lonlat, axis=0, return_inverse=True)
+    coordinates = shapely.get_coordinates(points.to_crs(WGS84_CRS).to_numpy())
+    # Longitudes from 0 to 360 are also used
+    coordinates[:, 0] = (coordinates[:, 0] + 180) % 360 - 180
+    coordinates, inverse = np.unique(coordinates, axis=0, return_inverse=True)
     inverse = inverse.reshape(-1)  # numpy 2 keeps the dimensions of the input
-    if len(lonlat) < 2:
+    if len(coordinates) < 2:
         return groups
 
-    tree = STRtree(shapely.points(lonlat))
-    coordinates = np.radians(lonlat)
+    tree = STRtree(shapely.points(coordinates))
     automatic_distances = list(
         np.unique(
             CLUSTER_DISTANCE_MULTIPLIER
@@ -402,18 +401,6 @@ def _get_neighbour_ranks(
     return source, target, rank
 
 
-def _get_haversine_distances(
-    first: npt.NDArray[np.float64], second: npt.NDArray[np.float64]
-) -> npt.NDArray[np.float64]:
-    """Great-circle distances in meters between rows of longitudes and latitudes in radians."""
-    (lon1, lat1), (lon2, lat2) = first.T, second.T
-    a = (
-        np.sin((lat2 - lat1) / 2) ** 2
-        + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
-    )
-    return 2 * EARTH_RADIUS * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
-
-
 def _get_search_boxes(
     coordinates: npt.NDArray[np.float64], distances: npt.NDArray[np.float64]
 ) -> tuple[npt.NDArray[Any], npt.NDArray[np.intp]]:
@@ -422,8 +409,8 @@ def _get_search_boxes(
 
     A box crossing the antimeridian is split into two, a box reaching a pole covers all longitudes.
     """
-    lon, lat = coordinates.T
-    angle = distances / EARTH_RADIUS
+    lon, lat = np.radians(coordinates).T
+    angle = distances / EARTH_RADIUS_METERS
     with np.errstate(divide="ignore", invalid="ignore"):
         lon_delta = np.arcsin(np.minimum(1, np.sin(angle) / np.cos(lat)))
     lon_delta[np.abs(lat) + angle >= np.pi / 2] = np.pi
@@ -468,7 +455,7 @@ def _get_close_pairs(
         left, right = np.unique(np.stack([left, right]), axis=1)
         keep = left < right
         left, right = left[keep], right[keep]
-        pair_distance = _get_haversine_distances(coordinates[left], coordinates[right])
+        pair_distance = get_haversine_distances(coordinates[left], coordinates[right])
         close = pair_distance <= distances[left]
         lefts.append(left[close])
         rights.append(right[close])
@@ -491,7 +478,7 @@ def _get_nearest_distances(
         tree.geometries.take(sample), exclusive=True, all_matches=False
     )
     upper = np.full(len(sample), np.inf)
-    upper[sample_positions] = _get_haversine_distances(
+    upper[sample_positions] = get_haversine_distances(
         coordinates[sample[sample_positions]], coordinates[nearest]
     )
 
@@ -500,7 +487,7 @@ def _get_nearest_distances(
     sources = box_points[box_positions]
     other = sample[sources] != candidates
     sources, candidates = sources[other], candidates[other]
-    candidate_distances = _get_haversine_distances(
+    candidate_distances = get_haversine_distances(
         coordinates[sample[sources]], coordinates[candidates]
     )
     np.minimum.at(upper, sources, candidate_distances)
