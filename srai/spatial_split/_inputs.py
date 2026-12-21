@@ -27,8 +27,8 @@ MAX_OVERLAP = 1e-6
 CLUSTER_DISTANCE_MULTIPLIER = 2
 CLUSTER_DISTANCE_QUANTILES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1)
 MAX_CLUSTER_SHARE_OF_SPLIT = 0.1
-# Automatic number of nearest neighbours joined with each point, tried from 0 up to this value
-MAX_CLUSTER_NEIGHBOURS = 3
+# Mean radius of the Earth in meters, distances between the points are measured on a sphere
+EARTH_RADIUS = 6_371_008.8
 # Number of points used to estimate the distances to the nearest neighbour
 NEAREST_NEIGHBOUR_SAMPLE = 100_000
 # At most this many pairs of close points are kept in memory, also within a batch of the query
@@ -243,28 +243,26 @@ def _keep_clusters_together(
 
     Points closer than the distance and each point with its nearest neighbours are in the same
     cluster (single linkage), so after the move points from different regions are always further
-    apart than the distance and each point is in the region of its nearest neighbours. Missing
-    values are selected automatically (if `automatic`) or not used: the largest distance, and then
-    the largest number of neighbours, for which no cluster is larger than `max_cluster_size` and at
-    least `min_groups` regions are left. Given values are never changed.
+    apart than the distance and each point is in the region of its nearest neighbours. Distances
+    are great-circle distances in meters. Missing values are selected automatically (if
+    `automatic`) or not used: the largest distance, and then the largest number of neighbours, for
+    which no cluster is larger than `max_cluster_size` and at least `min_groups` regions are left.
+    Given values are never changed.
     """
-    if points.crs.is_geographic:
-        points = points.to_crs(_get_metric_crs(points))
-    coordinates, inverse = np.unique(
-        shapely.get_coordinates(points.to_numpy()), axis=0, return_inverse=True
-    )
+    lonlat = shapely.get_coordinates(points.to_crs(WGS84_CRS).to_numpy())
+    lonlat[:, 0] = (lonlat[:, 0] + 180) % 360 - 180  # longitudes from 0 to 360 are also used
+    lonlat, inverse = np.unique(lonlat, axis=0, return_inverse=True)
     inverse = inverse.reshape(-1)  # numpy 2 keeps the dimensions of the input
-    if len(coordinates) < 2:
+    if len(lonlat) < 2:
         return groups
 
-    unique_points = shapely.points(coordinates)
-    tree = STRtree(unique_points)
-    sample = unique_points[:: max(1, len(unique_points) // NEAREST_NEIGHBOUR_SAMPLE)]
-    _, nearest = tree.query_nearest(sample, exclusive=True, return_distance=True, all_matches=False)
+    tree = STRtree(shapely.points(lonlat))
+    coordinates = np.radians(lonlat)
     automatic_distances = list(
-        np.unique(CLUSTER_DISTANCE_MULTIPLIER * np.quantile(nearest, CLUSTER_DISTANCE_QUANTILES))[
-            ::-1
-        ]
+        np.unique(
+            CLUSTER_DISTANCE_MULTIPLIER
+            * np.quantile(_get_nearest_distances(tree, coordinates), CLUSTER_DISTANCE_QUANTILES)
+        )[::-1]
     )
     if distance is not None:
         distances = [float(distance)]
@@ -272,22 +270,19 @@ def _keep_clusters_together(
         distances = automatic_distances + ([0.0] if neighbours is not None else [])
     else:
         distances = [0.0]
-    if neighbours is not None:
-        neighbours_options = [neighbours]
-    else:
-        neighbours_options = list(range(MAX_CLUSTER_NEIGHBOURS + 1)) if automatic else [0]
+    automatic_neighbours = neighbours is None and automatic
 
     # Neighbours are searched only up to the largest automatic distance
     query_distances = sorted(
-        {*distances, *(automatic_distances if any(neighbours_options) else [])} - {0.0},
+        {*distances, *(automatic_distances if neighbours or automatic_neighbours else [])} - {0.0},
         reverse=True,
     )
-    left = right = pair_distances = np.array([], dtype=np.intp)
+    left = right = np.array([], dtype=np.intp)
+    pair_distances = np.array([], dtype=np.float64)
     for query_distance in query_distances:
-        pairs = _get_close_pairs(tree, unique_points, query_distance)
+        pairs = _get_close_pairs(tree, coordinates, np.full(len(coordinates), query_distance))
         if pairs is not None:
-            left, right = pairs
-            pair_distances = np.hypot(*(coordinates[left] - coordinates[right]).T)
+            left, right, pair_distances = pairs
             break
     else:
         query_distance = 0.0
@@ -306,6 +301,13 @@ def _keep_clusters_together(
     neighbour_left, neighbour_right, neighbour_rank = _get_neighbour_ranks(
         left, right, pair_distances
     )
+    if neighbours is not None:
+        neighbours_options = [neighbours]
+    elif automatic_neighbours:
+        # Up to all neighbours closer than the largest automatic distance
+        neighbours_options = list(range(int(neighbour_rank.max(initial=-1)) + 2))
+    else:
+        neighbours_options = [0]
 
     def get_clusters(selected_distance: float, selected_neighbours: int) -> npt.NDArray[np.intp]:
         close = pair_distances <= selected_distance
@@ -316,17 +318,40 @@ def _keep_clusters_together(
             np.concatenate([right[close], neighbour_right[near]]),
         )[inverse]
 
+    def fits(selected_distance: float, selected_neighbours: int) -> bool:
+        clusters = get_clusters(selected_distance, selected_neighbours)
+        return bool(np.bincount(clusters).max() <= max_cluster_size)
+
     selected: Optional[tuple[float, int, npt.NDArray[Any]]] = None
     for selected_distance in distances:
-        # Clusters only grow with more neighbours, so the first one that doesn't fit ends the search
-        for selected_neighbours in neighbours_options:
-            clusters = get_clusters(selected_distance, selected_neighbours)
-            if np.bincount(clusters).max() > max_cluster_size:
+        if not fits(selected_distance, neighbours_options[0]):
+            continue
+        # Clusters only grow with more neighbours: find the largest number that fits
+        low, high = 0, len(neighbours_options) - 1
+        while low < high:
+            middle = (low + high + 1) // 2
+            if fits(selected_distance, neighbours_options[middle]):
+                low = middle
+            else:
+                high = middle - 1
+        # The smallest number of neighbours giving the same clusters, more of them change nothing
+        clusters_count = len(np.unique(get_clusters(selected_distance, neighbours_options[low])))
+        first, last = 0, low
+        while first < last:
+            middle = (first + last) // 2
+            clusters = get_clusters(selected_distance, neighbours_options[middle])
+            if len(np.unique(clusters)) == clusters_count:
+                last = middle
+            else:
+                first = middle + 1
+        # Fewer regions can be left with more neighbours, but also with fewer of them
+        for selected_neighbours in reversed(neighbours_options[: first + 1]):
+            new_groups = _get_majority_groups(
+                get_clusters(selected_distance, selected_neighbours), groups
+            )
+            if len(pd.unique(new_groups)) >= min_groups:
+                selected = (selected_distance, selected_neighbours, new_groups)
                 break
-            new_groups = _get_majority_groups(clusters, groups)
-            if len(pd.unique(new_groups)) < min_groups:
-                continue  # more neighbours can change the majorities and bring regions back
-            selected = (selected_distance, selected_neighbours, new_groups)
         if selected is not None:
             break
 
@@ -377,36 +402,109 @@ def _get_neighbour_ranks(
     return source, target, rank
 
 
-def _get_metric_crs(points: gpd.GeoSeries) -> Any:
-    try:
-        return points.estimate_utm_crs()
-    except RuntimeError:  # no UTM zone near the poles
-        min_x, min_y, max_x, max_y = points.total_bounds
-        return f"+proj=aeqd +lon_0={(min_x + max_x) / 2} +lat_0={(min_y + max_y) / 2} +units=m"
+def _get_haversine_distances(
+    first: npt.NDArray[np.float64], second: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """Great-circle distances in meters between rows of longitudes and latitudes in radians."""
+    (lon1, lat1), (lon2, lat2) = first.T, second.T
+    a = (
+        np.sin((lat2 - lat1) / 2) ** 2
+        + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
+
+
+def _get_search_boxes(
+    coordinates: npt.NDArray[np.float64], distances: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[Any], npt.NDArray[np.intp]]:
+    """
+    Get boxes in degrees containing all points closer than the distance, with their points.
+
+    A box crossing the antimeridian is split into two, a box reaching a pole covers all longitudes.
+    """
+    lon, lat = coordinates.T
+    angle = distances / EARTH_RADIUS
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lon_delta = np.arcsin(np.minimum(1, np.sin(angle) / np.cos(lat)))
+    lon_delta[np.abs(lat) + angle >= np.pi / 2] = np.pi
+    lat_min = np.degrees(np.maximum(lat - angle, -np.pi / 2))
+    lat_max = np.degrees(np.minimum(lat + angle, np.pi / 2))
+    lon_min, lon_max = np.degrees(lon - lon_delta), np.degrees(lon + lon_delta)
+
+    whole = lon_delta >= np.pi
+    lon_min[whole], lon_max[whole] = -180, 180
+    west, east = lon_min < -180, lon_max > 180
+    positions = np.arange(len(coordinates))
+    boxes = shapely.box(
+        np.concatenate([np.maximum(lon_min, -180), lon_min[west] + 360, np.full(east.sum(), -180)]),
+        np.concatenate([lat_min, lat_min[west], lat_min[east]]),
+        np.concatenate([np.minimum(lon_max, 180), np.full(west.sum(), 180), lon_max[east] - 360]),
+        np.concatenate([lat_max, lat_max[west], lat_max[east]]),
+    )
+    return boxes, np.concatenate([positions, positions[west], positions[east]])
 
 
 def _get_close_pairs(
-    tree: STRtree, points: npt.NDArray[Any], distance: float
-) -> Optional[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]]:
-    """Find pairs of points closer than the distance, None if there are too many of them."""
+    tree: STRtree, coordinates: npt.NDArray[np.float64], distances: npt.NDArray[np.float64]
+) -> Optional[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp], npt.NDArray[np.float64]]]:
+    """
+    Find pairs of points closer than the distance of the first one, with their distances.
+
+    Pairs are found in boxes around the points and filtered by the great-circle distance. Returns
+    None if there are too many of them.
+    """
     # A point can be close to all points, so a batch can't return more than MAX_CLOSE_PAIRS pairs
     # ponytail: tiny batches for millions of points, Python loop overhead grows with their number
-    if len(points) > MAX_CLOSE_PAIRS:  # even a single point could exceed the limit
+    if len(coordinates) > MAX_CLOSE_PAIRS:  # even a single point could exceed the limit
         return None
-    batch_size = MAX_CLOSE_PAIRS // len(points)
-    lefts, rights, total = [], [], 0
-    for start in range(0, len(points), batch_size):
-        left, right = tree.query(
-            points[start : start + batch_size], predicate="dwithin", distance=distance
-        )
-        left += start
+    batch_size = MAX_CLOSE_PAIRS // len(coordinates)
+    lefts, rights, pair_distances, total = [], [], [], 0
+    for start in range(0, len(coordinates), batch_size):
+        batch = slice(start, start + batch_size)
+        boxes, box_points = _get_search_boxes(coordinates[batch], distances[batch])
+        box_positions, right = tree.query(boxes, predicate="intersects")
+        left = box_points[box_positions] + start
+        # Halves of a box split by the antimeridian can both touch it
+        left, right = np.unique(np.stack([left, right]), axis=1)
         keep = left < right
-        lefts.append(left[keep])
-        rights.append(right[keep])
-        total += int(keep.sum())
+        left, right = left[keep], right[keep]
+        pair_distance = _get_haversine_distances(coordinates[left], coordinates[right])
+        close = pair_distance <= distances[left]
+        lefts.append(left[close])
+        rights.append(right[close])
+        pair_distances.append(pair_distance[close])
+        total += int(close.sum())
         if total > MAX_CLOSE_PAIRS:
             return None
-    return np.concatenate(lefts), np.concatenate(rights)
+    return np.concatenate(lefts), np.concatenate(rights), np.concatenate(pair_distances)
+
+
+def _get_nearest_distances(
+    tree: STRtree, coordinates: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """Get great-circle distances to the nearest neighbour for a sample of the points."""
+    sample = np.arange(0, len(coordinates), max(1, len(coordinates) // NEAREST_NEIGHBOUR_SAMPLE))
+    # The nearest point in degrees is not always the nearest one on the sphere, but it is close
+    # enough to limit the search for the nearest one
+    # Geometries of the tree itself, so that exclusive skips the same point
+    sample_positions, nearest = tree.query_nearest(
+        tree.geometries.take(sample), exclusive=True, all_matches=False
+    )
+    upper = np.full(len(sample), np.inf)
+    upper[sample_positions] = _get_haversine_distances(
+        coordinates[sample[sample_positions]], coordinates[nearest]
+    )
+
+    boxes, box_points = _get_search_boxes(coordinates[sample], upper)
+    box_positions, candidates = tree.query(boxes, predicate="intersects")
+    sources = box_points[box_positions]
+    other = sample[sources] != candidates
+    sources, candidates = sources[other], candidates[other]
+    candidate_distances = _get_haversine_distances(
+        coordinates[sample[sources]], coordinates[candidates]
+    )
+    np.minimum.at(upper, sources, candidate_distances)
+    return upper
 
 
 def _get_majority_groups(

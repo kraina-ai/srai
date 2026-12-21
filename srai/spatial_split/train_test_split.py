@@ -73,13 +73,13 @@ def train_test_spatial_split(
             neighbours, form a cluster, and the whole cluster is moved to the region with most of
             its points. The neighbours join points that are further apart, but still belong
             together, like a building in the courtyard of a housing estate. The distance and the
-            number of neighbours (up to 3) are selected automatically: the largest distance, and
-            then the largest number of neighbours, for which no cluster is larger than the largest
-            region or 10% of the smallest split. If nothing fits, the regions are used as they
-            are. Moved points leave their region, so to keep the regions intact, set it to False
-            and leave `cluster_distance` and `cluster_neighbours` empty. Defaults to True.
+            number of neighbours are selected automatically: the largest distance, and then the
+            largest number of neighbours, for which no cluster is larger than the largest region or
+            10% of the smallest split. If nothing fits, the regions are used as they are. Moved
+            points leave their region, so to keep the regions intact, set it to False and leave
+            `cluster_distance` and `cluster_neighbours` empty. Defaults to True.
         cluster_distance (Optional[float], optional): Distance used to form the clusters instead of
-            the automatic one, in meters (or in the units of the projected CRS of the points).
+            the automatic one, in meters along the surface of the Earth (in any CRS of the points).
             Points from different splits are always further apart. 0 turns off joining by
             distance, so only the nearest neighbours are joined. Keeps clusters together even if
             `keep_clusters` is False. Defaults to None.

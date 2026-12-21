@@ -11,6 +11,8 @@ import h3
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
+from pyproj import Geod
 from shapely import GeometryCollection, LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from sklearn.linear_model import LinearRegression
@@ -969,8 +971,7 @@ def test_cluster_distance(points: gpd.GeoDataFrame) -> None:
         train, test = spatial_split(
             points, [0.8, 0.2], 7, cluster_distance=distance, random_state=0, verbose=False
         )
-        metric = points.geometry.to_crs(points.estimate_utm_crs())
-        assert metric.iloc[test].union_all().distance(metric.iloc[train].union_all()) > distance
+        assert haversine_distances(points, train, test).min() > distance
         assert len(test) / len(points) == pytest.approx(0.2, abs=0.02)
 
 
@@ -984,8 +985,53 @@ def test_chained_clusters_warning(points: gpd.GeoDataFrame) -> None:
         train_test_spatial_split(points, 7, verbose=False)
 
 
+def haversine_distances(
+    points: gpd.GeoDataFrame, first: np.ndarray, second: np.ndarray
+) -> np.ndarray:
+    """Great-circle distances in meters between all pairs of points from two sets."""
+    lonlat = np.radians(shapely.get_coordinates(points.geometry.to_crs(WGS84_CRS).to_numpy()))
+    (lon1, lat1), (lon2, lat2) = lonlat[first].T[:, :, None], lonlat[second].T[:, None, :]
+    a = (
+        np.sin((lat2 - lat1) / 2) ** 2
+        + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 2 * 6_371_008.8 * np.arcsin(np.sqrt(a))
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "lonlat",
+    [(-70.65, -33.45), (151.2, -33.87), (179.9999, 0), (0, 89.9999), (0, -89.9999)],
+)
+def test_cluster_distance_anywhere(lonlat: tuple[float, float]) -> None:
+    """Test if the distance is in meters in cities around the world, at the antimeridian, poles."""
+    geod = Geod(ellps="WGS84")
+    cities = [(17.03, 51.11), (139.69, 35.69), (-74.0, 40.71), lonlat]
+    # In each city: a point, one 20 m to the east and one 40 m further to the east
+    xy = []
+    for lon, lat in cities:
+        lon2, lat2, _ = geod.fwd(lon, lat, 90, 20)
+        lon3, lat3, _ = geod.fwd(lon2, lat2, 90, 40)
+        xy += [(lon, lat), (lon2, lat2), (lon3, lat3)]
+    points = gpd.GeoSeries(gpd.points_from_xy(*zip(*xy)), crs=WGS84_CRS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # each region has one point, so every cluster is too large
+        groups = get_groups(
+            points,
+            points.buffer(1e-9),  # a region for each point
+            None,
+            keep_clusters=False,
+            cluster_distance=30,
+            cluster_neighbours=0,
+            ratios=[0.5, 0.5],
+            verbose=False,
+        )
+    for city in range(len(cities)):
+        first, second, third = groups[3 * city : 3 * city + 3]
+        assert first == second != third
+
+
 def test_clusters_near_pole() -> None:
-    """Test if clusters are found for points without a UTM zone."""
+    """Test if clusters are found for points close to the pole."""
     points = gpd.GeoSeries([Point(x, 85) for x in (-1, -0.9, 1, 1.1)], crs=WGS84_CRS)
     regions = gpd.GeoSeries([box(-2, 84, 0, 86), box(0, 84, 2, 86)], crs=WGS84_CRS)
     train, test = spatial_split(points, [0.5, 0.5], regions, random_state=0, verbose=False)
