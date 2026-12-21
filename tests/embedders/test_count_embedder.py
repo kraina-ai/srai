@@ -226,6 +226,39 @@ def test_correct_embedding(
 
 
 @pytest.mark.parametrize(  # type: ignore
+    "expected_output_features", [None, ["amenity"], ["amenity", "missing"]]
+)
+def test_boolean_columns_with_subcategories(
+    expected_output_features: Union[list[str], None],
+    gdf_regions: gpd.GeoDataFrame,
+    gdf_features_boolean: gpd.GeoDataFrame,
+    gdf_joint_boolean: gpd.GeoDataFrame,
+) -> None:
+    """Test that whole columns are counted with a warning if all of them are boolean."""
+    embedder = CountEmbedder(expected_output_features, count_subcategories=True)
+    with pytest.warns(UserWarning, match="All feature columns are boolean"):
+        embedding_df = embedder.transform(gdf_regions, gdf_features_boolean, gdf_joint_boolean)
+
+    expected_df = CountEmbedder(expected_output_features, count_subcategories=False).transform(
+        gdf_regions, gdf_features_boolean, gdf_joint_boolean
+    )
+    assert_frame_equal(embedding_df, expected_df)
+    assert embedder.count_subcategories
+
+
+def test_boolean_columns_with_expected_tags(
+    gdf_regions: gpd.GeoDataFrame,
+    gdf_features_boolean: gpd.GeoDataFrame,
+    gdf_joint_boolean: gpd.GeoDataFrame,
+) -> None:
+    """Test that expected tags, which boolean columns cannot have, raise instead of giving zeros."""
+    expected_tags: OsmTagsFilter = {"amenity": "pub"}
+    embedder = CountEmbedder(expected_tags, count_subcategories=True)
+    with pytest.raises(ValueError, match="none of the expected_output_features"):
+        embedder.transform(gdf_regions, gdf_features_boolean, gdf_joint_boolean)
+
+
+@pytest.mark.parametrize(  # type: ignore
     "regions_fixture,features_fixture,joint_fixture,expected_features_fixture,expectation",
     [
         (
@@ -240,7 +273,7 @@ def test_correct_embedding(
             "gdf_features_boolean",
             "gdf_joint_boolean",
             None,
-            pytest.raises(ValueError),
+            pytest.warns(UserWarning, match="All feature columns are boolean"),
         ),
         (
             "gdf_regions",

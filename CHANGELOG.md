@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** feature names of the `CountEmbedder` and its descendants have levels separated by `|`, with `=` before a tag value: `amenity=pub` instead of `amenity_pub`, `group|amenity=pub` instead of `group_amenity=pub` for grouped filters, and the neighbour distance `amenity=pub|1` instead of `amenity=pub_1` in the concatenated `ContextualCountEmbedder`. Saved `Hex2VecEmbedder`, `GeoVexEmbedder` and `S2VecEmbedder` models from older versions keep their old feature names when loaded
+- `CountEmbedder` and its descendants with `count_subcategories=True` count whole columns with a warning, instead of raising an error, if all feature columns are boolean (e.g. OvertureMaestro wide data)
 - `H3Regionalizer`, `S2Regionalizer` and `A5Regionalizer` merge input polygons before regionalization, which speeds up inputs made of many small polygons (e.g. 22 000 H3 cells: H3 0.23 s -> 0.14 s, S2 14 s -> 4 s)
 - `S2Regionalizer` output no longer carries the columns of the input GeoDataFrame
 - Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`

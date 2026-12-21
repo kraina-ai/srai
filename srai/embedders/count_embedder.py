@@ -4,6 +4,7 @@ Count Embedder.
 This module contains count embedder implementation.
 """
 
+import warnings
 from typing import Optional, Union, cast
 
 import geopandas as gpd
@@ -68,7 +69,8 @@ class CountEmbedder(Embedder):
                 Defaults to None.
             count_subcategories (bool, optional): Whether to count all subcategories individually
                 or count features only on the highest level based on features column name.
-                Defaults to True.
+                If all feature columns are boolean (e.g. OvertureMaestro wide data), there are no
+                subcategories, so whole columns are counted with a warning. Defaults to True.
         """
         self.count_subcategories = count_subcategories
         self._legacy_feature_names = False
@@ -106,7 +108,8 @@ class CountEmbedder(Embedder):
             ValueError: If any of the gdfs index names is None.
             ValueError: If joint_gdf.index is not of type pd.MultiIndex or doesn't have 2 levels.
             ValueError: If index levels in gdfs don't overlap correctly.
-            ValueError: If features_gdf contains boolean columns and count_subcategories is True.
+            ValueError: If features_gdf has only boolean columns, count_subcategories is True and
+                none of the expected output features is a column.
         """
         self._validate_indexes(regions_gdf, features_gdf, joint_gdf)
         if features_gdf.empty:
@@ -161,7 +164,8 @@ class CountEmbedder(Embedder):
             depending on `count_subcategories`).
 
         Raises:
-            ValueError: If features_gdf contains boolean columns and count_subcategories is True.
+            ValueError: If features_gdf has only boolean columns, count_subcategories is True and
+                none of the expected output features is a column.
         """
         features_df = pl.from_pandas(
             features_gdf.drop(columns=GEOMETRY_COLUMN), include_index=True
@@ -176,10 +180,23 @@ class CountEmbedder(Embedder):
             if col != FEATURES_INDEX
         )
 
-        if self.count_subcategories:
-            if are_all_columns_bool:
-                raise ValueError("Cannot count subcategories with boolean columns.")
+        count_subcategories = self.count_subcategories
+        if count_subcategories and are_all_columns_bool:
+            expected_features = self.expected_output_features
+            if expected_features is not None and not expected_features.isin(feature_columns).any():
+                raise ValueError(
+                    "Cannot count subcategories with boolean columns, and none of the "
+                    "expected_output_features is a column of features_gdf."
+                )
+            warnings.warn(
+                "All feature columns are boolean, so there are no subcategories to count. "
+                "Counting whole columns, like with count_subcategories=False.",
+                UserWarning,
+                stacklevel=3,
+            )
+            count_subcategories = False
 
+        if count_subcategories:
             feature_encodings = (
                 _collect_streaming(features_df)
                 .to_dummies(columns=feature_columns, separator=_DUMMIES_SEPARATOR)

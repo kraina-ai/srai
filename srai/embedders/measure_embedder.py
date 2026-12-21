@@ -89,7 +89,8 @@ class MeasureEmbedder(CountEmbedder):
                 Defaults to None.
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
-                Defaults to True.
+                If all feature columns are boolean (e.g. OvertureMaestro wide data), there are no
+                subcategories, so whole columns are measured with a warning. Defaults to True.
             normalize (bool, optional): Whether to divide counts by the region area in square
                 kilometres, lengths by the length of the region boundary and areas by the region
                 area. Regions with zero area or boundary length get 0. Defaults to False.
@@ -185,7 +186,8 @@ class MeasureEmbedder(CountEmbedder):
             ValueError: If any of the gdfs index names is None.
             ValueError: If joint_gdf.index is not of type pd.MultiIndex or doesn't have 2 levels.
             ValueError: If index levels in gdfs don't overlap correctly.
-            ValueError: If features_gdf contains boolean columns and count_subcategories is True.
+            ValueError: If features_gdf has only boolean columns, count_subcategories is True and
+                none of the expected output features is a column.
         """
         self._validate_indexes(regions_gdf, features_gdf, joint_gdf)
         if features_gdf.empty:

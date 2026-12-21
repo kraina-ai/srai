@@ -660,18 +660,23 @@ def test_measures_of_column_levels(regions_gdf: gpd.GeoDataFrame) -> None:
         index=pd.Index(["restaurant", "cafe"], name=FEATURES_INDEX),
         crs=WGS84_CRS,
     )
-    embedder = MeasureEmbedder(
-        count_subcategories=False,
-        expected_output_measures={"places|place": "count", "base": "area"},
-    )
+    measures: GroupedOsmTagsMeasures = {"places|place": "count", "base": "area"}
 
-    result = _embed(embedder, regions_gdf, features)
+    result = _embed(
+        MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
+        regions_gdf,
+        features,
+    )
 
     assert list(result.columns) == [
         "places|place|food_and_drink|restaurant|count",
         "places|place|food_and_drink|cafe|count",
         "base|land_use|park|area",
     ]
+    # boolean columns have no subcategories
+    with pytest.warns(UserWarning, match="All feature columns are boolean"):
+        fallback = _embed(MeasureEmbedder(expected_output_measures=measures), regions_gdf, features)
+    assert_frame_equal(fallback, result)
 
 
 def test_top_level_default_measures(
