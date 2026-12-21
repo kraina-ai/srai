@@ -63,7 +63,7 @@ def generate_test_case(
     neighbourhood = H3Neighbourhood(regions_gdf)
 
     embedder = GeoVexEmbedder(
-        target_features=[f"{st}_{t}" for st in tags for t in tags[st]],  # type: ignore
+        target_features=[f"{st}={t}" for st in tags for t in tags[st]],  # type: ignore
         batch_size=10,
         neighbourhood_radius=model_radius,
         embedding_size=EMBEDDING_SIZE,
@@ -141,7 +141,7 @@ def generate_test_case_batches(
     neighbourhood = H3Neighbourhood(regions_gdf)
 
     embedder = GeoVexEmbedder(
-        target_features=[f"{st}_{t}" for st in tags for t in tags[st]],  # type: ignore
+        target_features=[f"{st}={t}" for st in tags for t in tags[st]],  # type: ignore
         batch_size=10,
         neighbourhood_radius=model_radius,
         embedding_size=EMBEDDING_SIZE,

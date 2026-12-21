@@ -21,7 +21,7 @@ from tests.embedders.s2vec.constants import PREDEFINED_TEST_CASES
 def test_embedder_not_fitted() -> None:
     """Test that S2VecEmbedder raises ModelNotFitException if not fitted."""
     embedder = S2VecEmbedder(
-        target_features=[f"{t}_{st}" for t in HEX2VEC_FILTER for st in HEX2VEC_FILTER[t]]  # type: ignore
+        target_features=[f"{t}={st}" for t in HEX2VEC_FILTER for st in HEX2VEC_FILTER[t]]  # type: ignore
     )
     with pytest.raises(ModelNotFitException):
         embedder.transform(gpd.GeoDataFrame(geometry=[]), gpd.GeoDataFrame())
@@ -44,7 +44,7 @@ def test_embedder() -> None:
         torch.use_deterministic_algorithms(True)
 
         target_features = [
-            f"{st}_{t}"
+            f"{st}={t}"
             for st in test_case["tags"]  # type: ignore
             for t in test_case["tags"][st]  # type: ignore
         ]

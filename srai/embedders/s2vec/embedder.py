@@ -18,6 +18,7 @@ import pandas as pd
 from srai._optional import import_optional_dependencies
 from srai.constants import REGIONS_INDEX
 from srai.embedders import CountEmbedder, ModelT
+from srai.embedders.count_embedder import FEATURE_NAMES_FORMAT
 from srai.embedders.s2vec.dataset import S2VecDataset
 from srai.embedders.s2vec.model import S2VecModel
 from srai.embedders.s2vec.s2_utils import get_patches_from_img_gdf
@@ -340,6 +341,7 @@ class S2VecEmbedder(CountEmbedder):
         config = {
             "model_config": model_config,
             "embedder_config": embedder_config,
+            "feature_names_format": FEATURE_NAMES_FORMAT,
             "normalisation_config": normalisation_config,
         }
 
@@ -371,6 +373,8 @@ class S2VecEmbedder(CountEmbedder):
             config["embedder_config"]["target_features"]
         )
         embedder = cls(**config["embedder_config"])
+        # models saved before the feature names format name subcategories `column_value`
+        embedder._legacy_feature_names = config.get("feature_names_format") != FEATURE_NAMES_FORMAT
         model_path = path / "model.pt"
         model = model_module.load(model_path, **config["model_config"])
         embedder._model = model

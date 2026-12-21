@@ -53,9 +53,9 @@ def expected_subcategories_embedding_df() -> pd.DataFrame:
     expected_df = pd.DataFrame(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre": [0, 0, 1],
-            "leisure_playground": [0, 1, 0],
-            "amenity_pub": [1, 0, 1],
+            "leisure=adult_gaming_centre": [0, 0, 1],
+            "leisure=playground": [0, 1, 0],
+            "amenity=pub": [1, 0, 1],
         },
     )
     expected_df.set_index(REGIONS_INDEX, inplace=True)
@@ -66,7 +66,7 @@ def expected_subcategories_embedding_df() -> pd.DataFrame:
 @pytest.fixture  # type: ignore
 def expected_feature_names() -> list[str]:
     """Get expected feature names for CountEmbedder."""
-    expected_feature_names = ["amenity_parking", "leisure_park", "amenity_pub"]
+    expected_feature_names = ["amenity=parking", "leisure=park", "amenity=pub"]
     return expected_feature_names
 
 
@@ -86,9 +86,9 @@ def specified_features_expected_embedding_df() -> pd.DataFrame:
     expected_df = pd.DataFrame(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking": [0, 0, 0],
-            "leisure_park": [0, 0, 0],
-            "amenity_pub": [0, 0, 0],
+            "amenity=parking": [0, 0, 0],
+            "leisure=park": [0, 0, 0],
+            "amenity=pub": [0, 0, 0],
         },
     )
     expected_df.set_index(REGIONS_INDEX, inplace=True)
@@ -102,9 +102,9 @@ def specified_subcategories_features_expected_embedding_df() -> pd.DataFrame:
     expected_df = pd.DataFrame(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking": [0, 0, 0],
-            "leisure_park": [0, 0, 0],
-            "amenity_pub": [1, 0, 1],
+            "amenity=parking": [0, 0, 0],
+            "leisure=park": [0, 0, 0],
+            "amenity=pub": [1, 0, 1],
         },
     )
     expected_df.set_index(REGIONS_INDEX, inplace=True)
@@ -371,13 +371,13 @@ def test_incorrect_indexes(
         (
             {"amenity": "pub"},
             True,
-            ["amenity_pub"],
+            ["amenity=pub"],
             does_not_raise(),
         ),
         (
             {"amenity": ["pub", "parking"]},
             True,
-            ["amenity_pub", "amenity_parking"],
+            ["amenity=pub", "amenity=parking"],
             does_not_raise(),
         ),
         (
@@ -395,7 +395,7 @@ def test_incorrect_indexes(
         (
             {"amenity": ["pub", "parking"], "leisure": ["park"]},
             True,
-            ["amenity_pub", "amenity_parking", "leisure_park"],
+            ["amenity=pub", "amenity=parking", "leisure=park"],
             does_not_raise(),
         ),
         (
@@ -419,13 +419,13 @@ def test_incorrect_indexes(
         (
             {"group": {"amenity": "pub"}},
             True,
-            ["group_amenity=pub"],
+            ["group|amenity=pub"],
             does_not_raise(),
         ),
         (
             {"group": {"amenity": ["pub", "parking"]}},
             True,
-            ["group_amenity=pub", "group_amenity=parking"],
+            ["group|amenity=pub", "group|amenity=parking"],
             does_not_raise(),
         ),
         (
@@ -443,7 +443,7 @@ def test_incorrect_indexes(
         (
             {"group": {"amenity": ["pub", "parking"], "leisure": ["park"]}},
             True,
-            ["group_amenity=pub", "group_amenity=parking", "group_leisure=park"],
+            ["group|amenity=pub", "group|amenity=parking", "group|leisure=park"],
             does_not_raise(),
         ),
         (

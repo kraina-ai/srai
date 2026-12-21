@@ -119,13 +119,13 @@ def _geodesic_area(geometry: Any) -> float:
 def _expected_measures() -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "amenity_bench_count": [3, 1],
-            "amenity_parking_count": [0, 1],
-            "amenity_parking_area": [0.0, _geodesic_area(PARKING)],
-            "highway_primary_length": [
+            "amenity=bench|count": [3, 1],
+            "amenity=parking|count": [0, 1],
+            "amenity=parking|area": [0.0, _geodesic_area(PARKING)],
+            "highway=primary|length": [
                 GEOD.geometry_length(ROAD.intersection(region)) for region in (REGION_A, REGION_B)
             ],
-            "landuse_forest_area": [
+            "landuse=forest|area": [
                 _geodesic_area(FOREST.intersection(region)) for region in (REGION_A, REGION_B)
             ],
         },
@@ -142,7 +142,7 @@ def test_measures_per_geometry_type(
     assert_frame_equal(
         result.sort_index(axis=1), _expected_measures().sort_index(axis=1), rtol=1e-6
     )
-    assert all(result[col].dtype == np.int64 for col in result.columns if col.endswith("_count"))
+    assert all(result[col].dtype == np.int64 for col in result.columns if col.endswith("|count"))
 
 
 def test_measures_without_subcategories(
@@ -153,16 +153,16 @@ def test_measures_without_subcategories(
     expected = _expected_measures()
 
     assert list(result.columns) == [
-        "amenity_count",
-        "amenity_area",
-        "highway_length",
-        "landuse_area",
+        "amenity|count",
+        "amenity|area",
+        "highway|length",
+        "landuse|area",
     ]
     np.testing.assert_allclose(
-        result["amenity_count"],
-        expected["amenity_bench_count"] + expected["amenity_parking_count"],
+        result["amenity|count"],
+        expected["amenity=bench|count"] + expected["amenity=parking|count"],
     )
-    np.testing.assert_allclose(result["landuse_area"], expected["landuse_forest_area"], rtol=1e-6)
+    np.testing.assert_allclose(result["landuse|area"], expected["landuse=forest|area"], rtol=1e-6)
 
 
 def test_split_features_give_same_measures(
@@ -206,18 +206,18 @@ def test_normalize(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
     )
 
     np.testing.assert_allclose(
-        result.loc[["a", "b"], "amenity_bench_count"],
-        expected["amenity_bench_count"] / (np.abs(region_areas) / 1e6),
+        result.loc[["a", "b"], "amenity=bench|count"],
+        expected["amenity=bench|count"] / (np.abs(region_areas) / 1e6),
         rtol=1e-6,
     )
     np.testing.assert_allclose(
-        result.loc[["a", "b"], "highway_primary_length"],
-        expected["highway_primary_length"] / np.array(region_perimeters),
+        result.loc[["a", "b"], "highway=primary|length"],
+        expected["highway=primary|length"] / np.array(region_perimeters),
         rtol=1e-6,
     )
     np.testing.assert_allclose(
-        result.loc[["a", "b"], "landuse_forest_area"],
-        expected["landuse_forest_area"] / np.abs(region_areas),
+        result.loc[["a", "b"], "landuse=forest|area"],
+        expected["landuse=forest|area"] / np.abs(region_areas),
         rtol=1e-6,
     )
     assert (result.loc["flat"] == 0).all()  # a region without area gives 0, not NaN
@@ -225,7 +225,7 @@ def test_normalize(regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
 
 @pytest.mark.parametrize(  # type: ignore
     "expected_output_features",
-    [["amenity_parking", "leisure_park"], {"amenity": ["parking"], "leisure": "park"}],
+    [["amenity=parking", "leisure=park"], {"amenity": ["parking"], "leisure": "park"}],
 )
 def test_expected_output_features(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame, expected_output_features: Any
@@ -234,15 +234,15 @@ def test_expected_output_features(
     result = _embed(MeasureEmbedder(expected_output_features), regions_gdf, features_gdf)
 
     assert list(result.columns) == [
-        "amenity_parking_count",
-        "amenity_parking_length",
-        "amenity_parking_area",
-        "leisure_park_count",
-        "leisure_park_length",
-        "leisure_park_area",
+        "amenity=parking|count",
+        "amenity=parking|length",
+        "amenity=parking|area",
+        "leisure=park|count",
+        "leisure=park|length",
+        "leisure=park|area",
     ]
-    assert (result.drop(columns=["amenity_parking_count", "amenity_parking_area"]) == 0).all().all()
-    assert result["amenity_parking_count"].tolist() == [0, 1]
+    assert (result.drop(columns=["amenity=parking|count", "amenity=parking|area"]) == 0).all().all()
+    assert result["amenity=parking|count"].tolist() == [0, 1]
 
 
 def test_empty_features(regions_gdf: gpd.GeoDataFrame) -> None:
@@ -255,11 +255,11 @@ def test_empty_features(regions_gdf: gpd.GeoDataFrame) -> None:
 
     with pytest.raises(ValueError):
         MeasureEmbedder().transform(regions_gdf, empty, joint)
-    result = MeasureEmbedder(["amenity_pub"]).transform(regions_gdf, empty, joint)
-    assert list(result.columns) == ["amenity_pub_count", "amenity_pub_length", "amenity_pub_area"]
+    result = MeasureEmbedder(["amenity=pub"]).transform(regions_gdf, empty, joint)
+    assert list(result.columns) == ["amenity=pub|count", "amenity=pub|length", "amenity=pub|area"]
     assert (result == 0).all().all()
     assert result.dtypes.tolist() == [np.int64, np.float64, np.float64]
-    normalized = MeasureEmbedder(["amenity_pub"], normalize=True).transform(
+    normalized = MeasureEmbedder(["amenity=pub"], normalize=True).transform(
         regions_gdf, empty, joint
     )
     assert normalized.dtypes.tolist() == [np.float64, np.float64, np.float64]
@@ -341,11 +341,11 @@ def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -
 
     expected = pd.DataFrame(
         {
-            "x_mixed_count": [1, 0],
-            "x_mixed_length": [
+            "x=mixed|count": [1, 0],
+            "x=mixed|length": [
                 GEOD.geometry_length(ROAD.intersection(region)) for region in (REGION_A, REGION_B)
             ],
-            "x_mixed_area": [0.0, _geodesic_area(PARKING)],
+            "x=mixed|area": [0.0, _geodesic_area(PARKING)],
         },
         index=pd.Index(["a", "b"], name=REGIONS_INDEX),
     )
@@ -364,7 +364,7 @@ def test_nested_geometry_collection(regions_gdf: gpd.GeoDataFrame) -> None:
 
     result = _embed(MeasureEmbedder(), regions_gdf, features)
 
-    assert result["x_nested_count"].tolist() == [1, 0]
+    assert result["x=nested|count"].tolist() == [1, 0]
 
 
 def test_feature_column_named_like_internal_columns(
@@ -405,8 +405,8 @@ def test_polygon_touching_region(regions_gdf: gpd.GeoDataFrame) -> None:
 
     result = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, features)
 
-    assert list(result.columns) == ["x_area"]
-    assert result.loc["b", "x_area"] == pytest.approx(
+    assert list(result.columns) == ["x|area"]
+    assert result.loc["b", "x|area"] == pytest.approx(
         _geodesic_area(box(17.01, 51.101, 17.015, 51.103)), rel=1e-6
     )
 
@@ -423,7 +423,7 @@ def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:
 
     result = _embed(MeasureEmbedder(), regions_gdf, features)
 
-    assert result.loc["a", "landuse_grass_area"] == pytest.approx(
+    assert result.loc["a", "landuse=grass|area"] == pytest.approx(
         _geodesic_area(shapely.make_valid(bowtie)), rel=1e-6
     )
     assert not features.geometry.iloc[0].is_valid  # input is not modified
@@ -432,9 +432,9 @@ def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:
 @pytest.mark.parametrize(  # type: ignore
     "measures,expected_columns",
     [
-        ("area", ["x_area"]),
-        (["length", "area"], ["x_length", "x_area"]),
-        (["area", "count"], ["x_count", "x_area"]),
+        ("area", ["x|area"]),
+        (["length", "area"], ["x|length", "x|area"]),
+        (["area", "count"], ["x|count", "x|area"]),
     ],
 )
 def test_measures_select_geometry_types(
@@ -448,9 +448,9 @@ def test_measures_select_geometry_types(
     result = _embed(embedder, regions_gdf, mixed_features_gdf)
     default = _embed(MeasureEmbedder(count_subcategories=False), regions_gdf, mixed_features_gdf)
 
-    assert list(default.columns) == ["x_count", "x_length", "x_area"]
+    assert list(default.columns) == ["x|count", "x|length", "x|area"]
     assert list(result.columns) == expected_columns
-    for col in set(expected_columns) - {"x_count"}:
+    for col in set(expected_columns) - {"x|count"}:
         assert_series_equal(result[col], default[col])
 
 
@@ -463,7 +463,7 @@ def test_count_measure_counts_features_once(
 
     # a: the polygon (two parts), the point, the line and the multipoint (two points); b: the
     # polygon and the line
-    assert result["x_count"].tolist() == [4, 2]
+    assert result["x|count"].tolist() == [4, 2]
 
 
 def test_subcategory_measures_override_column(
@@ -471,16 +471,16 @@ def test_subcategory_measures_override_column(
 ) -> None:
     """Test that measures of a subcategory take precedence over measures of its column."""
     embedder = MeasureEmbedder(
-        expected_output_measures={"amenity": "count", "amenity_parking": "area"}
+        expected_output_measures={"amenity": "count", "amenity=parking": "area"}
     )
     result = _embed(embedder, regions_gdf, features_gdf)
 
     assert [col for col in result.columns if col.startswith("amenity")] == [
-        "amenity_bench_count",
-        "amenity_parking_area",
+        "amenity=bench|count",
+        "amenity=parking|area",
     ]
-    assert result["amenity_bench_count"].tolist() == [2, 1]  # the multipoint counts once
-    assert "highway_primary_length" in result.columns  # features without a key keep defaults
+    assert result["amenity=bench|count"].tolist() == [2, 1]  # the multipoint counts once
+    assert "highway=primary|length" in result.columns  # features without a key keep defaults
 
 
 def test_measures_with_expected_output_features(
@@ -494,27 +494,28 @@ def test_measures_with_expected_output_features(
     )
     result = _embed(embedder, regions_gdf, features_gdf)
 
-    assert list(result.columns) == ["amenity_parking_count", "leisure_park_area"]
-    assert result["amenity_parking_count"].tolist() == [0, 2]
+    assert list(result.columns) == ["amenity=parking|count", "leisure=park|area"]
+    assert result["amenity=parking|count"].tolist() == [0, 2]
 
 
 def test_measures_of_expected_feature_names(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
 ) -> None:
-    """Test that expected features given as names are matched exactly, not by their prefix."""
+    """Test that expected features given as names get the measures of their levels."""
     embedder = MeasureEmbedder(
-        ["amenity_parking", "leisure_park", "leisure_garden"],
-        expected_output_measures={"amenity": "count", "leisure_park": "area"},
+        ["amenity=parking", "leisure=park", "leisure=garden", "highway=service"],
+        expected_output_measures={"amenity": "count", "leisure=park": "area", "highway": "length"},
     )
     result = _embed(embedder, regions_gdf, features_gdf)
 
-    # amenity_parking is a column and value of features_gdf, leisure_garden is not known
+    # highway=service is not in features_gdf but its key has measures, leisure=garden has none
     assert list(result.columns) == [
-        "amenity_parking_count",
-        "leisure_park_area",
-        "leisure_garden_count",
-        "leisure_garden_length",
-        "leisure_garden_area",
+        "amenity=parking|count",
+        "leisure=park|area",
+        "leisure=garden|count",
+        "leisure=garden|length",
+        "leisure=garden|area",
+        "highway=service|length",
     ]
 
 
@@ -542,19 +543,19 @@ def test_nested_measures(
     if count_subcategories:
         expected = pd.DataFrame(
             {
-                "x_amenity=bench_count": [2, 1],
-                "x_amenity=parking_area": measured["amenity_parking_area"],
-                "x_highway=primary_length": measured["highway_primary_length"],
-                "x_landuse=forest_area": measured["landuse_forest_area"],
+                "x|amenity=bench|count": [2, 1],
+                "x|amenity=parking|area": measured["amenity=parking|area"],
+                "x|highway=primary|length": measured["highway=primary|length"],
+                "x|landuse=forest|area": measured["landuse=forest|area"],
             }
         )
     else:
         expected = pd.DataFrame(
             {
                 # the sums of the subcategory columns above
-                "x_count": [2, 1],
-                "x_length": measured["highway_primary_length"],
-                "x_area": measured["amenity_parking_area"] + measured["landuse_forest_area"],
+                "x|count": [2, 1],
+                "x|length": measured["highway=primary|length"],
+                "x|area": measured["amenity=parking|area"] + measured["landuse=forest|area"],
             }
         )
     assert_frame_equal(result, expected.set_axis(measured.index), rtol=1e-6)
@@ -591,8 +592,8 @@ def test_partial_nested_measures_keep_defaults(
     [
         {"x": {"amenity": {"parking": "count"}}},
         {"x": {"*": "count", "amenity": {"parking": "area"}}},
-        {"x": "count", "x_amenity=parking": "area"},
-        {"x_amenity=parking": ["count", "area"], "x_highway=primary": "count"},
+        {"x": "count", "x|amenity=parking": "area"},
+        {"x|amenity=parking": ["count", "area"], "x|highway=primary": "count"},
     ],
 )
 def test_group_columns_sum_subcategories(
@@ -611,11 +612,11 @@ def test_group_columns_sum_subcategories(
     subcategories = _embed(MeasureEmbedder(expected_output_measures=measures), regions_gdf, grouped)
 
     for col in group.columns:
-        measure = col.rsplit("_", 1)[1]
-        summed = subcategories.filter(regex=f"^x_.*_{measure}$").sum(axis=1)
+        measure = col.rsplit("|", 1)[1]
+        summed = subcategories.filter(regex=f"^x\\|.*\\|{measure}$").sum(axis=1)
         assert_series_equal(group[col], summed, check_names=False, check_dtype=False, rtol=1e-6)
-    sub_measures = {col.rsplit("_", 1)[1] for col in subcategories.columns}
-    assert sub_measures <= {col.rsplit("_", 1)[1] for col in group.columns}
+    sub_measures = {col.rsplit("|", 1)[1] for col in subcategories.columns}
+    assert sub_measures <= {col.rsplit("|", 1)[1] for col in group.columns}
 
 
 @pytest.mark.parametrize("expected_output_features", [None, ["building"]])  # type: ignore
@@ -629,18 +630,48 @@ def test_measures_of_columns_starting_like_other_columns(
         index=pd.Index(["building", "part"], name=FEATURES_INDEX),
         crs=WGS84_CRS,
     )
-    embedder = MeasureEmbedder(
-        expected_output_features,
-        count_subcategories=False,
-        expected_output_measures={"building": "count", "building_part": "area"},
-    )
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        embedder = MeasureEmbedder(
+            expected_output_features,
+            count_subcategories=False,
+            expected_output_measures={"building": "count", "building_part": "area"},
+        )
+    # building_part is not expected
+    assert len(record) == (1 if expected_output_features else 0)
 
     result = _embed(embedder, regions_gdf, features)
 
     expected = (
-        ["building_count"] if expected_output_features else ["building_count", "building_part_area"]
+        ["building|count"] if expected_output_features else ["building|count", "building_part|area"]
     )
     assert list(result.columns) == expected
+
+
+def test_measures_of_column_levels(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test that boolean columns named with levels, like OvertureMaestro ones, inherit measures."""
+    features = gpd.GeoDataFrame(
+        {
+            "places|place|food_and_drink|restaurant": [True, False],
+            "places|place|food_and_drink|cafe": [False, True],
+            "base|land_use|park": [True, False],
+        },
+        geometry=[PARKING, Point(17.002, 51.105)],
+        index=pd.Index(["restaurant", "cafe"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    embedder = MeasureEmbedder(
+        count_subcategories=False,
+        expected_output_measures={"places|place": "count", "base": "area"},
+    )
+
+    result = _embed(embedder, regions_gdf, features)
+
+    assert list(result.columns) == [
+        "places|place|food_and_drink|restaurant|count",
+        "places|place|food_and_drink|cafe|count",
+        "base|land_use|park|area",
+    ]
 
 
 def test_top_level_default_measures(
@@ -657,14 +688,14 @@ def test_top_level_default_measures(
     )
     subcategories = _embed(MeasureEmbedder(expected_output_measures=measures), regions_gdf, grouped)
 
-    assert list(result.columns) == ["x_count", "x_length"]
+    assert list(result.columns) == ["x|count", "x|length"]
     # features counted once per region, except the road which has only a length
-    assert result["x_count"].tolist() == [3, 4]
+    assert result["x|count"].tolist() == [3, 4]
     assert_series_equal(
-        result["x_count"], subcategories.filter(like="_count").sum(axis=1), check_names=False
+        result["x|count"], subcategories.filter(like="|count").sum(axis=1), check_names=False
     )
     assert_series_equal(
-        result["x_length"], subcategories["x_highway=primary_length"], check_names=False
+        result["x|length"], subcategories["x|highway=primary|length"], check_names=False
     )
 
 
@@ -693,14 +724,14 @@ def test_filter_measures_match_filters(
                 assert set(key_measures) - {"*"} <= set(values), (group, key)
     # parsing validates the measure names, and all names match the filter
     embedder = MeasureEmbedder(osm_filter, expected_output_measures=measures)
-    assert not embedder._unmatched_names()
+    assert not embedder._unmatched_measure_keys(osm_filter)
 
 
 def test_geofabrik_layers_measures() -> None:
     """Test measures of Geofabrik subcategories falling back to their group."""
     embedder = MeasureEmbedder(GEOFABRIK_LAYERS, expected_output_measures=GEOFABRIK_LAYERS_MEASURES)
-    assert embedder._measures_of("traffic_highway=stop", ()) == ("count", "area")
-    assert embedder._measures_of("traffic_barrier=fence", ()) == ("length",)
+    assert embedder._measures_of("traffic|highway=stop", ()) == ("count", "area")
+    assert embedder._measures_of("traffic|barrier=fence", ()) == ("length",)
 
 
 def test_shortbread_layers_measures() -> None:
@@ -708,36 +739,35 @@ def test_shortbread_layers_measures() -> None:
     embedder = MeasureEmbedder(
         SHORTBREAD_LAYERS, expected_output_measures=SHORTBREAD_LAYERS_MEASURES
     )
-    assert embedder._measures_of("streets_aeroway=runway", ()) == ("length", "area")
-    assert embedder._measures_of("streets_highway=primary", ()) == ("length",)
+    assert embedder._measures_of("streets|aeroway=runway", ()) == ("length", "area")
+    assert embedder._measures_of("streets|highway=primary", ()) == ("length",)
+
+
+_FILTER_WITH_TRAFFIC: "GroupedOsmTagsFilter" = {
+    "traffic": {"barrier": ["fence", "wall"]},
+    "amenity": {"amenity": ["parking"]},
+}
+_UNMATCHED_IN_FILTER = [
+    "traffic|fence",
+    "amenity=parking",
+    "amenity|amenity=parking_lot",
+    "landuse",
+]
 
 
 @pytest.mark.parametrize(  # type: ignore
     "expected_output_features,count_subcategories,unmatched",
     [
         (None, True, []),
+        (_FILTER_WITH_TRAFFIC, True, _UNMATCHED_IN_FILTER),
+        (_FILTER_WITH_TRAFFIC, False, _UNMATCHED_IN_FILTER),
         (
-            {"traffic": {"barrier": ["fence", "wall"]}, "amenity": {"amenity": ["parking"]}},
+            ["traffic|barrier=fence", "amenity|amenity=parking"],
             True,
-            ["amenity=parking", "amenity_amenity=parking_lot", "landuse", "traffic_fence"],
+            ["traffic > barrier > wall", *_UNMATCHED_IN_FILTER],
         ),
-        (
-            {"traffic": {"barrier": ["fence", "wall"]}, "amenity": {"amenity": ["parking"]}},
-            False,
-            ["amenity=parking", "amenity_amenity=parking_lot", "landuse", "traffic_fence"],
-        ),
-        (
-            ["traffic_barrier=fence", "amenity_amenity=parking"],
-            True,
-            [
-                "amenity=parking",
-                "amenity_amenity=parking_lot",
-                "landuse",
-                "traffic_barrier=wall",
-                "traffic_fence",
-            ],
-        ),
-        (["traffic", "amenity"], False, ["amenity=parking", "landuse"]),
+        # expected columns take all names below them
+        (["traffic", "amenity"], False, ["landuse"]),
     ],
 )
 def test_measure_names_matching_no_expected_features_warn(
@@ -748,9 +778,9 @@ def test_measure_names_matching_no_expected_features_warn(
     """Test that names matching none of the expected output features warn, and only them."""
     measures: GroupedOsmTagsMeasures = {
         "traffic": {"barrier": {"fence": "length", "wall": "length"}},
-        "traffic_fence": "count",  # the OSM key is missing
-        "amenity=parking": "count",
-        "amenity_amenity=parking_lot": "count",
+        "traffic|fence": "count",  # the OSM key is missing
+        "amenity=parking": "count",  # a key of the group, not a value
+        "amenity|amenity=parking_lot": "count",
         "landuse": "area",
     }
     with warnings.catch_warnings(record=True) as record:
@@ -786,7 +816,7 @@ def test_contextual_measure_embedder(
     base = MeasureEmbedder(count_subcategories=False, expected_output_measures=measures).transform(
         gdf_regions, gdf_features, joint
     )
-    assert list(base.columns) == ["leisure_area", "amenity_count"]
+    assert list(base.columns) == ["leisure|area", "amenity|count"]
     # the three hexagons are all neighbours of each other
     neighbours_average = (base.sum() - base) / 2
 
@@ -798,7 +828,7 @@ def test_contextual_measure_embedder(
     ).transform(gdf_regions, gdf_features, joint)
 
     if concatenate_vectors:
-        expected = pd.concat([base.add_suffix("_0"), neighbours_average.add_suffix("_1")], axis=1)
+        expected = pd.concat([base.add_suffix("|0"), neighbours_average.add_suffix("|1")], axis=1)
     else:
         expected = base + neighbours_average / 4
     assert_frame_equal(result, expected, check_dtype=False)

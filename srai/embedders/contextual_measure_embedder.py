@@ -46,10 +46,9 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
             expected_output_features
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
                 The features that are expected to be found in the resulting embedding, named like
-                in the `CountEmbedder` (without the measure suffix). If not None, the output has
-                `_count`, `_length` and `_area` columns (or the ones set in
-                `expected_output_measures`) for every expected feature, missing ones filled with 0,
-                and no other columns.
+                in the `CountEmbedder` (without the measure). If not None, the output has `|count`,
+                `|length` and `|area` columns (or the ones set in `expected_output_measures`) for
+                every expected feature, missing ones filled with 0, and no other columns.
                 Defaults to None.
             count_subcategories (bool, optional): Whether to measure all subcategories individually
                 or measure features only on the highest level based on features column name.
@@ -66,16 +65,20 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
                 "count", "dams": ["length", "area"]}` for Shortbread layers. A key can map to a
                 nested level shaped like the filter: OSM keys of a group, then their values, e.g.
                 `{"traffic": {"*": "count", "barrier": {"fence": "length"}}}`, where `"*"` sets the
-                measures of the level itself. Nested names are joined like `CountEmbedder` columns
-                (`traffic_barrier=fence`, or `amenity_pub` for OSM tags filters) and can also be
-                given flat. A subcategory without a name of its own gets the `"*"` measures of the
-                closest level above it. Features without measures get the default ones: those of
-                the geometry types found in features_gdf, or all three for expected output
+                measures of the level itself. Names can also be given flat, like the feature names
+                of the `CountEmbedder`: `traffic|barrier=fence`, `traffic|barrier` or
+                `amenity=parking`. Levels of names are separated by `|` (and `=` before a value), so
+                a feature gets the measures of its name, else of the closest level above it: its OSM
+                key in a group (`traffic|barrier`), its column (`traffic`), or a level of a column
+                name with `|` (`places|place` for `places|place|food_and_drink` columns of
+                OvertureMaestro wide data). Features without measures get the default ones: those
+                of the geometry types found in features_gdf, or all three for expected output
                 features, or the `"*"` measures at the top of the dict if given. Without
-                `count_subcategories`, a column gets the measures of all names nested in it (and
-                the default ones if its tags without measures fall back to them), and each feature
-                adds only to the measures of its subcategory, so the column equals the sum of its
-                subcategories. Defaults to None.
+                `count_subcategories`, a column gets the measures of all names below it (and the
+                default ones if its tags without measures fall back to them), and each feature adds
+                only to the measures of its subcategory, so the column equals the sum of its
+                subcategories. If `expected_output_features` are given, a warning lists names that
+                match none of them. Defaults to None.
             aggregation_function (Literal["average", "median", "sum", "min", "max"], optional):
                 Function used to aggregate data from the neighbours. Defaults to average.
             num_of_multiprocessing_workers (int, optional): Number of workers used for

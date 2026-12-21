@@ -23,6 +23,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from srai.constants import FORCE_TERMINAL
+from srai.embedders.count_embedder import FEATURE_LEVEL_SEPARATOR
 from srai.neighbourhoods import Neighbourhood
 from srai.neighbourhoods._base import IndexType
 
@@ -97,11 +98,12 @@ class ContextualEmbedderMixin:
         Creates region embeddings with the base embedder (e.g. counting the frequencies of each
         feature value) and applies a contextualization based on neighbours of regions. For each
         region, features will be altered based on the neighbours either by adding aggregated values
-        dimished based on distance, or by adding new separate columns with neighbour distance
-        postfix. Expects features_gdf to be in wide format with each column being a separate type
-        of feature (e.g. amenity, leisure) and rows to hold values of these features for each
-        object. Numbers can be fractional because neighbourhoods are aggregated to represent
-        a single value from all neighbours on a given level.
+        dimished based on distance, or by adding new separate columns with the neighbour distance
+        as the last level of their names (e.g. `amenity=pub|1`). Expects features_gdf to be in wide
+        format with each column being a separate type of feature (e.g. amenity, leisure) and rows
+        to hold values of these features for each object. Numbers can be fractional because
+        neighbourhoods are aggregated to represent a single value from all neighbours on a given
+        level.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
@@ -158,7 +160,8 @@ class ContextualEmbedderMixin:
         Generate embeddings for regions by concatenating different neighbourhood levels.
 
         Creates embedding by getting an average of a neighbourhood at a given distance and adding
-        those features as separate columns with a postfix added to feature name. This way,
+        those features as separate columns with the distance added to feature names after `|`
+        (e.g. `amenity=pub|0`, `amenity=pub|1`). This way,
         all neighbourhoods can be analyzed separately, but number of columns grows linearly with
         a distance.
 
@@ -173,7 +176,7 @@ class ContextualEmbedderMixin:
         base_columns = list(counts_df.columns)
         number_of_base_columns = len(base_columns)
         columns = [
-            f"{column}_{distance}"
+            f"{column}{FEATURE_LEVEL_SEPARATOR}{distance}"
             for distance in range(self.neighbourhood_distance + 1)
             for column in base_columns
         ]
