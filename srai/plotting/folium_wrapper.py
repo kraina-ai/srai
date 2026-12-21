@@ -255,7 +255,8 @@ def plot_all_neighbourhood(
         regions_gdf.index
     )
     while neighbours_ids and distance <= neighbourhood_max_distance:
-        regions_gdf_copy.loc[list(neighbours_ids), "region"] = distance
+        # strings, because explore casts object columns to str before matching the categories
+        regions_gdf_copy.loc[list(neighbours_ids), "region"] = str(distance)
         distance += 1
         neighbours_ids = neighbourhood.get_neighbours_at_distance(region_id, distance).intersection(
             regions_gdf.index
@@ -274,7 +275,7 @@ def plot_all_neighbourhood(
         width=width,
         cmap=colormap,
         categorical=True,
-        categories=["selected", *list(range(distance))[1:], "other"],
+        categories=["selected", *(str(d) for d in range(1, distance)), "other"],
         style_kwds=dict(color="#444", opacity=0.5 if show_borders else 0, fillOpacity=0.8),
         legend=distance <= 11,
         m=map,
