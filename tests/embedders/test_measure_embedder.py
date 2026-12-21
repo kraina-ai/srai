@@ -1,7 +1,8 @@
 """MeasureEmbedder and ContextualMeasureEmbedder tests."""
 
+import warnings
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import geopandas as gpd
 import numpy as np
@@ -692,7 +693,7 @@ def test_filter_measures_match_filters(
                 assert set(key_measures) - {"*"} <= set(values), (group, key)
     # parsing validates the measure names, and all names match the filter
     embedder = MeasureEmbedder(osm_filter, expected_output_measures=measures)
-    assert not embedder._unmatched_names(embedder._filter_tags)
+    assert not embedder._unmatched_names()
 
 
 def test_geofabrik_layers_measures() -> None:
@@ -712,41 +713,60 @@ def test_shortbread_layers_measures() -> None:
 
 
 @pytest.mark.parametrize(  # type: ignore
-    "expected_output_features,unmatched",
+    "expected_output_features,count_subcategories,unmatched",
     [
-        (None, ["amenity=parking", "traffic=barrier"]),
+        (None, True, []),
         (
             {"traffic": {"barrier": ["fence", "wall"]}, "amenity": {"amenity": ["parking"]}},
-            ["amenity=parking", "amenity_amenity=parking_lot", "traffic=barrier", "traffic_fence"],
+            True,
+            ["amenity=parking", "amenity_amenity=parking_lot", "landuse", "traffic_fence"],
         ),
+        (
+            {"traffic": {"barrier": ["fence", "wall"]}, "amenity": {"amenity": ["parking"]}},
+            False,
+            ["amenity=parking", "amenity_amenity=parking_lot", "landuse", "traffic_fence"],
+        ),
+        (
+            ["traffic_barrier=fence", "amenity_amenity=parking"],
+            True,
+            [
+                "amenity=parking",
+                "amenity_amenity=parking_lot",
+                "landuse",
+                "traffic_barrier=wall",
+                "traffic_fence",
+            ],
+        ),
+        (["traffic", "amenity"], False, ["amenity=parking", "landuse"]),
     ],
 )
-def test_unmatched_measure_names_warn(
-    regions_gdf: gpd.GeoDataFrame,
-    expected_output_features: Optional["GroupedOsmTagsFilter"],
+def test_measure_names_matching_no_expected_features_warn(
+    expected_output_features: Optional[Union[list[str], "GroupedOsmTagsFilter"]],
+    count_subcategories: bool,
     unmatched: list[str],
 ) -> None:
-    """Test that malformed names, and names missing from the filter of their column, warn."""
-    features = gpd.GeoDataFrame(
-        {"traffic": ["barrier=fence"], "amenity": ["amenity=parking"]},
-        geometry=[PARKING],
-        index=pd.Index(["parking"], name=FEATURES_INDEX),
-        crs=WGS84_CRS,
-    )
+    """Test that names matching none of the expected output features warn, and only them."""
     measures: GroupedOsmTagsMeasures = {
-        "traffic": {"barrier": {"fence": "length", "wall": "length"}},  # wall is not loaded
+        "traffic": {"barrier": {"fence": "length", "wall": "length"}},
         "traffic_fence": "count",  # the OSM key is missing
-        "traffic=barrier": "count",
         "amenity=parking": "count",
         "amenity_amenity=parking_lot": "count",
-        "landuse": "area",  # a column that is not loaded
+        "landuse": "area",
     }
-    embedder = MeasureEmbedder(expected_output_features, expected_output_measures=measures)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        MeasureEmbedder(
+            expected_output_features,
+            count_subcategories=count_subcategories,
+            expected_output_measures=measures,
+        )
 
-    with pytest.warns(UserWarning, match="match no column and value") as record:
-        _embed(embedder, regions_gdf, features)
-
-    assert str(unmatched) in str(record[0].message)
+    messages = [str(warning.message) for warning in record if warning.category is UserWarning]
+    if unmatched:
+        assert len(messages) == 1
+        assert str(unmatched) in messages[0]
+    else:
+        assert not messages
 
 
 def test_unknown_measure() -> None:
