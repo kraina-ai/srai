@@ -2,9 +2,9 @@
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 
-from srai.datasets import PortoTaxiDataset
+from srai.datasets import HouseSalesInKingCountyDataset, PortoTaxiDataset
 
 
 @pytest.fixture  # type: ignore
@@ -36,3 +36,22 @@ def test_trajectory_split_drops_helper_columns(
 
     for split in splits:
         assert not {"x_len", "y_len", "stratification_bin", "stratify_col"} & set(split.columns)
+
+
+def test_failed_point_split_keeps_resolution_unset() -> None:
+    """Test if a failed split doesn't set the resolution, so it can be retried with another one."""
+    dataset = HouseSalesInKingCountyDataset()
+    dataset.resolution = None
+    dataset.train_gdf = gpd.GeoDataFrame(
+        {"price": range(40)},
+        geometry=[Point(-122.3 + i * 0.01, 47.6 + (i % 5) * 0.01) for i in range(40)],
+        crs=4326,
+    )
+
+    with pytest.raises(ValueError):
+        dataset.train_test_split(resolution=8, test_size=20.0)
+    assert dataset.resolution is None
+
+    train, test = dataset.train_test_split(resolution=7, test_size=10, random_state=0)
+    assert dataset.resolution == 7
+    assert len(train) + len(test) == 40
