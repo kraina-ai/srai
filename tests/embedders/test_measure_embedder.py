@@ -373,6 +373,22 @@ def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -
     assert_frame_equal(result, expected, rtol=1e-6)
 
 
+def test_overlapping_parts_of_geometry_collection(regions_gdf: gpd.GeoDataFrame) -> None:
+    """Test that overlapping parts of one feature are measured once."""
+    results = []
+    for geometry in (PARKING, GeometryCollection([PARKING, PARKING])):
+        features = gpd.GeoDataFrame(
+            {"amenity": ["parking"]},
+            geometry=[geometry],
+            index=pd.Index(["f"], name=FEATURES_INDEX),
+            crs=WGS84_CRS,
+        )
+        results.append(_embed(MeasureEmbedder(), regions_gdf, features))
+
+    assert results[0].to_numpy().sum() > 0
+    assert_frame_equal(results[0], results[1])
+
+
 def test_nested_geometry_collection(regions_gdf: gpd.GeoDataFrame) -> None:
     """Test that points of collections nested in collections are counted."""
     nested = GeometryCollection([GeometryCollection([GeometryCollection([Point(17.002, 51.105)])])])

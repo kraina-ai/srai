@@ -163,11 +163,12 @@ class MeasureEmbedder(CountEmbedder):
         gives a column for each of them. Without `expected_output_features`
         only the measures of geometry types present in features_gdf are returned.
         `expected_output_measures` replaces them with chosen measures for given features. A geometry
-        collection is split by the types of its parts, each measured like a separate feature with
-        the same values. Geometries are measured in WGS84, after reprojecting them if needed, with
-        edges taken as straight lines in WGS84 coordinates like in the intersection: edges longer
-        than 0.01 degree are densified before measuring, so a feature cut into pieces gives the same
-        sums as the whole feature.
+        collection is split by geometry type into multi-part points, lines and polygons, each
+        measured like a separate feature with the same values. Overlapping parts of the same type
+        are measured once, as they belong to one feature. Geometries are measured in WGS84, after
+        reprojecting them if needed, with edges taken as straight lines in WGS84 coordinates like in
+        the intersection: edges longer than 0.01 degree are densified before measuring, so a feature
+        cut into pieces gives the same sums as the whole feature.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
