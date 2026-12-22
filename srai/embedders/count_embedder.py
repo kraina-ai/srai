@@ -109,7 +109,7 @@ class CountEmbedder(Embedder):
             ValueError: If joint_gdf.index is not of type pd.MultiIndex or doesn't have 2 levels.
             ValueError: If index levels in gdfs don't overlap correctly.
             ValueError: If features_gdf has only boolean columns, count_subcategories is True and
-                none of the expected output features is a column.
+                expected_output_features are given as a tags filter.
         """
         self._validate_indexes(regions_gdf, features_gdf, joint_gdf)
         if features_gdf.empty:
@@ -165,7 +165,7 @@ class CountEmbedder(Embedder):
 
         Raises:
             ValueError: If features_gdf has only boolean columns, count_subcategories is True and
-                none of the expected output features is a column.
+                expected_output_features are given as a tags filter.
         """
         features_df = pl.from_pandas(
             features_gdf.drop(columns=GEOMETRY_COLUMN), include_index=True
@@ -182,11 +182,10 @@ class CountEmbedder(Embedder):
 
         count_subcategories = self.count_subcategories
         if count_subcategories and are_all_columns_bool:
-            expected_features = self.expected_output_features
-            if expected_features is not None and not expected_features.isin(feature_columns).any():
+            if self._expects_tags:
                 raise ValueError(
-                    "Cannot count subcategories with boolean columns, and none of the "
-                    "expected_output_features is a column of features_gdf."
+                    "Cannot count tags from expected_output_features with boolean columns. "
+                    "Please use a list of feature columns."
                 )
             warnings.warn(
                 "All feature columns are boolean, so there are no subcategories to count. "
@@ -259,6 +258,9 @@ class CountEmbedder(Embedder):
 
         self.expected_output_features = (
             pd.Series(expected_output_features_list) if expected_output_features_list else None
+        )
+        self._expects_tags = isinstance(expected_output_features, dict) and bool(
+            expected_output_features_list
         )
 
     def _feature_name(self, column: str, value: str) -> str:

@@ -188,7 +188,7 @@ class MeasureEmbedder(CountEmbedder):
             ValueError: If joint_gdf.index is not of type pd.MultiIndex or doesn't have 2 levels.
             ValueError: If index levels in gdfs don't overlap correctly.
             ValueError: If features_gdf has only boolean columns, count_subcategories is True and
-                none of the expected output features is a column.
+                expected_output_features are given as a tags filter.
         """
         self._validate_indexes(regions_gdf, features_gdf, joint_gdf)
         if features_gdf.empty:

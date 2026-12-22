@@ -226,7 +226,7 @@ def test_correct_embedding(
 
 
 @pytest.mark.parametrize(  # type: ignore
-    "expected_output_features", [None, ["amenity"], ["amenity", "missing"]]
+    "expected_output_features", [None, ["amenity"], ["amenity", "missing"], ["missing"]]
 )
 def test_boolean_columns_with_subcategories(
     expected_output_features: Union[list[str], None],
@@ -254,7 +254,7 @@ def test_boolean_columns_with_expected_tags(
     """Test that expected tags, which boolean columns cannot have, raise instead of giving zeros."""
     expected_tags: OsmTagsFilter = {"amenity": "pub"}
     embedder = CountEmbedder(expected_tags, count_subcategories=True)
-    with pytest.raises(ValueError, match="none of the expected_output_features"):
+    with pytest.raises(ValueError, match="Cannot count tags"):
         embedder.transform(gdf_regions, gdf_features_boolean, gdf_joint_boolean)
 
 
