@@ -1113,6 +1113,9 @@ def test_nearest_distances_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     expected = _inputs._get_nearest_distances(tree, coordinates)
     monkeypatch.setattr(_inputs, "MAX_CLOSE_PAIRS", 700)  # batches of 1 point
     np.testing.assert_array_equal(_inputs._get_nearest_distances(tree, coordinates), expected)
+    # Every third point is sampled, so batches must map sampled positions back to points
+    monkeypatch.setattr(_inputs, "NEAREST_NEIGHBOUR_SAMPLE", 100)
+    np.testing.assert_array_equal(_inputs._get_nearest_distances(tree, coordinates), expected[::3])
 
 
 @pytest.mark.parametrize(  # type: ignore
@@ -1125,16 +1128,20 @@ def test_nearest_distances_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
         ({"keep_clusters": True, "cluster_distance": None, "cluster_neighbours": 0}, 2),
     ],
 )
-def test_points_in_one_place(params: dict[str, Any], expected_regions: int) -> None:
+def test_points_in_one_place(
+    params: dict[str, Any], expected_regions: int, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Test if points in one place are moved to one region only by the given values."""
     # The same place as longitudes 190 and -170, in regions on both sides of the antimeridian
     points = gpd.GeoSeries([Point(190, 0), Point(190, 0), Point(-170, 0)], crs=WGS84_CRS)
     regions = gpd.GeoSeries([box(185, -1, 195, 1), box(-175, -1, -165, 1)], crs=WGS84_CRS)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        groups = get_groups(points, regions, None, ratios=[0.5, 0.5], verbose=False, **params)
+        groups = get_groups(points, regions, None, ratios=[0.5, 0.5], verbose=True, **params)
     assert len(np.unique(groups)) == expected_regions
     assert (expected_regions == 1) == any("largest cluster" in str(w.message) for w in caught)
+    # Automatic values that don't fit are reported like at other points
+    assert (expected_regions == 2) == ("not kept together" in capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("neighbours", [-1, 1.5, True])  # type: ignore

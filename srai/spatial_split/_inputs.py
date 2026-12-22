@@ -257,6 +257,11 @@ def _keep_clusters_together(
         # All points are in one place, so they are one cluster. Automatic values fit only if they
         # are already in one region, given positive values move them to one region anyway.
         if not ((distance or 0) > 0 or (neighbours or 0) > 0):
+            if verbose and len(pd.unique(groups)) > 1:
+                print(
+                    "Clusters not kept together: all points are in one place, so they would be"
+                    " in one region.\n"
+                )
             return groups
         clusters = np.zeros(len(groups), dtype=np.intp)
         _warn_if_too_large(len(groups), max_cluster_size)
