@@ -50,7 +50,7 @@ def generate_test_case(
     features_gdf = loader.load(regions_gdf, tags)
 
     embedder = S2VecEmbedder(
-        target_features=[f"{st}_{t}" for st in tags for t in tags[st]],  # type: ignore
+        target_features=[f"{st}={t}" for st in tags for t in tags[st]],  # type: ignore
         batch_size=10,
         img_res=img_res,
         patch_res=patch_res,

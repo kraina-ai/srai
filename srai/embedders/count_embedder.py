@@ -4,6 +4,7 @@ Count Embedder.
 This module contains count embedder implementation.
 """
 
+import warnings
 from typing import Optional, Union, cast
 
 import geopandas as gpd
@@ -15,6 +16,33 @@ from srai._typing import is_expected_type
 from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, REGIONS_INDEX
 from srai.embedders import Embedder
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
+
+FEATURE_LEVEL_SEPARATOR = "|"
+"""Separator of the levels of a feature name: a group (or column) and a tag."""
+TAG_SEPARATOR = "="
+"""Separator of an OSM key and its value in a feature name."""
+FEATURE_NAMES_FORMAT = "levels"
+"""Format of feature names, saved with trained models to read older ones with `_` names."""
+_DUMMIES_SEPARATOR = "\x1f"
+
+
+def feature_name(column: str, value: str) -> str:
+    """
+    Get the name of a feature value (a subcategory of a feature column).
+
+    A value that is a tag itself (`key=value`, as in features of grouped filters) is a level below
+    the column (`traffic|barrier=fence`), otherwise the column is the OSM key (`amenity=parking`).
+
+    Args:
+        column (str): Feature column name, e.g. an OSM key or a group.
+        value (str): Value of the feature column.
+
+    Returns:
+        str: Feature name.
+    """
+    if TAG_SEPARATOR in value:
+        return f"{column}{FEATURE_LEVEL_SEPARATOR}{value}"
+    return f"{column}{TAG_SEPARATOR}{value}"
 
 
 class CountEmbedder(Embedder):
@@ -33,15 +61,20 @@ class CountEmbedder(Embedder):
         Args:
             expected_output_features
                 (Union[List[str], OsmTagsFilter, GroupedOsmTagsFilter], optional):
-                The features that are expected to be found in the resulting embedding.
-                If not None, the missing features are added and filled with 0.
-                The unexpected features are removed. The resulting columns are sorted accordingly.
+                The features that are expected to be found in the resulting embedding, named like
+                the resulting columns (`amenity=pub`, `group|amenity=pub`, or feature columns
+                without `count_subcategories`). If not None, the missing features are added and
+                filled with 0. The unexpected features are removed. The resulting columns are
+                sorted accordingly.
                 Defaults to None.
             count_subcategories (bool, optional): Whether to count all subcategories individually
                 or count features only on the highest level based on features column name.
-                Defaults to True.
+                If all feature columns are boolean (e.g. OvertureMaestro wide data), there are no
+                subcategories, so whole columns are counted with a warning. Defaults to True.
         """
         self.count_subcategories = count_subcategories
+        self._feature_names_format: Optional[str] = FEATURE_NAMES_FORMAT
+        """Format of feature names (None for older trained models, which use `column_value`)."""
         self._parse_expected_output_features(expected_output_features)
 
     def transform(
@@ -58,7 +91,8 @@ class CountEmbedder(Embedder):
         being a separate type of feature (e.g. amenity, leisure)
         and rows to hold values of these features for each object.
         The resulting DataFrame will have columns made by combining
-        the feature name (column) and value (row) e.g. amenity_fuel or type_0.
+        the feature name (column) and value (row) e.g. amenity=fuel or type=0, or
+        traffic|barrier=fence for features of grouped filters (values holding tags).
         The rows will hold numbers of this type of feature in each region.
 
         Args:
@@ -74,7 +108,8 @@ class CountEmbedder(Embedder):
             ValueError: If any of the gdfs index names is None.
             ValueError: If joint_gdf.index is not of type pd.MultiIndex or doesn't have 2 levels.
             ValueError: If index levels in gdfs don't overlap correctly.
-            ValueError: If features_gdf contains boolean columns and count_subcategories is True.
+            ValueError: If features_gdf has only boolean columns, count_subcategories is True and
+                expected_output_features are given as a tags filter.
         """
         self._validate_indexes(regions_gdf, features_gdf, joint_gdf)
         if features_gdf.empty:
@@ -88,47 +123,8 @@ class CountEmbedder(Embedder):
                 )
 
         regions_df = pl.from_pandas(regions_gdf[[]], include_index=True).lazy()
-        features_df = pl.from_pandas(
-            features_gdf.drop(columns=GEOMETRY_COLUMN), include_index=True
-        ).lazy()
         joint_df = pl.from_pandas(joint_gdf[[]], include_index=True).lazy()
-
-        features_schema = features_df.collect_schema()
-        feature_columns = [col for col in features_schema.names() if col != FEATURES_INDEX]
-        dtypes = features_schema.dtypes()
-        are_all_columns_bool = all(
-            dtypes[idx] == pl.Boolean
-            for idx, col in enumerate(features_schema.names())
-            if col != FEATURES_INDEX
-        )
-
-        if self.count_subcategories:
-            if are_all_columns_bool:
-                raise ValueError("Cannot count subcategories with boolean columns.")
-
-            feature_encodings = (
-                _collect_streaming(features_df).to_dummies(columns=feature_columns).lazy()
-            )
-            feature_columns = [
-                col
-                for col in feature_encodings.collect_schema().names()
-                if col != FEATURES_INDEX and not col.endswith("_null")
-            ]
-            feature_encodings = feature_encodings.select([FEATURES_INDEX, *feature_columns])
-        elif are_all_columns_bool:
-            feature_encodings = features_df.with_columns(
-                [
-                    pl.col(FEATURES_INDEX),
-                    *(pl.col(col).cast(pl.Int32) for col in feature_columns),
-                ]
-            )
-        else:
-            feature_encodings = features_df.with_columns(
-                [
-                    pl.col(FEATURES_INDEX),
-                    *(pl.col(col).is_not_null().cast(pl.Int32) for col in feature_columns),
-                ]
-            )
+        feature_encodings, feature_columns = self._encode_features(features_gdf)
 
         joint_with_encodings = joint_df.join(feature_encodings, on=FEATURES_INDEX, how="left")
         region_embeddings = joint_with_encodings.drop(FEATURES_INDEX).group_by(REGIONS_INDEX).sum()
@@ -154,6 +150,88 @@ class CountEmbedder(Embedder):
         )
 
         return region_embeddings_df
+
+    def _encode_features(self, features_gdf: gpd.GeoDataFrame) -> tuple[pl.LazyFrame, list[str]]:
+        """
+        Encode feature values as 0/1 indicator columns.
+
+        Args:
+            features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
+
+        Returns:
+            tuple[pl.LazyFrame, list[str]]: Indicators with the feature index column and
+            the names of indicator columns (one per subcategory or per feature column,
+            depending on `count_subcategories`).
+
+        Raises:
+            ValueError: If features_gdf has only boolean columns, count_subcategories is True and
+                expected_output_features are given as a tags filter.
+        """
+        features_df = pl.from_pandas(
+            features_gdf.drop(columns=GEOMETRY_COLUMN), include_index=True
+        ).lazy()
+
+        features_schema = features_df.collect_schema()
+        feature_columns = [col for col in features_schema.names() if col != FEATURES_INDEX]
+        dtypes = features_schema.dtypes()
+        are_all_columns_bool = all(
+            dtypes[idx] == pl.Boolean
+            for idx, col in enumerate(features_schema.names())
+            if col != FEATURES_INDEX
+        )
+
+        count_subcategories = self.count_subcategories
+        if count_subcategories and are_all_columns_bool:
+            if self._expects_tags:
+                raise ValueError(
+                    "Cannot count tags from expected_output_features with boolean columns. "
+                    "Please use a list of feature columns."
+                )
+            warnings.warn(
+                "All feature columns are boolean, so there are no subcategories to count. "
+                "Counting whole columns, like with count_subcategories=False.",
+                UserWarning,
+                stacklevel=3,
+            )
+            count_subcategories = False
+
+        if count_subcategories:
+            feature_encodings = (
+                _collect_streaming(features_df)
+                .to_dummies(columns=feature_columns, separator=_DUMMIES_SEPARATOR)
+                .lazy()
+            )
+            dummy_columns = [
+                col
+                for col in feature_encodings.collect_schema().names()
+                if col != FEATURES_INDEX and not col.endswith(f"{_DUMMIES_SEPARATOR}null")
+            ]
+            feature_columns = [
+                self._feature_name(*col.split(_DUMMIES_SEPARATOR, 1)) for col in dummy_columns
+            ]
+            feature_encodings = feature_encodings.select(
+                FEATURES_INDEX,
+                *(
+                    pl.col(col).alias(name)
+                    for col, name in zip(dummy_columns, feature_columns, strict=True)
+                ),
+            )
+        elif are_all_columns_bool:
+            feature_encodings = features_df.with_columns(
+                [
+                    pl.col(FEATURES_INDEX),
+                    *(pl.col(col).cast(pl.Int32) for col in feature_columns),
+                ]
+            )
+        else:
+            feature_encodings = features_df.with_columns(
+                [
+                    pl.col(FEATURES_INDEX),
+                    *(pl.col(col).is_not_null().cast(pl.Int32) for col in feature_columns),
+                ]
+            )
+
+        return feature_encodings, feature_columns
 
     def _parse_expected_output_features(
         self,
@@ -181,9 +259,18 @@ class CountEmbedder(Embedder):
         self.expected_output_features = (
             pd.Series(expected_output_features_list) if expected_output_features_list else None
         )
+        self._expects_tags = isinstance(expected_output_features, dict) and bool(
+            expected_output_features_list
+        )
+
+    def _feature_name(self, column: str, value: str) -> str:
+        """Get the name of a feature value, `column_value` for older trained models."""
+        if self._feature_names_format != FEATURE_NAMES_FORMAT:
+            return f"{column}_{value}"
+        return feature_name(column, value)
 
     def _parse_osm_tags_filter_to_expected_features(
-        self, osm_filter: OsmTagsFilter, delimiter: str = "_"
+        self, osm_filter: OsmTagsFilter, group: Optional[str] = None
     ) -> list[str]:
         expected_output_features: set[str] = set()
 
@@ -196,11 +283,13 @@ class CountEmbedder(Embedder):
                         "Cannot parse bool OSM tag value to expected features list. "
                         "Please use filter without boolean value."
                     )
-                elif isinstance(osm_tag_value, str):
-                    expected_output_features.add(f"{osm_tag_key}{delimiter}{osm_tag_value}")
-                elif isinstance(osm_tag_value, list):
+                values = [osm_tag_value] if isinstance(osm_tag_value, str) else osm_tag_value
+                if isinstance(values, list):
                     expected_output_features.update(
-                        f"{osm_tag_key}{delimiter}{tag_value}" for tag_value in osm_tag_value
+                        self._feature_name(osm_tag_key, tag_value)
+                        if group is None
+                        else self._feature_name(group, f"{osm_tag_key}{TAG_SEPARATOR}{tag_value}")
+                        for tag_value in values
                     )
 
         return sorted(list(expected_output_features))
@@ -214,12 +303,8 @@ class CountEmbedder(Embedder):
             expected_output_features.update(grouped_osm_filter.keys())
         else:
             for group_name, osm_filter in grouped_osm_filter.items():
-                parsed_osm_tags_filter_features = self._parse_osm_tags_filter_to_expected_features(
-                    osm_filter, delimiter="="
-                )
                 expected_output_features.update(
-                    f"{group_name}_{parsed_osm_tags_filter_feature}"
-                    for parsed_osm_tags_filter_feature in parsed_osm_tags_filter_features
+                    self._parse_osm_tags_filter_to_expected_features(osm_filter, group=group_name)
                 )
 
         return sorted(list(expected_output_features))

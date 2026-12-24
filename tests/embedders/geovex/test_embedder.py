@@ -37,7 +37,7 @@ def test_checking_encoder_sizes(
 ) -> None:
     """Test that incorrect encoder sizes raise ValueError."""
     target_tags: dict[str, list[str]] = target_features or HEX2VEC_FILTER  # type: ignore
-    target_features = [f"{t}_{st}" for t in target_tags for st in HEX2VEC_FILTER[t]]  # type: ignore
+    target_features = [f"{t}={st}" for t in target_tags for st in HEX2VEC_FILTER[t]]  # type: ignore
 
     with expectation:
         GeoVexEmbedder(
@@ -49,7 +49,7 @@ def test_checking_encoder_sizes(
 def test_embedder_not_fitted() -> None:
     """Test that GeoVexEmbedder raises ModelNotFitException if not fitted."""
     embedder = GeoVexEmbedder(
-        [f"{t}_{st}" for t in HEX2VEC_FILTER for st in HEX2VEC_FILTER[t]],  # type: ignore
+        [f"{t}={st}" for t in HEX2VEC_FILTER for st in HEX2VEC_FILTER[t]],  # type: ignore
     )
     with pytest.raises(ModelNotFitException):
         embedder.transform(gpd.GeoDataFrame(geometry=[]), gpd.GeoDataFrame(), gpd.GeoDataFrame())
@@ -74,7 +74,7 @@ def test_embedder() -> None:
 
         neighbourhood = H3Neighbourhood(regions_gdf)
         target_features = [
-            f"{st}_{t}"
+            f"{st}={t}"
             for st in test_case["tags"]  # type: ignore
             for t in test_case["tags"][st]  # type: ignore
         ]
@@ -194,6 +194,12 @@ def test_embedder_save_load() -> None:
 
         # check type of model
         assert isinstance(loaded_embedder._model, GeoVexModel)
+
+        # a model with feature names from older versions keeps them after saving it again
+        loaded_embedder._feature_names_format = None
+        loaded_embedder.save(tmp_models_dir / "test_model")
+        resaved_embedder = GeoVexEmbedder.load(tmp_models_dir / "test_model")
+        assert resaved_embedder._feature_name("amenity", "pub") == "amenity_pub"
 
         # safely clean up tmp_models directory
         (tmp_models_dir / "test_model" / "model.pt").unlink()
