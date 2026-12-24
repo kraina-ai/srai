@@ -15,7 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
+- `TILE_STYLES` with MapLibre styles of OpenFreeMap and VersaTiles for `OSMTileLoader`, which keeps the limits of their terms of use
+- `symbols` and `tile_size` arguments in `OSMTileLoader`: labels and icons, icons only (default) or neither, and 256 or 512 pixel tiles
+- `ml2drender` library to the `osm` dependencies group (Python 3.11 and newer)
+- `VectorTiles` reading vector tiles of areas from VersaTiles containers and PMTiles files, local or remote (downloaded with range requests and kept in an MBTiles file), and local MBTiles files, by default from VersaTiles' planet of OpenStreetMap
+- `vector_tiles` argument in `OSMTileLoader` to read vector sources of a style from `VectorTiles`; the vector tiles of VersaTiles' styles are downloaded from VersaTiles' download service
+- `brotli`, `pmtiles` and `httpx` libraries to the `osm` dependencies group
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
+- `srai.loaders.vector_loaders` module with `VectorTiles`, the loaders of features of vector tiles and `render_styles`, drawing views of MapLibre styles from local archives of `VectorTiles` for `OSMTileLoader`
+- `VectorTilesLoader`, `ShortbreadLoader` and `ProtomapsLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders, without GDAL, kept in GeoParquet files; by default from VersaTiles' planet of OpenStreetMap and the latest build of the planet of Protomaps
+- `SHORTBREAD_TILES` and `PROTOMAPS_TILES` filters of vector tiles schemas, and `SHORTBREAD_TILES_MEASURES` and `PROTOMAPS_TILES_MEASURES` of their measures for `MeasureEmbedder`
 
 ### Changed
 
@@ -30,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- BREAKING! `OSMTileLoader` renders tiles from a MapLibre `style` (VersaTiles Colorful by default) with `ml2drender` instead of downloading them from a raster tile server: `zoom` is its first argument, `tile_server_url` is replaced by `style` (also an URL template of raster tiles) and `auth_token` is removed, tiles are RGB images, and Python 3.11 or newer is required
 - Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
