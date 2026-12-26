@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MeasureEmbedder` measuring the parts of features inside each region: counts of points, geodesic lengths of lines in metres and areas of polygons in square metres, optionally normalized to counts per square kilometre and shares of the region boundary length and area, in `|count`, `|length` and `|area` columns (e.g. `amenity=parking|area`), and an `expected_output_measures` parameter choosing the measures of given features, flat or nested like a grouped OSM tags filter [#548](https://github.com/kraina-ai/srai/issues/548)
 - `GEOFABRIK_LAYERS_MEASURES`, `SHORTBREAD_LAYERS_MEASURES` and `SOURDOUGH_LAYERS_MEASURES` with the measures of the filter groups and tags for the `MeasureEmbedder`, after the geometry types of the schema layers and OSM tags
 - `ContextualMeasureEmbedder` and `ContextualEmbedderMixin`, which adds the neighbourhood context of the `ContextualCountEmbedder` to other embedders
+- `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, one per theme type pair
 
 ### Changed
 
@@ -74,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
 - Helper columns used for stratification left in the train split by the `TrajectoryDataset.train_test_split` method
 - Docstrings of the `train_test_split` methods in datasets now state that `force_split=True` discards rows from the overwritten split
+- `OSMWayLoader` matching any substring of `"oneway"` in `osm_tags_flat` instead of exact `"oneway"`, and checking `gdf_edges_raw.empty` twice instead of `gdf_nodes_raw.empty or gdf_edges_raw.empty`
 
 ## [0.10.2] - 2025-11-04
 

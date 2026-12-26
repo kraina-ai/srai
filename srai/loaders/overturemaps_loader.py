@@ -7,7 +7,7 @@ on the s3 bucket.
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Literal, Optional, Union
+from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import geopandas as gpd
 from shapely.geometry.base import BaseGeometry
@@ -15,6 +15,9 @@ from shapely.geometry.base import BaseGeometry
 from srai._optional import import_optional_dependencies
 from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, WGS84_CRS
 from srai.loaders._base import Loader
+
+if TYPE_CHECKING:  # pragma: no cover
+    from overturemaestro.data_downloader import PYARROW_FILTER
 
 
 class OvertureMapsLoader(Loader):
@@ -47,6 +50,7 @@ class OvertureMapsLoader(Loader):
         max_workers: Optional[int] = None,
         places_use_primary_category_only: bool = False,
         places_minimal_confidence: float = 0.75,
+        pyarrow_filters: Optional[list[Optional["PYARROW_FILTER"]]] = None,
     ) -> None:
         """
         Initialize Overture Maps loader.
@@ -76,6 +80,13 @@ class OvertureMapsLoader(Loader):
                 category for places. Defaults to False.
             places_minimal_confidence (float, optional): Minimal confidence level for the places
                 dataset. Defaults to 0.75.
+            pyarrow_filters (Optional[list[Optional[PYARROW_FILTER]]], optional): List of PyArrow
+                filters used to select features, one filter (or None) per theme type pair. Must be
+                the same length as the list of theme type pairs. A single filter is an expression
+                or a list of conditions, e.g. `[("class", "!=", "bicycle_rental")]`. If a condition
+                uses a nested field, the filter has to be a list of lists of conditions, e.g.
+                `[[(("taxonomy", "primary"), "=", "museum")]]`. Features with a null value in the
+                filtered field are removed, also by the `!=` operator. Defaults to None.
         """
         import_optional_dependencies(dependency_group="overturemaps", modules=["overturemaestro"])
         self.theme_type_pairs = theme_type_pairs
@@ -87,6 +98,7 @@ class OvertureMapsLoader(Loader):
         self.max_workers = max_workers
         self.places_minimal_confidence = places_minimal_confidence
         self.places_use_primary_category_only = places_use_primary_category_only
+        self.pyarrow_filters = pyarrow_filters
 
     def load(
         self,
@@ -136,6 +148,7 @@ class OvertureMapsLoader(Loader):
                 max_workers=self.max_workers,
                 places_minimal_confidence=self.places_minimal_confidence,
                 places_use_primary_category_only=self.places_use_primary_category_only,
+                pyarrow_filters=self.pyarrow_filters,
             )
         else:
             features_gdf = convert_geometry_to_wide_form_geodataframe_for_all_types(
@@ -149,6 +162,7 @@ class OvertureMapsLoader(Loader):
                 max_workers=self.max_workers,
                 places_minimal_confidence=self.places_minimal_confidence,
                 places_use_primary_category_only=self.places_use_primary_category_only,
+                pyarrow_filters=self.pyarrow_filters,
             )
 
         features_gdf.index.name = FEATURES_INDEX

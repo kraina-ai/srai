@@ -1,4 +1,47 @@
 """Tests for OvertureMapsLoader."""
+
+from typing import Any, Optional
+
+import geopandas as gpd
+import pytest
+from shapely import box
+
+from srai.constants import WGS84_CRS
+from srai.loaders import OvertureMapsLoader
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "theme_type_pairs,function_name",
+    [
+        (
+            [("base", "infrastructure"), ("base", "water")],
+            "convert_geometry_to_wide_form_geodataframe_for_multiple_types",
+        ),
+        (None, "convert_geometry_to_wide_form_geodataframe_for_all_types"),
+    ],
+)
+def test_pyarrow_filters_are_passed(
+    theme_type_pairs: Optional[list[tuple[str, str]]],
+    function_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test if PyArrow filters are passed to the OvertureMaestro functions."""
+    passed_kwargs: dict[str, Any] = {}
+
+    def mock_convert(**kwargs: Any) -> gpd.GeoDataFrame:
+        passed_kwargs.update(kwargs)
+        return gpd.GeoDataFrame({"feature": [True]}, geometry=[box(0, 0, 1, 1)], crs=WGS84_CRS)
+
+    monkeypatch.setattr(f"overturemaestro.advanced_functions.{function_name}", mock_convert)
+
+    pyarrow_filters = [[("class", "!=", "bicycle_rental")], None]
+    OvertureMapsLoader(theme_type_pairs=theme_type_pairs, pyarrow_filters=pyarrow_filters).load(
+        box(0, 0, 1, 1)
+    )
+
+    assert passed_kwargs["pyarrow_filters"] == pyarrow_filters
+
+
 # TODO: decide what to do with OvertureMaps test after 60 day retention rule
 # NOTE: maybe download cached file locally and add to the test files from a current release version
 # from typing import Optional
