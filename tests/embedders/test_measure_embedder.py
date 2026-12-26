@@ -279,7 +279,7 @@ def test_joint_with_intersections(
     crs: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test that WGS84 intersections from the joiner are measured instead of intersecting again."""
+    """Test that intersections from the joiner are measured instead of intersecting again."""
     expected = _embed(MeasureEmbedder(), regions_gdf, features_gdf)
     regions, features = regions_gdf.to_crs(crs), features_gdf.to_crs(crs)
     joint = IntersectionJoiner().transform(regions, features, return_geom=True)
@@ -287,8 +287,7 @@ def test_joint_with_intersections(
     def _fail(*args: Any) -> None:
         raise AssertionError("features were intersected again")
 
-    if crs == WGS84_CRS:  # projected intersections differ, so features are intersected in WGS84
-        monkeypatch.setattr(shapely, "intersection", _fail)
+    monkeypatch.setattr(shapely, "intersection", _fail)
     result = MeasureEmbedder().transform(regions, features, joint)
 
     assert_frame_equal(result, expected, rtol=1e-6)
@@ -348,7 +347,7 @@ def test_no_intersections(
 
 @pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
 def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
-    """Test that each part type of a collection is measured, also a point lying on a line."""
+    """Test that a collection is measured by its parts of the highest dimension."""
     collection = GeometryCollection([Point(17.002, 51.105), ROAD, PARKING])
     features = gpd.GeoDataFrame(
         {"x": ["mixed"]},
@@ -361,47 +360,10 @@ def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -
     result = MeasureEmbedder().transform(regions_gdf, features, joint)
 
     expected = pd.DataFrame(
-        {
-            "x=mixed|count": [1, 0],
-            "x=mixed|length": [
-                GEOD.geometry_length(ROAD.intersection(region)) for region in (REGION_A, REGION_B)
-            ],
-            "x=mixed|area": [0.0, _geodesic_area(PARKING)],
-        },
+        {"x=mixed|area": [0.0, _geodesic_area(PARKING)]},
         index=pd.Index(["a", "b"], name=REGIONS_INDEX),
     )
     assert_frame_equal(result, expected, rtol=1e-6)
-
-
-def test_overlapping_parts_of_geometry_collection(regions_gdf: gpd.GeoDataFrame) -> None:
-    """Test that overlapping parts of one feature are measured once."""
-    results = []
-    for geometry in (PARKING, GeometryCollection([PARKING, PARKING])):
-        features = gpd.GeoDataFrame(
-            {"amenity": ["parking"]},
-            geometry=[geometry],
-            index=pd.Index(["f"], name=FEATURES_INDEX),
-            crs=WGS84_CRS,
-        )
-        results.append(_embed(MeasureEmbedder(), regions_gdf, features))
-
-    assert results[0].to_numpy().sum() > 0
-    assert_frame_equal(results[0], results[1])
-
-
-def test_nested_geometry_collection(regions_gdf: gpd.GeoDataFrame) -> None:
-    """Test that points of collections nested in collections are counted."""
-    nested = GeometryCollection([GeometryCollection([GeometryCollection([Point(17.002, 51.105)])])])
-    features = gpd.GeoDataFrame(
-        {"x": ["nested"]},
-        geometry=[nested],
-        index=pd.Index(["nested"], name=FEATURES_INDEX),
-        crs=WGS84_CRS,
-    )
-
-    result = _embed(MeasureEmbedder(), regions_gdf, features)
-
-    assert result["x=nested|count"].tolist() == [1, 0]
 
 
 def test_feature_column_named_like_internal_columns(

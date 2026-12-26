@@ -50,7 +50,6 @@ _EQUAL_AREA_CRS = "EPSG:6933"  # WGS 84 / NSIDC EASE-Grid 2.0 Global, cylindrica
 # edges are straight in WGS84 coordinates, like in the intersection; densified edges keep sums of
 # split features equal to the whole (a 20-degree edge drifts by up to a few percent otherwise)
 _MAX_SEGMENT_DEGREES = 0.01
-_MULTI_PART_TYPE_IDS = (4, 5, 6, 7)  # MultiPoint, MultiLineString, MultiPolygon, GeometryCollection
 # internal column names, unlike feature columns
 _MEASURE = "__measure_name"
 _VALUE = "__measure_value"
@@ -163,21 +162,20 @@ class MeasureEmbedder(CountEmbedder):
         gives a column for each of them. Without `expected_output_features`
         only the measures of geometry types present in features_gdf are returned.
         `expected_output_measures` replaces them with chosen measures for given features. A geometry
-        collection is split by geometry type into multi-part points, lines and polygons, each
-        measured like a separate feature with the same values. Overlapping parts of the same type
-        are measured once, as they belong to one feature. Geometries are measured in WGS84, after
-        reprojecting them if needed, with edges taken as straight lines in WGS84 coordinates like in
-        the intersection: edges longer than 0.01 degree are densified before measuring, so a feature
-        cut into pieces gives the same sums as the whole feature.
+        collection is measured by its parts of the highest dimension, e.g. only by the area of its
+        polygons. Geometries are measured in WGS84, after reprojecting them if needed, with edges
+        taken as straight lines in WGS84 coordinates like in the intersection: edges longer than
+        0.01 degree are densified before measuring, so a feature cut into pieces gives the same sums
+        as the whole feature.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
             features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
             joint_gdf (gpd.GeoDataFrame): Joiner result with region-feature multi-index.
-                If it has a geometry column (`IntersectionJoiner` with `return_geom=True`) in WGS84
-                (or without a CRS), its geometries are measured as the parts of features inside
-                regions. Otherwise features are intersected with regions here in WGS84, after
-                repairing invalid geometries.
+                If it has a geometry column (`IntersectionJoiner` with `return_geom=True`), its
+                geometries are measured as the parts of features inside regions. Otherwise
+                features are intersected with regions here in WGS84, after repairing invalid
+                geometries.
 
         Returns:
             pd.DataFrame: Embedding for each region in regions_gdf.
@@ -209,37 +207,23 @@ class MeasureEmbedder(CountEmbedder):
 
         regions = _to_wgs84(regions_gdf)
         features = _to_wgs84(features_gdf)
-        region_ids = joint_gdf.index.get_level_values(0)
-        feature_ids = joint_gdf.index.get_level_values(1)
         # The measure follows the type of a feature, not of its parts inside a region, so
-        # a polygon touching a region adds no length. Collections give a component per type.
-        geometries = features.to_numpy()
-        owners, dimensions, components = _components(geometries)
-        rows = pd.DataFrame(
-            {"pair": np.arange(len(joint_gdf)), "owner": features.index.get_indexer(feature_ids)}
-        ).merge(pd.DataFrame({"owner": owners, "component": np.arange(len(owners))}), on="owner")
-        pair_rows, component_rows = rows["pair"].to_numpy(), rows["component"].to_numpy()
-
-        parts = np.empty(len(rows), dtype=object)
-        from_joint = np.zeros(len(rows), dtype=bool)
-        if GEOMETRY_COLUMN in joint_gdf.columns and (
-            joint_gdf.crs is None or joint_gdf.crs.equals(WGS84_CRS)
-        ):
-            # the joiner intersected whole features in WGS84, enough for single-type ones
-            from_joint = shapely.get_type_id(geometries[owners[component_rows]]) != 7
-            parts[from_joint] = joint_gdf.geometry.to_numpy()[pair_rows[from_joint]]
-        to_intersect = ~from_joint
-        if to_intersect.any():
-            needed = np.unique(component_rows[to_intersect])
-            invalid = needed[~shapely.is_valid(components[needed])]
-            components[invalid] = shapely.make_valid(components[invalid])
-            parts[to_intersect] = shapely.intersection(
-                components[component_rows[to_intersect]],
-                regions.reindex(region_ids[pair_rows[to_intersect]]).to_numpy(),
+        # a polygon touching a region adds no length. Collections have their highest dimension.
+        geometries = features.to_numpy().copy()
+        dimensions = shapely.get_dimensions(geometries)
+        feature_rows = features.index.get_indexer(joint_gdf.index.get_level_values(1))
+        if GEOMETRY_COLUMN in joint_gdf.columns:
+            parts = _to_wgs84(joint_gdf).to_numpy()
+        else:
+            invalid = ~shapely.is_valid(geometries)
+            geometries[invalid] = shapely.make_valid(geometries[invalid])
+            parts = shapely.intersection(
+                geometries[feature_rows],
+                regions.reindex(joint_gdf.index.get_level_values(0)).to_numpy(),
             )
 
-        row_dimensions = dimensions[component_rows]
-        measures = np.zeros(len(rows))
+        row_dimensions = dimensions[feature_rows]
+        measures = np.zeros(len(joint_gdf))
         for dimension, measure_parts in enumerate((_point_counts, _geodesic_lengths, _equal_areas)):
             is_type = row_dimensions == dimension
             measures[is_type] = measure_parts(parts[is_type])
@@ -247,7 +231,7 @@ class MeasureEmbedder(CountEmbedder):
         feature_encodings, feature_columns = self._encode_features(features_gdf)
         # types are set, as a joint without any rows has no values to infer them from
         rows_df = (
-            pl.from_pandas(joint_gdf[[]], include_index=True)[pair_rows]
+            pl.from_pandas(joint_gdf[[]], include_index=True)
             .with_columns(
                 pl.Series(_MEASURE, _measure_names(row_dimensions), dtype=pl.String),
                 pl.Series(_VALUE, measures, dtype=pl.Float64),
@@ -298,7 +282,7 @@ class MeasureEmbedder(CountEmbedder):
 
         if self.expected_output_features is None:
             found = self._found_measures(
-                features.index[owners], dimensions, feature_encodings, feature_columns
+                features.index, dimensions, feature_encodings, feature_columns
             )
             output_columns = self._output_columns(feature_columns, found)
         else:
@@ -482,7 +466,7 @@ class MeasureEmbedder(CountEmbedder):
 
     def _found_measures(
         self,
-        component_ids: pd.Index,
+        feature_ids: pd.Index,
         dimensions: np.ndarray,
         feature_encodings: pl.LazyFrame,
         feature_columns: list[str],
@@ -490,7 +474,7 @@ class MeasureEmbedder(CountEmbedder):
         """Get the measures of geometry types found in features_gdf for each feature column."""
         feature_measures = pl.DataFrame(
             {
-                FEATURES_INDEX: pl.from_pandas(component_ids.to_series()),
+                FEATURES_INDEX: pl.from_pandas(feature_ids.to_series()),
                 _MEASURE: _measure_names(dimensions),
             }
         ).lazy()
@@ -568,52 +552,11 @@ def _to_wgs84(gdf: gpd.GeoDataFrame) -> gpd.GeoSeries:
     return gdf.geometry if gdf.crs is None else gdf.geometry.to_crs(WGS84_CRS)
 
 
-def _components(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Split geometries into components of a single geometry dimension.
-
-    A geometry collection gives a multi-part component for each dimension of its parts, so its
-    points are counted, its lines measured by length and its polygons by area. Other geometries
-    are a component of their own.
-
-    Returns:
-        tuple[np.ndarray, np.ndarray, np.ndarray]: Positions of the geometries the components
-        come from, dimensions of the components (-1 for missing geometries) and components.
-    """
-    is_collection = shapely.get_type_id(geometries) == 7
-    single = np.flatnonzero(~is_collection)
-    owners = [single]
-    dimensions = [shapely.get_dimensions(geometries[single])]
-    components = [geometries[single]]
-
-    parts, part_owners = _flat_parts(geometries[is_collection])
-    part_owners = np.flatnonzero(is_collection)[part_owners]
-    part_dimensions = shapely.get_dimensions(parts)
-    multi_part = (shapely.multipoints, shapely.multilinestrings, shapely.multipolygons)
-    for dimension, make_multi_part in enumerate(multi_part):
-        is_dimension = part_dimensions == dimension
-        dimension_owners, indices = np.unique(part_owners[is_dimension], return_inverse=True)
-        owners.append(dimension_owners)
-        dimensions.append(np.full(len(dimension_owners), dimension))
-        components.append(make_multi_part(parts[is_dimension], indices=indices))
-
-    return np.concatenate(owners), np.concatenate(dimensions), np.concatenate(components)
-
-
-def _flat_parts(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Get single-part geometries and their owner positions, also from nested collections."""
-    parts, part_owners = shapely.get_parts(geometries, return_index=True)
-    while np.isin(shapely.get_type_id(parts), _MULTI_PART_TYPE_IDS).any():
-        parts, subpart_owners = shapely.get_parts(parts, return_index=True)
-        part_owners = part_owners[subpart_owners]
-    return parts, part_owners
-
-
 def _typed_parts(
     geometries: np.ndarray, type_ids: tuple[int, ...]
 ) -> tuple[np.ndarray, np.ndarray]:
     """Get non-empty single-part geometries of given types and their owner positions."""
-    parts, part_owners = _flat_parts(geometries)
+    parts, part_owners = shapely.get_parts(geometries, return_index=True)
     is_type = np.isin(shapely.get_type_id(parts), type_ids) & ~shapely.is_empty(parts)
     return parts[is_type], part_owners[is_type]
 
