@@ -6,8 +6,6 @@ import json
 import struct
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
-from email.utils import format_datetime
 from pathlib import Path
 
 import httpx
@@ -208,20 +206,17 @@ def test_range_not_answered(monkeypatch: pytest.MonkeyPatch) -> None:
         VectorTiles(URL).tilejson()
 
 
-@pytest.mark.parametrize("delay", ["7", "date"])  # type: ignore
-def test_retry_after(monkeypatch: pytest.MonkeyPatch, delay: str) -> None:
-    """Test if HTTP 429 is retried after its Retry-After, in seconds or until a date."""
+def test_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if HTTP 429 is retried after the seconds of its Retry-After."""
     archive = versatiles(TILES)
     statuses: list[int] = []
     sleeps: list[float] = []
-    if delay == "date":
-        delay = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True)
 
     def handler(request: httpx.Request) -> httpx.Response:
         start, end = map(int, request.headers["Range"][len("bytes=") :].split("-"))
         statuses.append(429 if not statuses else 206)
         if statuses[-1] == 429:
-            return httpx.Response(429, headers={"Retry-After": delay})
+            return httpx.Response(429, headers={"Retry-After": "7"})
         return httpx.Response(206, content=archive[start : end + 1])
 
     async def sleep(seconds: float) -> None:
@@ -233,7 +228,7 @@ def test_retry_after(monkeypatch: pytest.MonkeyPatch, delay: str) -> None:
     )
     assert VectorTiles(URL).tilejson()["maxzoom"] == 10
     assert statuses[:2] == [429, 206]
-    assert sleeps[0] == 7 if delay == "7" else 20 < sleeps[0] <= 30
+    assert sleeps == [7]
 
 
 def test_wrong_source() -> None:

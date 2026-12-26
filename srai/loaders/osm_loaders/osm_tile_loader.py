@@ -8,10 +8,10 @@ import asyncio
 import json
 import math
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import geopandas as gpd
 from shapely.geometry.base import BaseGeometry
@@ -115,8 +115,8 @@ class OSMTileLoader:
         Args:
             zoom (int): zoom level of the tiles [1].
             style (Union[str, dict[str, Any]], optional): MapLibre style: a name of `TILE_STYLES`,
-                an URL of a style JSON, the style as a dict, or an URL template of raster tiles
-                (with `{z}`, `{x}` and `{y}`). Defaults to "VersaTiles.Colorful".
+                an URL of a style JSON (with absolute URLs), the style as a dict, or an URL template
+                of raster tiles (with `{z}`, `{x}` and `{y}`). Defaults to "VersaTiles.Colorful".
             symbols (Literal["all", "icons", "none"], optional): symbol layers of the style to
                 draw: all (labels and icons), icons without labels, or none. With "icons", the
                 layers of icons with text placed along lines (road shields) are left out, and icons
@@ -209,37 +209,27 @@ class OSMTileLoader:
         semaphore = asyncio.Semaphore(_PARALLEL_REQUESTS)
         counts = {"requests": 0, "bytes": 0}
         style = _resolve_style(self.style)
-        base: Optional[str] = None  # the URL a fetched style came from, after redirects
         async with _client() as client:
 
-            def count(size: int) -> None:
-                counts["bytes"] += size
-                if counts["bytes"] > _MAX_BYTES:
-                    raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
-
-            async def fetch(
-                url: str, final_url: Optional[Callable[[str], None]] = None
-            ) -> Optional[bytes]:
-                if base is not None and not urlparse(url).scheme:  # sprite, glyphs
-                    url = urljoin(base, url)
+            async def fetch(url: str) -> Optional[bytes]:
                 public = urlparse(url).hostname in _PUBLIC_SERVERS
                 if public:
                     counts["requests"] += 1
                     if counts["requests"] > _MAX_REQUESTS:
                         raise _limit_error(f"{_MAX_REQUESTS} requests")
                 async with semaphore:
+                    if public and counts["bytes"] > _MAX_BYTES:
+                        raise _limit_error(f"{_MAX_BYTES // 1024**2} MB")
+                    data = await _request(client, url)
                     if public:
-                        count(0)  # loads before this one may have spent the bytes
-                    count_public = count if public else None
-                    return await _request(client, url, count=count_public, final_url=final_url)
+                        counts["bytes"] += len(data or b"")
+                    return data
 
             if isinstance(style, str):
-                urls = [style]
-                data = await fetch(style, urls.append)
+                data = await fetch(style)
                 if data is None:
                     raise ValueError(f"Style not found: {style}")
-                base = urls[-1]
-                style = _absolute_sources(json.loads(data), base)
+                style = json.loads(data)
             style = _with_symbols(style, self.symbols)
             used = {layer.get("source") for layer in style.get("layers", [])}
             archives = {}
@@ -300,18 +290,6 @@ def _resolve_style(style: Union[str, dict[str, Any]]) -> Union[str, dict[str, An
         layer = {"id": "tiles", "type": "raster", "source": "tiles"}
         return {"version": 8, "sources": {"tiles": source}, "layers": [layer]}
     return TILE_STYLES.get(style, style)
-
-
-def _absolute_sources(style: dict[str, Any], base: str) -> dict[str, Any]:
-    """Return `style` with the relative URLs of its sources resolved against `base`."""
-    sources = {}
-    for name, source in style.get("sources", {}).items():
-        sources[name] = absolute = source.copy()
-        if "url" in source:
-            absolute["url"] = urljoin(base, source["url"])
-        if "tiles" in source:
-            absolute["tiles"] = [urljoin(base, url) for url in source["tiles"]]
-    return style | {"sources": sources}
 
 
 def _with_symbols(style: dict[str, Any], symbols: Symbols) -> dict[str, Any]:

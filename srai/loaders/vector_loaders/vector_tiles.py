@@ -8,7 +8,6 @@ downloaded with HTTP range requests and kept in a local MBTiles file, so each is
 
 import asyncio
 import contextlib
-import email.utils
 import gzip
 import hashlib
 import json
@@ -18,7 +17,6 @@ import struct
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union, cast
 from urllib.parse import urlparse
@@ -430,8 +428,8 @@ class _MBTiles:
         }
 
     @contextlib.contextmanager
-    def _connect(self, path: Optional[Path] = None) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(path or self.path)
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self.path)
         try:
             with connection:
                 yield connection
@@ -517,19 +515,13 @@ def _client() -> "httpx.AsyncClient":
 
 
 async def _request(
-    client: "httpx.AsyncClient",
-    url: str,
-    headers: Optional[dict[str, str]] = None,
-    count: Optional[Callable[[int], None]] = None,
-    final_url: Optional[Callable[[str], None]] = None,
+    client: "httpx.AsyncClient", url: str, headers: Optional[dict[str, str]] = None
 ) -> Optional[bytes]:
     """
     Return the resource at `url`, None if missing.
 
     Errors of the network and the server and HTTP 429 are retried, after its Retry-After. A request
     of a range must be answered with it: a server sending the whole file instead is an error.
-    `count` is called with the size of each part of the response read, and stops reading by raising.
-    `final_url` is called with the URL of the response, after redirects.
     """
     import httpx
 
@@ -544,33 +536,15 @@ async def _request(
                     response.raise_for_status()
                     if headers and "Range" in headers and response.status_code != 206:
                         raise RuntimeError(f"{url} does not answer requests of ranges")
-                    parts = []
-                    async for part in response.aiter_bytes():
-                        if count is not None:
-                            count(len(part))
-                        parts.append(part)
-                    if final_url is not None:
-                        final_url(str(response.url))
-                    return b"".join(parts)
-                wait = _retry_after(response.headers.get("Retry-After", ""), wait)
+                    content: bytes = await response.aread()
+                    return content
+                retry_after = response.headers.get("Retry-After", "")
+                wait = float(retry_after) if retry_after.isdigit() else wait
         except httpx.TransportError:
             if last:
                 raise
         await asyncio.sleep(wait)
     raise AssertionError("unreachable")  # pragma: no cover
-
-
-def _retry_after(value: str, default: float) -> float:
-    """Return the seconds to wait by a Retry-After header: its seconds or until its date."""
-    if value.isdigit():
-        return float(value)
-    try:
-        date = email.utils.parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return default
-    if date.tzinfo is None:
-        date = date.replace(tzinfo=timezone.utc)
-    return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
 
 
 def _run(coroutine: Coroutine[Any, Any, T]) -> T:

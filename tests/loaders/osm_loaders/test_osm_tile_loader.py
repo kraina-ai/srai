@@ -3,13 +3,11 @@
 import asyncio
 import json
 import tempfile
-from collections.abc import AsyncIterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional, Union
 
 import geopandas as gpd
-import httpx
 import pytest
 from functional import seq
 from PIL import Image
@@ -119,38 +117,13 @@ def test_raster_template(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(url.startswith(f"https://raster.test/{ZOOM}/") for url in urls)
 
 
-def test_relative_urls(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test if relative URLs of a style are resolved against its URL after redirects."""
-    blue = BytesIO()
-    Image.new("RGB", (256, 256), (0, 0, 255)).save(blue, "png")
-    style = {
-        "version": 8,
-        "sources": {"tiles": {"type": "raster", "tiles": ["tiles/{z}/{x}/{y}.png"]}},
-        "layers": [{"id": "tiles", "type": "raster", "source": "tiles"}],
-    }
-    urls: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        urls.append(str(request.url))
-        if request.url.path == "/style":
-            return httpx.Response(302, headers={"Location": "/v2/style.json"})
-        if request.url.path == "/v2/style.json":
-            return httpx.Response(200, json=style)
-        return httpx.Response(200, content=blue.getvalue())
-
-    transport = httpx.MockTransport(handler)
-    client = lambda: httpx.AsyncClient(transport=transport, follow_redirects=True)  # noqa: E731
-    monkeypatch.setattr(module, "_client", client)
-    loader = OSMTileLoader(zoom=ZOOM, style="https://maps.test/style")
-
-    assert _colors(loader.get_tile_by_x_y(560, 341)) == {(0, 0, 255)}
-    assert urls[:2] == ["https://maps.test/style", "https://maps.test/v2/style.json"]
-    assert len(urls) > 2
-    assert all(url.startswith("https://maps.test/v2/tiles/") for url in urls[2:])
-
-
-def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataFrame) -> None:
-    """Test if rendering stops at the limit of requests to the public servers."""
+@pytest.mark.parametrize(  # type: ignore
+    "limit,value,message", [("_MAX_REQUESTS", 2, "2 requests"), ("_MAX_BYTES", 10, "0 MB")]
+)
+def test_public_servers_limit(
+    monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataFrame, limit: str, value: int, message: str
+) -> None:
+    """Test if rendering stops at the limits of requests to and bytes from the public servers."""
     style = {
         "version": 8,
         "sources": {
@@ -163,34 +136,10 @@ def test_public_servers_limit(monkeypatch: pytest.MonkeyPatch, gdf: gpd.GeoDataF
         return json.dumps(style).encode() if url.endswith("/style") else None
 
     monkeypatch.setattr(module, "_request", get)
-    monkeypatch.setattr(module, "_MAX_REQUESTS", 2)
+    monkeypatch.setattr(module, limit, value)
     loader = OSMTileLoader(zoom=ZOOM, style="https://tiles.openfreemap.org/style")
-    with pytest.raises(ValueError, match="2 requests"):
+    with pytest.raises(ValueError, match=message):
         loader.load(gdf)
-
-
-def test_public_servers_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test if reading a response stops at the limit of bytes from the public servers."""
-    urls: list[str] = []
-    sent: list[bytes] = []
-
-    async def body() -> AsyncIterator[bytes]:
-        for _ in range(100):
-            sent.append(b"{}" * 4)
-            yield sent[-1]
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        urls.append(str(request.url))
-        return httpx.Response(200, content=body())
-
-    monkeypatch.setattr(
-        module, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    )
-    monkeypatch.setattr(module, "_MAX_BYTES", 10)
-    with pytest.raises(ValueError, match="MB"):
-        OSMTileLoader(zoom=ZOOM, style="OpenFreeMap.Liberty").get_tile_by_x_y(560, 341)
-    assert urls == [module.TILE_STYLES["OpenFreeMap.Liberty"]]
-    assert len(sent) < 5  # the rest of the response is not read
 
 
 def test_symbols() -> None:
@@ -336,13 +285,10 @@ def test_versatiles_sources() -> None:
             "tiles": ["https://tiles.versatiles.org/tiles/osm-vector/{z}/{x}/{y}"],
         },
         "other": {"type": "vector", "tiles": ["https://tiles.test/{z}/{x}/{y}"]},
-        "relative": {"type": "vector", "tiles": ["/tiles/osm-vector/{z}/{x}/{y}"]},
     }
-    style = module._absolute_sources({"sources": sources}, "https://tiles.versatiles.org/style")
-    stores = OSMTileLoader(zoom=ZOOM)._stores(style)
+    stores = OSMTileLoader(zoom=ZOOM)._stores({"sources": sources})
 
-    assert list(stores) == ["shortbread", "relative"]
-    assert stores["relative"] is stores["shortbread"]
+    assert list(stores) == ["shortbread"]
     assert stores["shortbread"].source == (
         "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
     )
