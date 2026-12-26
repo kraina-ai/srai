@@ -91,7 +91,7 @@ class OSMWayLoader(Loader):
         self.osm_keys = list(osm_way_tags.keys())
         self.osm_tags_flat = (
             seq(osm_way_tags.items())
-            .flat_map(lambda x: [f"{x[0]}-{v}" if x[0] not in ("oneway") else x[0] for v in x[1]])
+            .flat_map(lambda x: [f"{x[0]}-{v}" if x[0] != "oneway" else x[0] for v in x[1]])
             .distinct()
             .to_list()
         )
@@ -124,7 +124,7 @@ class OSMWayLoader(Loader):
         gdf_wgs84 = area.to_crs(crs=WGS84_CRS)
 
         gdf_nodes_raw, gdf_edges_raw = self._graph_from_gdf(gdf_wgs84)
-        if gdf_edges_raw.empty or gdf_edges_raw.empty:
+        if gdf_nodes_raw.empty or gdf_edges_raw.empty:
             raise LoadedDataIsEmptyException(
                 "It can happen when there is no road infrastructure in the given area."
             )

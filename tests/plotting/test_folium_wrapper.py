@@ -9,9 +9,10 @@ from rq_geo_toolkit.folium import MapLibreLayer
 from shapely.geometry import box
 
 from srai.constants import REGIONS_INDEX, WGS84_CRS
+from srai.neighbourhoods import AdjacencyNeighbourhood
 from srai.neighbourhoods.h3_neighbourhood import H3Neighbourhood
 from srai.plotting import plot_numeric_data, plot_regions
-from srai.plotting.folium_wrapper import _get_tiles, plot_neighbours
+from srai.plotting.folium_wrapper import _get_tiles, plot_all_neighbourhood, plot_neighbours
 from srai.regionalizers.geocode import geocode_to_region_gdf
 from srai.regionalizers.h3_regionalizer import H3Regionalizer
 
@@ -28,6 +29,27 @@ def test_wroclaw_neighbourhood_edge_case() -> None:
     neighbours_ids = neighbourhood_with_regions.get_neighbours(edge_region_id)
 
     plot_neighbours(regions_gdf, edge_region_id, neighbours_ids)
+
+
+def test_all_neighbourhood_colours() -> None:
+    """Test that neighbours are coloured by their distance, not as other regions."""
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=[box(x, 0, x + 1, 1) for x in range(4)],
+        index=gpd.pd.Index(["a", "b", "c", "d"], name=REGIONS_INDEX),
+        crs=WGS84_CRS,
+    )
+    neighbourhood = AdjacencyNeighbourhood(regions_gdf)
+
+    html = (
+        plot_all_neighbourhood(regions_gdf, "a", neighbourhood, neighbourhood_max_distance=2)
+        .get_root()
+        .render()
+    )
+
+    colours = re.findall(r'"__folium_color": "([^"]+)"', html)
+    selected, first, second, other = colours
+    assert len({selected, first, second, other}) == 4
+    assert other == "rgb(153, 153, 153)"
 
 
 @pytest.fixture  # type: ignore

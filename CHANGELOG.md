@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `union_and_explode` geometry helper: merges polygons with a coverage union, falling back to a full union for overlapping input, and splits all geometries into single parts
 - `A5Regionalizer` based on the [A5](https://a5geo.org/) equal-area pentagonal Discrete Global Grid System, using the `pya5` library
+- `A5Neighbourhood` for regions from the `A5Regionalizer`, using the `grid_disk` function of `pya5`, with optional neighbours sharing only a vertex
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `srai.loaders.vector_loaders` module with `VectorTiles`, the loaders of features of vector tiles and `render_styles`, drawing views of MapLibre styles from local archives of `VectorTiles` for `OSMTileLoader`
 - `VectorTilesLoader`, `ShortbreadLoader` and `ProtomapsLoader` loading features of vector tiles of an area in the format of the OpenStreetMap loaders, without GDAL, kept in GeoParquet files; by default from VersaTiles' planet of OpenStreetMap and the latest build of the planet of Protomaps
 - `SHORTBREAD_TILES` and `PROTOMAPS_TILES` filters of vector tiles schemas, and `SHORTBREAD_TILES_MEASURES` and `PROTOMAPS_TILES_MEASURES` of their measures for `MeasureEmbedder`
+- `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, one per theme type pair
 
 ### Changed
 
@@ -57,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `plot_all_neighbourhood` painting all neighbours with the colour of other regions, because `GeoDataFrame.explore` casts the distances to strings before matching them with the categories
 - `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell
 - `H3Regionalizer` crashing on geometries with Z coordinates
 - Mapping errors in `GEOFABRIK_LAYERS`: removed the separate `cycle`, `horse` and `foot` keys matching all roads with a `designated` value, `aeroway=aeroway` and duplicated values, added `leisure=pitch`, traffic barriers and calming and seven missing `landuse` classes
@@ -77,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
 - Helper columns used for stratification left in the train split by the `TrajectoryDataset.train_test_split` method
 - Docstrings of the `train_test_split` methods in datasets now state that `force_split=True` discards rows from the overwritten split
+- `OSMWayLoader` matching any substring of `"oneway"` in `osm_tags_flat` instead of exact `"oneway"`, and checking `gdf_edges_raw.empty` twice instead of `gdf_nodes_raw.empty or gdf_edges_raw.empty`
 
 ## [0.10.2] - 2025-11-04
 
