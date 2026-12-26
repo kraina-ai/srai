@@ -6,6 +6,8 @@ from collections.abc import Iterable
 from typing import Optional, Union
 
 import geopandas as gpd
+import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pyproj
 import shapely
@@ -17,6 +19,7 @@ from shapely.ops import transform as shapely_transform
 from shapely.ops import unary_union
 
 from srai.constants import (
+    EARTH_RADIUS_METERS,
     FEATURES_INDEX,
     FEATURES_INDEX_TYPE,
     REGIONS_INDEX,
@@ -175,6 +178,30 @@ def merge_disjointed_gdf_geometries(gdf: gpd.GeoDataFrame) -> MultiPolygon:
         MultiPolygon: Merged polygon
     """
     return merge_disjointed_polygons(list(gdf.geometry))
+
+
+def get_haversine_distances(
+    first: npt.NDArray[np.float64], second: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """
+    Get great-circle distances in meters between corresponding points.
+
+    Args:
+        first (npt.NDArray[np.float64]): Longitudes and latitudes in degrees, one point per row.
+        second (npt.NDArray[np.float64]): Longitudes and latitudes in degrees, one point per row.
+
+    Returns:
+        npt.NDArray[np.float64]: Distance for each row.
+    """
+    (lon1, lat1), (lon2, lat2) = np.radians(first).T, np.radians(second).T
+    a = (
+        np.sin((lat2 - lat1) / 2) ** 2
+        + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    )
+    distances: npt.NDArray[np.float64] = (
+        2 * EARTH_RADIUS_METERS * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
+    )
+    return distances
 
 
 def get_geometry_hash(geometry: BaseGeometry) -> str:

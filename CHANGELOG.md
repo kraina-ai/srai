@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
+- Functions `spatial_split` and `spatial_kfold` for splitting points into any number of splits or folds using H3 cells or custom non-overlapping geometries [#546](https://github.com/kraina-ai/srai/issues/546)
+- Option to pass GeoSeries, list of points or list of (longitude, latitude) pairs with a list of target values to the `train_test_spatial_split` function [#546](https://github.com/kraina-ai/srai/issues/546)
+- `return_points` parameter in the `spatial_split` function to get the points of each split instead of their positions
+- `keep_clusters`, `cluster_distance` and `cluster_neighbours` parameters in the spatial splitting functions, keeping clusters of close points in a single split
+- Example notebooks for the spatial splitting functions in the `examples/use_cases/spatial_split` directory, with the spatial splitting tutorial moved there
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 - `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, one per theme type pair
 
@@ -35,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
 - `max_meters_between_points` of the `VoronoiRegionalizer` has to be positive and is checked when the regionalizer is created (a negative value kept only the ends of every edge)
+- `parent_h3_resolution` parameter of the `train_test_spatial_split` function replaced by `regions`, which takes an H3 resolution or custom geometries, and the keyword-only `h3_resolution` alternative
+- `train_test_spatial_split` assigns regions to the splits in the same way as `spatial_split`, which keeps the expected sizes closer with few regions: splits for a given `random_state` differ from the previous versions
+- Spatial splitting raises an error for missing or infinite target values, a non-numerical target without `categorical=True`, `n_bins` lower than 1, sizes given as a float greater or equal to 1, and if there are fewer regions than splits
 
 ### Deprecated
 
@@ -45,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for Python 3.9
 - `overpass` dependency
 - `pymap3d`, `haversine` and `spherical-geometry` dependencies of the `voronoi` group
+- `spatial_split_points` function, replaced by `spatial_split` with `return_points=True` (split statistics are printed with `verbose=True`)
 - GeoDataFrame seeds and multiprocessing parameters of the internal `generate_voronoi_regions` function, which takes a list of points (a GeoDataFrame raises a `TypeError`, the `VoronoiRegionalizer` still takes one)
 
 ### Fixed
@@ -68,6 +77,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Missing and empty geometries in the seeds of the `VoronoiRegionalizer` are skipped instead of raising an error, also in a list of seeds, which keeps positions in the list as the index of regions
 - Overlapping `VoronoiRegionalizer` regions next to the poles for dense grids of seeds (long, thin regions at the border of a grid)
 - `VoronoiRegionalizer` seeds closer than a few meters to another seed lying outside their own region: edges get more points next to close seeds and Voronoi vertices are computed precisely
+- Spatial splitting duplicated rows and shared them between splits if the index wasn't unique
+- Spatial splitting dropped rows with missing target values
+- Spatial splitting ignored the CRS of the points
+- Spatial splitting failed for a constant target, the same number of points in all cells and categorical data type
+- Spatial splitting treated target columns named `count` and `h3` as reserved ones
+- Spatial splitting could return an empty split
+- Spatial splitting didn't stratify the target with one dominating value
+- Spatial splitting time growing quadratically with the number of cells
 - Helper columns used for stratification left in the train split by the `TrajectoryDataset.train_test_split` method
 - Docstrings of the `train_test_split` methods in datasets now state that `force_split=True` discards rows from the overwritten split
 - `OSMWayLoader` matching any substring of `"oneway"` in `osm_tags_flat` instead of exact `"oneway"`, and checking `gdf_edges_raw.empty` twice instead of `gdf_nodes_raw.empty or gdf_edges_raw.empty`
