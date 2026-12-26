@@ -281,3 +281,19 @@ def test_label_points_dropped(tmp_path: Path) -> None:
     assert features.loc["water/1", "geometry"].equals(lake)
     assert features.loc["water/2", "geometry"].equals(Point(2, 2))
     assert features.loc["water/1/fountain", "water"] == "fountain"
+
+
+def test_invalid_pieces(tmp_path: Path) -> None:
+    """Test if overlapping polygons, which GEOS can fail to intersect, are repaired."""
+    pieces = pd.DataFrame(
+        {
+            "mvt_layer": ["land"],
+            "mvt_id": [1],
+            "value": ["forest"],
+            "geometry": [MultiPolygon([box(0, 0, 2, 2), box(0, 0, 2, 1)])],
+        }
+    )
+    loader = VectorTilesLoader(SHORTBREAD_FILE, {"land": "forest"}, storage_path=tmp_path)
+    features = loader._features(pieces, Point(1, 1).buffer(0.7))
+
+    assert features.loc["land/1", "geometry"].equals(box(0, 0, 2, 2))

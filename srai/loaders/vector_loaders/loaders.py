@@ -210,11 +210,11 @@ class VectorTilesLoader(Loader):
         label = is_point & valued.isin(valued[~is_point]).to_numpy()
         ids = ids.where(~(is_point & ids.isin(ids[~is_point]).to_numpy()), valued)
         pieces, ids, geometries = pieces[~label], ids[~label], geometries[~label]
-        pieces = pieces.assign(id=ids)[ids.isin(ids[shapely.intersects(geometries, area)])]
-        geometries = pieces["geometry"].to_numpy()
-        repeated = pieces["id"].duplicated(keep=False).to_numpy()
-        invalid = repeated & ~shapely.is_valid(geometries)
+        invalid = ~shapely.is_valid(geometries)  # GEOS can fail to intersect or merge them
         geometries[invalid] = shapely.make_valid(geometries[invalid])
+        near = ids.isin(ids[shapely.intersects(geometries, area)]).to_numpy()
+        pieces, geometries = pieces.assign(id=ids)[near], geometries[near]
+        repeated = pieces["id"].duplicated(keep=False).to_numpy()
         first = ~pieces["id"].duplicated().to_numpy()
         merged = pd.Series(geometries[repeated]).groupby(pieces["id"].to_numpy()[repeated])
         geometry = pd.Series(geometries[first], index=pieces["id"].to_numpy()[first])
