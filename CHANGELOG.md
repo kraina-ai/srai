@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `A5Neighbourhood` for regions from the `A5Regionalizer`, using the `grid_disk` function of `pya5`, with optional neighbours sharing only a vertex
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
+- `log1p_counts` parameter of `Hex2VecEmbedder` (on by default) and `negative_sample_areas` in `Hex2VecEmbedder.fit` to sample negatives within given areas (e.g. cities)
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 - `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, one per theme type pair
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- Default `Hex2VecEmbedder` encoder sizes `[256, 128, 64]`, batch size 512, AdamW with weight decay 0.1 and an adaptive learning rate: 15% of the regions held out in spatial blocks, the rate halved when the validation loss stops improving, training stopped at 1% of it with the weights of the best validation epoch, `max_epochs` 100 as an upper bound (too few regions for a validation set: a constant rate for `max_epochs`, default 3, with a warning). The paper's training: `encoder_sizes=[150, 75, 50]`, `log1p_counts=False` and `Hex2VecModel(weight_decay=0)` trained directly; the example notebook shows training the model directly with another schedule
 - Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
@@ -71,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Helper columns used for stratification left in the train split by the `TrajectoryDataset.train_test_split` method
 - Docstrings of the `train_test_split` methods in datasets now state that `force_split=True` discards rows from the overwritten split
 - `OSMWayLoader` matching any substring of `"oneway"` in `osm_tags_flat` instead of exact `"oneway"`, and checking `gdf_edges_raw.empty` twice instead of `gdf_nodes_raw.empty or gdf_edges_raw.empty`
+
+### Fixed
+
+- Hex2Vec: anchor sampled as its own negative, training on empty regions, endless negative sampling without candidates, `count_subcategories` not saved
 
 ## [0.10.2] - 2025-11-04
 
