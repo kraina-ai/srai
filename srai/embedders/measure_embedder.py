@@ -161,21 +161,23 @@ class MeasureEmbedder(CountEmbedder):
         column holding features of several geometry types (e.g. points and polygons of amenities)
         gives a column for each of them. Without `expected_output_features`
         only the measures of geometry types present in features_gdf are returned.
-        `expected_output_measures` replaces them with chosen measures for given features. A geometry
-        collection is measured by its parts of the highest dimension, e.g. only by the area of its
-        polygons. Geometries are measured in WGS84, after reprojecting them if needed, with edges
-        taken as straight lines in WGS84 coordinates like in the intersection: edges longer than
-        0.01 degree are densified before measuring, so a feature cut into pieces gives the same sums
-        as the whole feature.
+        `expected_output_measures` replaces them with chosen measures for given features. Parts of a
+        geometry collection are measured like separate features with the same values: its points
+        are counted, its lines give length and its polygons area. If the intersection of a feature
+        with a region is a collection, only its parts of the type of the feature are measured.
+        Geometries are measured in WGS84, after reprojecting them if needed, with edges taken as
+        straight lines in WGS84 coordinates like in the intersection: edges longer than 0.01 degree
+        are densified before measuring, so a feature cut into pieces gives the same sums as the
+        whole feature.
 
         Args:
             regions_gdf (gpd.GeoDataFrame): Region indexes and geometries.
             features_gdf (gpd.GeoDataFrame): Feature indexes, geometries and feature values.
             joint_gdf (gpd.GeoDataFrame): Joiner result with region-feature multi-index.
                 If it has a geometry column (`IntersectionJoiner` with `return_geom=True`), its
-                geometries are measured as the parts of features inside regions. Otherwise
-                features are intersected with regions here in WGS84, after repairing invalid
-                geometries.
+                geometries are measured as the parts of features inside regions. Otherwise, or if
+                any feature is a geometry collection, features are intersected with regions here in
+                WGS84, after repairing invalid geometries.
 
         Returns:
             pd.DataFrame: Embedding for each region in regions_gdf.
@@ -207,23 +209,30 @@ class MeasureEmbedder(CountEmbedder):
 
         regions = _to_wgs84(regions_gdf)
         features = _to_wgs84(features_gdf)
-        # The measure follows the type of a feature, not of its parts inside a region, so
-        # a polygon touching a region adds no length. Collections have their highest dimension.
-        geometries = features.to_numpy().copy()
-        dimensions = shapely.get_dimensions(geometries)
-        feature_rows = features.index.get_indexer(joint_gdf.index.get_level_values(1))
-        if GEOMETRY_COLUMN in joint_gdf.columns:
-            parts = _to_wgs84(joint_gdf).to_numpy()
+        region_ids = joint_gdf.index.get_level_values(0)
+        feature_ids = joint_gdf.index.get_level_values(1)
+        # Parts of collections are split before the intersection, which drops lines and points
+        # lying inside polygons of the same collection.
+        geometries, owners = _split_collections(features.to_numpy())
+        rows = pd.DataFrame(
+            {"pair": np.arange(len(joint_gdf)), "owner": features.index.get_indexer(feature_ids)}
+        ).merge(pd.DataFrame({"owner": owners, "part": np.arange(len(owners))}), on="owner")
+        pairs = rows["pair"].to_numpy()
+        has_collections = (features.geom_type == "GeometryCollection").any()
+        if GEOMETRY_COLUMN in joint_gdf.columns and not has_collections:
+            parts = _to_wgs84(joint_gdf).to_numpy()[pairs]
         else:
             invalid = ~shapely.is_valid(geometries)
             geometries[invalid] = shapely.make_valid(geometries[invalid])
             parts = shapely.intersection(
-                geometries[feature_rows],
-                regions.reindex(joint_gdf.index.get_level_values(0)).to_numpy(),
+                geometries[rows["part"]], regions.reindex(region_ids[pairs]).to_numpy()
             )
 
-        row_dimensions = dimensions[feature_rows]
-        measures = np.zeros(len(joint_gdf))
+        # The measure follows the type of a feature (or a part of a collection), not of its pieces
+        # inside a region, so a polygon touching a region adds no length.
+        dimensions = shapely.get_dimensions(geometries)
+        row_dimensions = dimensions[rows["part"]]
+        measures = np.zeros(len(rows))
         for dimension, measure_parts in enumerate((_point_counts, _geodesic_lengths, _equal_areas)):
             is_type = row_dimensions == dimension
             measures[is_type] = measure_parts(parts[is_type])
@@ -231,7 +240,7 @@ class MeasureEmbedder(CountEmbedder):
         feature_encodings, feature_columns = self._encode_features(features_gdf)
         # types are set, as a joint without any rows has no values to infer them from
         rows_df = (
-            pl.from_pandas(joint_gdf[[]], include_index=True)
+            pl.from_pandas(joint_gdf[[]], include_index=True)[pairs]
             .with_columns(
                 pl.Series(_MEASURE, _measure_names(row_dimensions), dtype=pl.String),
                 pl.Series(_VALUE, measures, dtype=pl.Float64),
@@ -282,7 +291,7 @@ class MeasureEmbedder(CountEmbedder):
 
         if self.expected_output_features is None:
             found = self._found_measures(
-                features.index, dimensions, feature_encodings, feature_columns
+                features.index[owners], dimensions, feature_encodings, feature_columns
             )
             output_columns = self._output_columns(feature_columns, found)
         else:
@@ -550,6 +559,17 @@ def _tag_allows(explicit: Optional[tuple[Measure, ...]], measure: str) -> bool:
 def _to_wgs84(gdf: gpd.GeoDataFrame) -> gpd.GeoSeries:
     """Get geometries in WGS84, assuming WGS84 if the CRS is not set."""
     return gdf.geometry if gdf.crs is None else gdf.geometry.to_crs(WGS84_CRS)
+
+
+def _split_collections(geometries: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Get geometries with collections split into their parts, and positions of their owners."""
+    is_collection = shapely.get_type_id(geometries) == 7
+    singles, collections = np.flatnonzero(~is_collection), np.flatnonzero(is_collection)
+    parts, part_owners = shapely.get_parts(geometries[collections], return_index=True)
+    return (
+        np.concatenate([geometries[singles], parts]),
+        np.concatenate([singles, collections[part_owners]]),
+    )
 
 
 def _typed_parts(

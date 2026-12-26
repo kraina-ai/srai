@@ -347,11 +347,13 @@ def test_no_intersections(
 
 @pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
 def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
-    """Test that a collection is measured by its parts of the highest dimension."""
-    collection = GeometryCollection([Point(17.002, 51.105), ROAD, PARKING])
+    """Test that all parts of a collection are measured, also a line and a point in a polygon."""
+    park = box(
+        17.001, 51.101, 17.019, 51.109
+    )  # in both regions, with the road and the point inside
     features = gpd.GeoDataFrame(
         {"x": ["mixed"]},
-        geometry=[collection],
+        geometry=[GeometryCollection([park, ROAD, Point(17.002, 51.105)])],
         index=pd.Index(["mixed"], name=FEATURES_INDEX),
         crs=WGS84_CRS,
     )
@@ -359,11 +361,37 @@ def test_geometry_collection(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -
 
     result = MeasureEmbedder().transform(regions_gdf, features, joint)
 
+    clipped = [(ROAD.intersection(r), park.intersection(r)) for r in (REGION_A, REGION_B)]
     expected = pd.DataFrame(
-        {"x=mixed|area": [0.0, _geodesic_area(PARKING)]},
+        {
+            "x=mixed|count": [1, 0],
+            "x=mixed|length": [GEOD.geometry_length(road) for road, _ in clipped],
+            "x=mixed|area": [_geodesic_area(area) for _, area in clipped],
+        },
         index=pd.Index(["a", "b"], name=REGIONS_INDEX),
     )
+    assert (expected["x=mixed|length"] > 0).all()
     assert_frame_equal(result, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
+def test_line_touching_region(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
+    """Test that a line is measured if its intersection is a collection of a line and a point."""
+    line = LineString([(17.008, 51.108), (17.012, 51.108), (17.01, 51.106), (17.012, 51.104)])
+    inside = line.intersection(REGION_A)
+    assert inside.geom_type == "GeometryCollection"
+    features = gpd.GeoDataFrame(
+        {"x": ["road"]},
+        geometry=[line],
+        index=pd.Index(["road"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint = IntersectionJoiner().transform(regions_gdf, features, return_geom=return_geom)
+
+    result = MeasureEmbedder().transform(regions_gdf, features, joint)
+
+    assert list(result.columns) == ["x=road|length"]
+    assert result.loc["a", "x=road|length"] == pytest.approx(GEOD.geometry_length(inside.geoms[0]))
 
 
 def test_feature_column_named_like_internal_columns(
