@@ -414,14 +414,15 @@ class MeasureEmbedder(CountEmbedder):
         if self.count_subcategories or not (self._own_measures or self._default_measures):
             return feature_encodings.join(measures, how="cross")
         frames = []
+        factorized = {col: pd.factorize(features_gdf[col]) for col in feature_columns}
         for measure in (*MEASURES, _FEATURES):
             allowed = {}
-            for col in feature_columns:
-                tag_allows = {
-                    value: _tag_allows(self._subcategory_measures(col, str(value)), measure)
-                    for value in features_gdf[col].dropna().unique()
-                }
-                allowed[col] = [tag_allows.get(value, True) for value in features_gdf[col]]
+            for col, (codes, values) in factorized.items():
+                tag_allows = [
+                    _tag_allows(self._subcategory_measures(col, str(value)), measure)
+                    for value in values
+                ]
+                allowed[col] = np.array([*tag_allows, True])[codes]  # missing values have code -1
             frames.append(
                 pl.from_pandas(
                     pd.DataFrame(allowed, index=features_gdf.index), include_index=True
