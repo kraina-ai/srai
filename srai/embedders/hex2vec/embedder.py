@@ -255,6 +255,7 @@ class Hex2VecEmbedder(CountEmbedder):
                 if self.expected_output_features is not None
                 else None
             ),
+            "count_subcategories": self.count_subcategories,
         }
         self._save(path, embedder_config)
 
