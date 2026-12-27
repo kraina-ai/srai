@@ -22,7 +22,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from srai.constants import FORCE_TERMINAL
-from srai.embedders.count_embedder import CountEmbedder
+from srai.embedders.count_embedder import FEATURE_LEVEL_SEPARATOR, CountEmbedder
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 from srai.neighbourhoods import Neighbourhood
 from srai.neighbourhoods._base import IndexType
@@ -106,7 +106,8 @@ class ContextualCountEmbedder(CountEmbedder):
         Creates region embeddings by counting the frequencies of each feature value and applying
         a contextualization based on neighbours of regions. For each region, features will be
         altered based on the neighbours either by adding aggregated values dimished based on
-        distance, or by adding new separate columns with neighbour distance postfix.
+        distance, or by adding new separate columns with the neighbour distance as the last level
+        of their names (e.g. `amenity=pub|1`).
         Expects features_gdf to be in wide format with each column being a separate type of
         feature (e.g. amenity, leisure) and rows to hold values of these features for each object.
         The rows will hold numbers of this type of feature in each region. Numbers can be
@@ -166,7 +167,8 @@ class ContextualCountEmbedder(CountEmbedder):
         Generate embeddings for regions by concatenating different neighbourhood levels.
 
         Creates embedding by getting an average of a neighbourhood at a given distance and adding
-        those features as separate columns with a postfix added to feature name. This way,
+        those features as separate columns with the distance added to feature names after `|`
+        (e.g. `amenity=pub|0`, `amenity=pub|1`). This way,
         all neighbourhoods can be analyzed separately, but number of columns grows linearly with
         a distance.
 
@@ -181,7 +183,7 @@ class ContextualCountEmbedder(CountEmbedder):
         base_columns = list(counts_df.columns)
         number_of_base_columns = len(base_columns)
         columns = [
-            f"{column}_{distance}"
+            f"{column}{FEATURE_LEVEL_SEPARATOR}{distance}"
             for distance in range(self.neighbourhood_distance + 1)
             for column in base_columns
         ]

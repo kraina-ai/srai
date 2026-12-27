@@ -1,5 +1,6 @@
 """Hex2VecEmbedder tests."""
 
+import json
 import os
 from contextlib import nullcontext as does_not_raise
 from pathlib import Path
@@ -147,6 +148,27 @@ def test_embedder_save_load() -> None:
 
         # check type of model
         assert isinstance(loaded_embedder._model, Hex2VecModel)
+
+        # a model saved before the feature names format reads its `key_value` features
+        config_path = tmp_models_dir / "test_model" / "config.json"
+        config = json.loads(config_path.read_text())
+        del config["feature_names_format"]
+        config["embedder_config"]["expected_output_features"] = [
+            name.replace("=", "_", 1)
+            for name in config["embedder_config"]["expected_output_features"]
+        ]
+        config_path.write_text(json.dumps(config))
+        legacy_embedder = Hex2VecEmbedder.load(tmp_models_dir / "test_model")
+        assert_frame_equal(
+            result_df, legacy_embedder.transform(regions_gdf, features_gdf, joint_gdf), atol=1e-5
+        )
+
+        # and keeps them after saving it again
+        legacy_embedder.save(tmp_models_dir / "test_model")
+        resaved_embedder = Hex2VecEmbedder.load(tmp_models_dir / "test_model")
+        assert_frame_equal(
+            result_df, resaved_embedder.transform(regions_gdf, features_gdf, joint_gdf), atol=1e-5
+        )
 
         # safely clean up tmp_models directory
         (tmp_models_dir / "test_model" / "model.pt").unlink()

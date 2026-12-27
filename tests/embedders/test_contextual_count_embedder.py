@@ -66,8 +66,8 @@ def expected_embedding_df_concatenated_distance_0() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
         }
     )
 
@@ -82,10 +82,10 @@ def expected_embedding_df_concatenated_distance_1() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
-            "leisure_1": [1, 0.5, 0.5],
-            "amenity_1": [0.5, 1, 0.5],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
+            "leisure|1": [1, 0.5, 0.5],
+            "amenity|1": [0.5, 1, 0.5],
         },
     )
 
@@ -100,12 +100,12 @@ def expected_embedding_df_concatenated_distance_2() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
-            "leisure_1": [1, 0.5, 0.5],
-            "amenity_1": [0.5, 1, 0.5],
-            "leisure_2": [0, 0, 0],
-            "amenity_2": [0, 0, 0],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
+            "leisure|1": [1, 0.5, 0.5],
+            "amenity|1": [0.5, 1, 0.5],
+            "leisure|2": [0, 0, 0],
+            "amenity|2": [0, 0, 0],
         },
     )
 
@@ -120,12 +120,12 @@ def expected_embedding_df_concatenated_distance_2_median() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
-            "leisure_1": [1, 0.5, 0.5],
-            "amenity_1": [0.5, 1, 0.5],
-            "leisure_2": [0, 0, 0],
-            "amenity_2": [0, 0, 0],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
+            "leisure|1": [1, 0.5, 0.5],
+            "amenity|1": [0.5, 1, 0.5],
+            "leisure|2": [0, 0, 0],
+            "amenity|2": [0, 0, 0],
         },
     )
 
@@ -140,12 +140,12 @@ def expected_embedding_df_concatenated_distance_2_sum() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
-            "leisure_1": [2, 1, 1],
-            "amenity_1": [1, 2, 1],
-            "leisure_2": [0, 0, 0],
-            "amenity_2": [0, 0, 0],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
+            "leisure|1": [2, 1, 1],
+            "amenity|1": [1, 2, 1],
+            "leisure|2": [0, 0, 0],
+            "amenity|2": [0, 0, 0],
         },
     )
 
@@ -160,12 +160,12 @@ def expected_embedding_df_concatenated_distance_2_min() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
-            "leisure_1": [1, 0, 0],
-            "amenity_1": [0, 1, 0],
-            "leisure_2": [0, 0, 0],
-            "amenity_2": [0, 0, 0],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
+            "leisure|1": [1, 0, 0],
+            "amenity|1": [0, 1, 0],
+            "leisure|2": [0, 0, 0],
+            "amenity|2": [0, 0, 0],
         },
     )
 
@@ -180,12 +180,12 @@ def expected_embedding_df_concatenated_distance_2_max() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_0": [0, 1, 1],
-            "amenity_0": [1, 0, 1],
-            "leisure_1": [1, 1, 1],
-            "amenity_1": [1, 1, 1],
-            "leisure_2": [0, 0, 0],
-            "amenity_2": [0, 0, 0],
+            "leisure|0": [0, 1, 1],
+            "amenity|0": [1, 0, 1],
+            "leisure|1": [1, 1, 1],
+            "amenity|1": [1, 1, 1],
+            "leisure|2": [0, 0, 0],
+            "amenity|2": [0, 0, 0],
         },
     )
 
@@ -200,9 +200,9 @@ def expected_subcategories_embedding_df_squashed_distance_0() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre": [0, 0, 1],
-            "leisure_playground": [0, 1, 0],
-            "amenity_pub": [1, 0, 1],
+            "leisure=adult_gaming_centre": [0, 0, 1],
+            "leisure=playground": [0, 1, 0],
+            "amenity=pub": [1, 0, 1],
         },
     )
 
@@ -217,9 +217,9 @@ def expected_subcategories_embedding_df_squashed_distance_1() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre": [0.125, 0.125, 1],
-            "leisure_playground": [0.125, 1, 0.125],
-            "amenity_pub": [1.125, 0.25, 1.125],
+            "leisure=adult_gaming_centre": [0.125, 0.125, 1],
+            "leisure=playground": [0.125, 1, 0.125],
+            "amenity=pub": [1.125, 0.25, 1.125],
         },
     )
 
@@ -234,9 +234,9 @@ def expected_subcategories_embedding_df_concatenated_distance_0() -> pd.DataFram
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
         },
     )
 
@@ -251,12 +251,12 @@ def expected_subcategories_embedding_df_concatenated_distance_1() -> pd.DataFram
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "leisure_adult_gaming_centre_1": [0.5, 0.5, 0],
-            "leisure_playground_1": [0.5, 0, 0.5],
-            "amenity_pub_1": [0.5, 1, 0.5],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "leisure=adult_gaming_centre|1": [0.5, 0.5, 0],
+            "leisure=playground|1": [0.5, 0, 0.5],
+            "amenity=pub|1": [0.5, 1, 0.5],
         },
     )
 
@@ -271,15 +271,15 @@ def expected_subcategories_embedding_df_concatenated_distance_2() -> pd.DataFram
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "leisure_adult_gaming_centre_1": [0.5, 0.5, 0],
-            "leisure_playground_1": [0.5, 0, 0.5],
-            "amenity_pub_1": [0.5, 1, 0.5],
-            "leisure_adult_gaming_centre_2": [0, 0, 0],
-            "leisure_playground_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "leisure=adult_gaming_centre|1": [0.5, 0.5, 0],
+            "leisure=playground|1": [0.5, 0, 0.5],
+            "amenity=pub|1": [0.5, 1, 0.5],
+            "leisure=adult_gaming_centre|2": [0, 0, 0],
+            "leisure=playground|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         },
     )
 
@@ -294,15 +294,15 @@ def expected_subcategories_embedding_df_concatenated_distance_2_median() -> pd.D
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "leisure_adult_gaming_centre_1": [0.5, 0.5, 0],
-            "leisure_playground_1": [0.5, 0, 0.5],
-            "amenity_pub_1": [0.5, 1, 0.5],
-            "leisure_adult_gaming_centre_2": [0, 0, 0],
-            "leisure_playground_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "leisure=adult_gaming_centre|1": [0.5, 0.5, 0],
+            "leisure=playground|1": [0.5, 0, 0.5],
+            "amenity=pub|1": [0.5, 1, 0.5],
+            "leisure=adult_gaming_centre|2": [0, 0, 0],
+            "leisure=playground|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         },
     )
 
@@ -317,15 +317,15 @@ def expected_subcategories_embedding_df_concatenated_distance_2_sum() -> pd.Data
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "leisure_adult_gaming_centre_1": [1, 1, 0],
-            "leisure_playground_1": [1, 0, 1],
-            "amenity_pub_1": [1, 2, 1],
-            "leisure_adult_gaming_centre_2": [0, 0, 0],
-            "leisure_playground_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "leisure=adult_gaming_centre|1": [1, 1, 0],
+            "leisure=playground|1": [1, 0, 1],
+            "amenity=pub|1": [1, 2, 1],
+            "leisure=adult_gaming_centre|2": [0, 0, 0],
+            "leisure=playground|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         },
     )
 
@@ -340,15 +340,15 @@ def expected_subcategories_embedding_df_concatenated_distance_2_min() -> pd.Data
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "leisure_adult_gaming_centre_1": [0, 0, 0],
-            "leisure_playground_1": [0, 0, 0],
-            "amenity_pub_1": [0, 1, 0],
-            "leisure_adult_gaming_centre_2": [0, 0, 0],
-            "leisure_playground_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "leisure=adult_gaming_centre|1": [0, 0, 0],
+            "leisure=playground|1": [0, 0, 0],
+            "amenity=pub|1": [0, 1, 0],
+            "leisure=adult_gaming_centre|2": [0, 0, 0],
+            "leisure=playground|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         },
     )
 
@@ -363,15 +363,15 @@ def expected_subcategories_embedding_df_concatenated_distance_2_max() -> pd.Data
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "leisure_adult_gaming_centre_0": [0, 0, 1],
-            "leisure_playground_0": [0, 1, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "leisure_adult_gaming_centre_1": [1, 1, 0],
-            "leisure_playground_1": [1, 0, 1],
-            "amenity_pub_1": [1, 1, 1],
-            "leisure_adult_gaming_centre_2": [0, 0, 0],
-            "leisure_playground_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "leisure=adult_gaming_centre|0": [0, 0, 1],
+            "leisure=playground|0": [0, 1, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "leisure=adult_gaming_centre|1": [1, 1, 0],
+            "leisure=playground|1": [1, 0, 1],
+            "amenity=pub|1": [1, 1, 1],
+            "leisure=adult_gaming_centre|2": [0, 0, 0],
+            "leisure=playground|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         },
     )
 
@@ -379,7 +379,7 @@ def expected_subcategories_embedding_df_concatenated_distance_2_max() -> pd.Data
 @pytest.fixture  # type: ignore
 def expected_feature_names() -> list[str]:
     """Get expected feature names for ContextualCountEmbedder."""
-    expected_feature_names = ["amenity_parking", "leisure_park", "amenity_pub"]
+    expected_feature_names = ["amenity=parking", "leisure=park", "amenity=pub"]
     return expected_feature_names
 
 
@@ -403,9 +403,9 @@ def specified_features_expected_embedding_df_squashed_empty() -> pd.DataFrame:
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking": [0, 0, 0],
-            "leisure_park": [0, 0, 0],
-            "amenity_pub": [0, 0, 0],
+            "amenity=parking": [0, 0, 0],
+            "leisure=park": [0, 0, 0],
+            "amenity=pub": [0, 0, 0],
         }
     )
 
@@ -420,9 +420,9 @@ def specified_features_expected_subcategories_embedding_df_squashed_distance_0()
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking": [0, 0, 0],
-            "leisure_park": [0, 0, 0],
-            "amenity_pub": [1, 0, 1],
+            "amenity=parking": [0, 0, 0],
+            "leisure=park": [0, 0, 0],
+            "amenity=pub": [1, 0, 1],
         }
     )
 
@@ -437,9 +437,9 @@ def specified_features_expected_subcategories_embedding_df_squashed_distance_1()
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking": [0, 0, 0],
-            "leisure_park": [0, 0, 0],
-            "amenity_pub": [1.125, 0.25, 1.125],
+            "amenity=parking": [0, 0, 0],
+            "leisure=park": [0, 0, 0],
+            "amenity=pub": [1.125, 0.25, 1.125],
         }
     )
 
@@ -454,9 +454,9 @@ def specified_features_expected_embedding_df_concatenated_distance_0() -> pd.Dat
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking_0": [0, 0, 0],
-            "leisure_park_0": [0, 0, 0],
-            "amenity_pub_0": [0, 0, 0],
+            "amenity=parking|0": [0, 0, 0],
+            "leisure=park|0": [0, 0, 0],
+            "amenity=pub|0": [0, 0, 0],
         }
     )
 
@@ -471,12 +471,12 @@ def specified_features_expected_embedding_df_concatenated_distance_1() -> pd.Dat
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking_0": [0, 0, 0],
-            "leisure_park_0": [0, 0, 0],
-            "amenity_pub_0": [0, 0, 0],
-            "amenity_parking_1": [0, 0, 0],
-            "leisure_park_1": [0, 0, 0],
-            "amenity_pub_1": [0, 0, 0],
+            "amenity=parking|0": [0, 0, 0],
+            "leisure=park|0": [0, 0, 0],
+            "amenity=pub|0": [0, 0, 0],
+            "amenity=parking|1": [0, 0, 0],
+            "leisure=park|1": [0, 0, 0],
+            "amenity=pub|1": [0, 0, 0],
         }
     )
 
@@ -491,15 +491,15 @@ def specified_features_expected_embedding_df_concatenated_distance_2() -> pd.Dat
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking_0": [0, 0, 0],
-            "leisure_park_0": [0, 0, 0],
-            "amenity_pub_0": [0, 0, 0],
-            "amenity_parking_1": [0, 0, 0],
-            "leisure_park_1": [0, 0, 0],
-            "amenity_pub_1": [0, 0, 0],
-            "amenity_parking_2": [0, 0, 0],
-            "leisure_park_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "amenity=parking|0": [0, 0, 0],
+            "leisure=park|0": [0, 0, 0],
+            "amenity=pub|0": [0, 0, 0],
+            "amenity=parking|1": [0, 0, 0],
+            "leisure=park|1": [0, 0, 0],
+            "amenity=pub|1": [0, 0, 0],
+            "amenity=parking|2": [0, 0, 0],
+            "leisure=park|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         }
     )
 
@@ -516,9 +516,9 @@ def specified_features_expected_subcategories_embedding_df_concatenated_distance
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking_0": [0, 0, 0],
-            "leisure_park_0": [0, 0, 0],
-            "amenity_pub_0": [1, 0, 1],
+            "amenity=parking|0": [0, 0, 0],
+            "leisure=park|0": [0, 0, 0],
+            "amenity=pub|0": [1, 0, 1],
         }
     )
 
@@ -535,12 +535,12 @@ def specified_features_expected_subcategories_embedding_df_concatenated_distance
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking_0": [0, 0, 0],
-            "leisure_park_0": [0, 0, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "amenity_parking_1": [0, 0, 0],
-            "leisure_park_1": [0, 0, 0],
-            "amenity_pub_1": [0.5, 1, 0.5],
+            "amenity=parking|0": [0, 0, 0],
+            "leisure=park|0": [0, 0, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "amenity=parking|1": [0, 0, 0],
+            "leisure=park|1": [0, 0, 0],
+            "amenity=pub|1": [0.5, 1, 0.5],
         }
     )
 
@@ -557,15 +557,15 @@ def specified_features_expected_subcategories_embedding_df_concatenated_distance
     return _create_features_dataframe(
         {
             REGIONS_INDEX: ["891e2040897ffff", "891e2040d4bffff", "891e2040d5bffff"],
-            "amenity_parking_0": [0, 0, 0],
-            "leisure_park_0": [0, 0, 0],
-            "amenity_pub_0": [1, 0, 1],
-            "amenity_parking_1": [0, 0, 0],
-            "leisure_park_1": [0, 0, 0],
-            "amenity_pub_1": [0.5, 1, 0.5],
-            "amenity_parking_2": [0, 0, 0],
-            "leisure_park_2": [0, 0, 0],
-            "amenity_pub_2": [0, 0, 0],
+            "amenity=parking|0": [0, 0, 0],
+            "leisure=park|0": [0, 0, 0],
+            "amenity=pub|0": [1, 0, 1],
+            "amenity=parking|1": [0, 0, 0],
+            "leisure=park|1": [0, 0, 0],
+            "amenity=pub|1": [0.5, 1, 0.5],
+            "amenity=parking|2": [0, 0, 0],
+            "leisure=park|2": [0, 0, 0],
+            "amenity=pub|2": [0, 0, 0],
         }
     )
 

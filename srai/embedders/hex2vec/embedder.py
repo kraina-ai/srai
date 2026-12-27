@@ -236,6 +236,7 @@ class Hex2VecEmbedder(CountEmbedder):
         config = {
             "model_config": self._model.get_config(),  # type: ignore
             "embedder_config": embedder_config,
+            "feature_names_format": self._feature_names_format,
         }
         with (path / "config.json").open("w") as f:
             json.dump(config, f, ensure_ascii=False, indent=4)
@@ -265,6 +266,8 @@ class Hex2VecEmbedder(CountEmbedder):
         with (path / "config.json").open("r") as f:
             config = json.load(f)
         embedder = cls(**config["embedder_config"])
+        # models saved before the feature names format name subcategories `column_value`
+        embedder._feature_names_format = config.get("feature_names_format")
         model_path = path / "model.pt"
         model = model_module.load(model_path, **config["model_config"])
         embedder._model = model
