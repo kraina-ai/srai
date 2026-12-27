@@ -65,7 +65,8 @@ class CountEmbedder(Embedder):
                 the resulting columns (`amenity=pub`, `group|amenity=pub`, or feature columns
                 without `count_subcategories`). If not None, the missing features are added and
                 filled with 0. The unexpected features are removed. The resulting columns are
-                sorted accordingly.
+                sorted accordingly. For the OvertureMapsLoader use its
+                `get_expected_output_features` method.
                 Defaults to None.
             count_subcategories (bool, optional): Whether to count all subcategories individually
                 or count features only on the highest level based on features column name.
@@ -253,7 +254,9 @@ class CountEmbedder(Embedder):
             expected_output_features_list = expected_output_features
         elif expected_output_features is not None:
             raise ValueError(
-                f"Wrong type of expected_output_features ({type(expected_output_features)})"
+                f"Wrong type of expected_output_features ({type(expected_output_features)})."
+                " A dictionary has to be an OSM tags filter. For an Overture Maps hierarchy filter,"
+                " use the result of OvertureMapsLoader.get_expected_output_features()."
             )
 
         self.expected_output_features = (
