@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Hex2VecEmbedder` and `GeoVexEmbedder` save the `count_subcategories` value, which was always `True` in a loaded model
 - `plot_all_neighbourhood` painting all neighbours with the colour of other regions, because `GeoDataFrame.explore` casts the distances to strings before matching them with the categories
 - `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell
 - `H3Regionalizer` crashing on geometries with Z coordinates

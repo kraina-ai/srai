@@ -170,6 +170,10 @@ def test_embedder_save_load() -> None:
             result_df, resaved_embedder.transform(regions_gdf, features_gdf, joint_gdf), atol=1e-5
         )
 
+        resaved_embedder.count_subcategories = False
+        resaved_embedder.save(tmp_models_dir / "test_model")
+        assert not Hex2VecEmbedder.load(tmp_models_dir / "test_model").count_subcategories
+
         # safely clean up tmp_models directory
         (tmp_models_dir / "test_model" / "model.pt").unlink()
         (tmp_models_dir / "test_model" / "config.json").unlink()

@@ -197,9 +197,11 @@ def test_embedder_save_load() -> None:
 
         # a model with feature names from older versions keeps them after saving it again
         loaded_embedder._feature_names_format = None
+        loaded_embedder.count_subcategories = False
         loaded_embedder.save(tmp_models_dir / "test_model")
         resaved_embedder = GeoVexEmbedder.load(tmp_models_dir / "test_model")
         assert resaved_embedder._feature_name("amenity", "pub") == "amenity_pub"
+        assert not resaved_embedder.count_subcategories
 
         # safely clean up tmp_models directory
         (tmp_models_dir / "test_model" / "model.pt").unlink()

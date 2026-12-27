@@ -290,6 +290,7 @@ class GeoVexEmbedder(CountEmbedder):
         """
         # embedder_config must match the constructor signature:
         # target_features: Union[list[str], OsmTagsFilter, GroupedOsmTagsFilter],
+        # count_subcategories: bool = True,
         # batch_size: Optional[int] = 32,
         # neighbourhood_radius: int = 4,
         # convolutional_layers: int = 2,
@@ -299,6 +300,7 @@ class GeoVexEmbedder(CountEmbedder):
             "target_features": cast("pd.Series[str]", self.expected_output_features).to_json(
                 orient="records"
             ),
+            "count_subcategories": self.count_subcategories,
             "batch_size": self._batch_size,
             "neighbourhood_radius": self._r,
             "convolutional_layers": self._convolutional_layers,
