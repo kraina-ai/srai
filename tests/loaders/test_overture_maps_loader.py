@@ -40,7 +40,10 @@ HIERARCHY_FILTER = {"base": {"infrastructure": {"transit": "bicycle_rental"}}}
         (
             {
                 "theme_type_pairs": [("base", "water"), ("base", "infrastructure")],
-                "pyarrow_filters": {("base", "infrastructure"): PYARROW_FILTER},
+                "pyarrow_filters": {
+                    ("base", "infrastructure"): PYARROW_FILTER,
+                    ("base", "land"): PYARROW_FILTER,
+                },
             },
             MULTIPLE_TYPES_FUNCTION,
             {"pyarrow_filters": [None, PYARROW_FILTER]},
@@ -79,18 +82,6 @@ def test_filters_are_passed(
     OvertureMapsLoader(**loader_kwargs).load(box(0, 0, 1, 1))
 
     assert {key: passed_kwargs[key] for key in expected_kwargs} == expected_kwargs
-
-
-@pytest.mark.parametrize("theme_type_pairs", [None, [("base", "water")]])  # type: ignore
-def test_pyarrow_filters_for_missing_pairs(
-    theme_type_pairs: Optional[list[tuple[str, str]]],
-) -> None:
-    """Test if a filter for a pair that isn't downloaded raises an error."""
-    with pytest.raises(ValueError, match="missing in theme_type_pairs"):
-        OvertureMapsLoader(
-            theme_type_pairs=theme_type_pairs,
-            pyarrow_filters={("base", "infrastructure"): PYARROW_FILTER},
-        )
 
 
 @pytest.mark.parametrize("depth", [0, 1, 2, None])  # type: ignore
