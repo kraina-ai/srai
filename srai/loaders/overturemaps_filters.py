@@ -31,10 +31,12 @@ References:
     5. https://sourdough.osm.fyi/schema/
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from overturemaestro.hierarchy_filter import GroupedHierarchyFilter
+
+    from srai.embedders.measure_embedder import FeatureMeasures
 
 OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
     "public": {
@@ -523,3 +525,119 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
         },
     },
 }
+
+OVERTURE_MAPS_MEASURES: "FeatureMeasures" = {
+    "places": "count",
+    "transportation": "length",
+    "buildings": "area",
+    "base": {
+        "land_cover": "area",
+        "land_use": {
+            "*": "area",
+            "recreation": {"*": "area", "track": ["length", "area"]},
+            "winter_sports": "length",
+        },
+        "land": {
+            "*": "area",
+            "physical": {"*": "count", "cliff": "length", "ridge": "length", "valley": "length"},
+            "rock": {"*": "area", "stone": "count"},
+            "shrub": {"*": "area", "shrub": "count"},
+            "tree": {"*": "count", "tree_row": "length"},
+        },
+        "water": {
+            "*": "area",
+            "canal": ["length", "area"],
+            "river": ["length", "area"],
+            "stream": "length",
+            "human_made": {"*": "area", "fish_pass": "length"},
+            "physical": "count",
+            "spring": "count",
+        },
+        "infrastructure": {
+            "*": "count",
+            "aerialway": {"*": "length", "aerialway_station": "count", "pylon": "count"},
+            "airport": {
+                "*": "area",
+                "airport_gate": "count",
+                "helipad": "count",
+                "heliport": "count",
+                "runway": ["length", "area"],
+                "stopway": "length",
+                "taxilane": "length",
+                "taxiway": "length",
+            },
+            "barrier": {
+                "*": "count",
+                "barrier": ["count", "length"],
+                "cable_barrier": "length",
+                "chain": ["count", "length"],
+                "city_wall": "length",
+                "cutline": "length",
+                "ditch": "length",
+                "fence": "length",
+                "guard_rail": "length",
+                "handrail": "length",
+                "hedge": ["length", "area"],
+                "jersey_barrier": ["count", "length"],
+                "kerb": ["count", "length"],
+                "retaining_wall": "length",
+                "wall": "length",
+            },
+            "bridge": {"*": ["length", "area"], "bridge_support": "count"},
+            "communication": {"*": "count", "communication_line": "length"},
+            "pier": ["length", "area"],
+            "power": {
+                "*": "count",
+                "cable": "length",
+                "minor_line": "length",
+                "plant": "area",
+                "power_line": "length",
+            },
+            "quay": ["length", "area"],
+            "transit": {"*": "count", "parking": "area", "parking_space": "area"},
+            "utility": {"*": "count", "pipeline": "length"},
+            "water": {
+                "*": "count",
+                "breakwater": ["length", "area"],
+                "dam": ["length", "area"],
+                "weir": "length",
+            },
+        },
+    },
+}
+"""
+Measures of all Overture Maps features for the `MeasureEmbedder`, by names from the hierarchy.
+
+Use them for features without named groups: loaded whole or with any `hierarchy_filter`.
+
+Types with a single geometry type in the Overture Maps schema are measured by it: places are
+counted, road and rail segments measured by length, buildings and land cover by area. Other types
+of the `base` theme can have points, lines and polygons, so they are measured by the geometry which
+their classes have in the data. Objects mapped as points or as their outlines (e.g. toilets) are
+only counted, so the result doesn't depend on the way of mapping, and parkings are measured by area.
+"""
+
+
+def _select_measures(hierarchy_filter: Any, measures: Any) -> Any:
+    """Get measures of names from the filter, shaped like the filter."""
+    if hierarchy_filter is True or not isinstance(measures, dict):
+        return measures
+    if isinstance(hierarchy_filter, str):
+        hierarchy_filter = [hierarchy_filter]
+    if isinstance(hierarchy_filter, list):
+        hierarchy_filter = dict.fromkeys(hierarchy_filter, True)
+    return {
+        name: _select_measures(value, measures.get(name, measures.get("*")))
+        for name, value in hierarchy_filter.items()
+    }
+
+
+OVERTURE_MAPS_LAYERS_MEASURES: "FeatureMeasures" = {
+    group: _select_measures(hierarchy_filter, OVERTURE_MAPS_MEASURES)
+    for group, hierarchy_filter in OVERTURE_MAPS_LAYERS.items()
+}
+"""
+Measures of `OVERTURE_MAPS_LAYERS` groups for the `MeasureEmbedder`, from `OVERTURE_MAPS_MEASURES`.
+
+E.g. in the `education` group places are counted and their grounds measured by area.
+"""

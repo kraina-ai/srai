@@ -28,7 +28,7 @@ from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
 
 if TYPE_CHECKING:  # pragma: no cover
-    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures, Measure
+    from srai.embedders.measure_embedder import FeatureMeasures, Measure
 
 GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
     "public": {
@@ -458,7 +458,7 @@ GEOFABRIK_LAYERS: GroupedOsmTagsFilter = {
 }
 
 _POINTS_AND_AREAS: "list[Measure]" = ["count", "area"]
-GEOFABRIK_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
+GEOFABRIK_LAYERS_MEASURES: "FeatureMeasures" = {
     # point layers with an associated area layer: pois, pofw, natural, traffic, transport
     **{
         group: _POINTS_AND_AREAS

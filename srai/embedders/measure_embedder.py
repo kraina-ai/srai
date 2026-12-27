@@ -31,15 +31,14 @@ MEASURES: tuple[Measure, ...] = ("count", "length", "area")
 """Measures of point, line and polygon features, in this order, added to feature names after `|`."""
 
 MeasureSpec = Union[Measure, list[Measure]]
-TagMeasures = dict[str, MeasureSpec]
-OsmTagsMeasures = dict[str, Union[MeasureSpec, TagMeasures]]
-GroupedOsmTagsMeasures = dict[str, Union[MeasureSpec, dict[str, Union[MeasureSpec, TagMeasures]]]]
+FeatureMeasures = dict[str, Union[MeasureSpec, "FeatureMeasures"]]
 """
-Measures of features, shaped like an `OsmTagsFilter` or a `GroupedOsmTagsFilter`.
+Measures of features, shaped like the filter used to load them.
 
-Each level maps names to measures or to a nested level: groups, then OSM keys, then values. The
-key `"*"` in a nested level holds the measures of that level itself, used for its values that
-aren't listed, and at the top the measures of all features without measures of their own.
+Each level maps names to measures or to a nested level: groups, OSM keys and values for the OSM
+tags filters, or groups and names from the hierarchy for the Overture Maps ones. The key `"*"` in a
+nested level holds the measures of that level itself, used for its values that aren't listed, and at
+the top the measures of all features without measures of their own.
 """
 ALL_MEASURES_KEY = "*"
 FeaturePath = tuple[str, ...]
@@ -73,7 +72,7 @@ class MeasureEmbedder(CountEmbedder):
         ] = None,
         count_subcategories: bool = True,
         normalize: bool = False,
-        expected_output_measures: Optional[GroupedOsmTagsMeasures] = None,
+        expected_output_measures: Optional[FeatureMeasures] = None,
     ) -> None:
         """
         Init MeasureEmbedder.
@@ -93,7 +92,7 @@ class MeasureEmbedder(CountEmbedder):
             normalize (bool, optional): Whether to divide counts by the region area in square
                 kilometres, lengths by the length of the region boundary and areas by the region
                 area. Regions with zero area or boundary length get 0. Defaults to False.
-            expected_output_measures (GroupedOsmTagsMeasures, optional): Measures returned for given
+            expected_output_measures (FeatureMeasures, optional): Measures returned for given
                 features, one or several per feature, to skip geometry types that a feature has only
                 on the side. `"length"` measures only lines and `"area"` only polygons, while
                 `"count"` counts features of every geometry type, each once per region it intersects
@@ -416,7 +415,7 @@ class MeasureEmbedder(CountEmbedder):
             return feature_encodings.join(measures, how="cross")
         frames = []
         for measure in (*MEASURES, _FEATURES):
-            allowed = pd.DataFrame(index=features_gdf.index)
+            allowed = {}
             for col in feature_columns:
                 tag_allows = {
                     value: _tag_allows(self._subcategory_measures(col, str(value)), measure)
@@ -424,9 +423,9 @@ class MeasureEmbedder(CountEmbedder):
                 }
                 allowed[col] = [tag_allows.get(value, True) for value in features_gdf[col]]
             frames.append(
-                pl.from_pandas(allowed, include_index=True).with_columns(
-                    pl.lit(measure).alias(_MEASURE)
-                )
+                pl.from_pandas(
+                    pd.DataFrame(allowed, index=features_gdf.index), include_index=True
+                ).with_columns(pl.lit(measure).alias(_MEASURE))
             )
         tag_allows_df = pl.concat(frames).lazy()
         return feature_encodings.join(tag_allows_df, on=FEATURES_INDEX, suffix="_allowed").select(

@@ -40,7 +40,7 @@ from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
 
 if TYPE_CHECKING:  # pragma: no cover
-    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures, Measure
+    from srai.embedders.measure_embedder import FeatureMeasures, Measure
 
 SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
     "advertising": {
@@ -1281,7 +1281,7 @@ SOURDOUGH_LAYERS: GroupedOsmTagsFilter = {
 
 _POINTS_AND_AREAS: "list[Measure]" = ["count", "area"]
 _LINES_AND_AREAS: "list[Measure]" = ["length", "area"]
-SOURDOUGH_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
+SOURDOUGH_LAYERS_MEASURES: "FeatureMeasures" = {
     # layers of points of interest, also mapped as areas
     **{
         group: _POINTS_AND_AREAS

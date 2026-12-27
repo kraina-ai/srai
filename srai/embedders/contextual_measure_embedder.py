@@ -8,7 +8,7 @@ the contextual count embedder to the measure embedder.
 from typing import Literal, Optional, Union
 
 from srai.embedders.contextual_embedder_mixin import ContextualEmbedderMixin
-from srai.embedders.measure_embedder import GroupedOsmTagsMeasures, MeasureEmbedder
+from srai.embedders.measure_embedder import FeatureMeasures, MeasureEmbedder
 from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 from srai.neighbourhoods import Neighbourhood
 from srai.neighbourhoods._base import IndexType
@@ -27,7 +27,7 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
         ] = None,
         count_subcategories: bool = False,
         normalize: bool = False,
-        expected_output_measures: Optional[GroupedOsmTagsMeasures] = None,
+        expected_output_measures: Optional[FeatureMeasures] = None,
         aggregation_function: Literal["average", "median", "sum", "min", "max"] = "average",
         num_of_multiprocessing_workers: int = -1,
         multiprocessing_activation_threshold: Optional[int] = None,
@@ -56,7 +56,7 @@ class ContextualMeasureEmbedder(ContextualEmbedderMixin, MeasureEmbedder):
             normalize (bool, optional): Whether to divide counts by the region area in square
                 kilometres, lengths by the length of the region boundary and areas by the region
                 area. Regions with zero area or boundary length get 0. Defaults to False.
-            expected_output_measures (GroupedOsmTagsMeasures, optional): Measures returned for given
+            expected_output_measures (FeatureMeasures, optional): Measures returned for given
                 features, one or several per feature, to skip geometry types that a feature has only
                 on the side. `"length"` measures only lines and `"area"` only polygons, while
                 `"count"` counts features of every geometry type, each once per region it intersects

@@ -2,7 +2,7 @@
 
 import warnings
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 import geopandas as gpd
 import numpy as np
@@ -19,7 +19,10 @@ from srai.embedders import (
     CountEmbedder,
     MeasureEmbedder,
 )
+from srai.embedders.count_embedder import feature_name
+from srai.embedders.measure_embedder import _feature_path
 from srai.joiners import IntersectionJoiner
+from srai.loaders import OvertureMapsLoader
 from srai.loaders.osm_loaders.filters import (
     GEOFABRIK_LAYERS,
     GEOFABRIK_LAYERS_MEASURES,
@@ -28,10 +31,15 @@ from srai.loaders.osm_loaders.filters import (
     SOURDOUGH_LAYERS,
     SOURDOUGH_LAYERS_MEASURES,
 )
+from srai.loaders.overturemaps_filters import (
+    OVERTURE_MAPS_LAYERS,
+    OVERTURE_MAPS_LAYERS_MEASURES,
+    OVERTURE_MAPS_MEASURES,
+)
 from srai.neighbourhoods import H3Neighbourhood
 
 if TYPE_CHECKING:  # pragma: no cover
-    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
+    from srai.embedders.measure_embedder import FeatureMeasures
     from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter, OsmTagsFilter
 
 GEOD = pyproj.Geod(ellps="WGS84")
@@ -568,7 +576,7 @@ def test_nested_measures(
 ) -> None:
     """Test measures nested like a grouped filter, for subcategories and for the group column."""
     grouped = _grouped_features(features_gdf)
-    measures: GroupedOsmTagsMeasures = {
+    measures: FeatureMeasures = {
         "x": {
             "*": "area",
             "amenity": {"*": "count", "parking": "area"},
@@ -618,7 +626,7 @@ def test_partial_nested_measures_keep_defaults(
 ) -> None:
     """Test that tags missing from nested measures without "*" keep the default measures."""
     grouped = _grouped_features(features_gdf)
-    measures: GroupedOsmTagsMeasures = {"x": {"highway": {"primary": "length"}}}
+    measures: FeatureMeasures = {"x": {"highway": {"primary": "length"}}}
 
     result = _embed(
         MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
@@ -642,7 +650,7 @@ def test_partial_nested_measures_keep_defaults(
 def test_group_columns_sum_subcategories(
     regions_gdf: gpd.GeoDataFrame,
     features_gdf: gpd.GeoDataFrame,
-    measures: "GroupedOsmTagsMeasures",
+    measures: "FeatureMeasures",
 ) -> None:
     """Test that a column measures the sum of its subcategories, given flat or nested."""
     grouped = _grouped_features(features_gdf)
@@ -703,7 +711,7 @@ def test_measures_of_column_levels(regions_gdf: gpd.GeoDataFrame) -> None:
         index=pd.Index(["restaurant", "cafe"], name=FEATURES_INDEX),
         crs=WGS84_CRS,
     )
-    measures: GroupedOsmTagsMeasures = {"places|place": "count", "base": "area"}
+    measures: FeatureMeasures = {"places|place": "count", "base": "area"}
 
     result = _embed(
         MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
@@ -754,7 +762,7 @@ def test_top_level_default_measures(
 ) -> None:
     """Test that a top-level "*" sets the measures of features without measures of their own."""
     grouped = _grouped_features(features_gdf)
-    measures: GroupedOsmTagsMeasures = {"*": "count", "x": {"highway": {"primary": "length"}}}
+    measures: FeatureMeasures = {"*": "count", "x": {"highway": {"primary": "length"}}}
 
     result = _embed(
         MeasureEmbedder(count_subcategories=False, expected_output_measures=measures),
@@ -783,7 +791,7 @@ def test_top_level_default_measures(
     ],
 )
 def test_filter_measures_match_filters(
-    osm_filter: "GroupedOsmTagsFilter", measures: "GroupedOsmTagsMeasures"
+    osm_filter: "GroupedOsmTagsFilter", measures: "FeatureMeasures"
 ) -> None:
     """Test that measures of schema filters name exactly their groups, and only existing tags."""
     assert measures.keys() == osm_filter.keys()
@@ -816,6 +824,49 @@ def test_shortbread_layers_measures() -> None:
     )
     assert embedder._measures_of("streets|aeroway=runway", ()) == ("length", "area")
     assert embedder._measures_of("streets|highway=primary", ()) == ("length",)
+
+
+def test_overture_maps_measures() -> None:
+    """Test that measures of Overture Maps use only existing names, the same in both dicts."""
+    layers = OvertureMapsLoader(
+        hierarchy_filter=OVERTURE_MAPS_LAYERS
+    ).get_expected_output_features()
+    assert isinstance(layers, dict)
+    layers_embedder = MeasureEmbedder(
+        layers, expected_output_measures=OVERTURE_MAPS_LAYERS_MEASURES
+    )
+    assert OVERTURE_MAPS_LAYERS_MEASURES.keys() == layers.keys()
+    assert not layers_embedder._unmatched_measure_keys(layers)
+
+    names = OvertureMapsLoader(hierarchy_depth=None).get_expected_output_features()
+    embedder = MeasureEmbedder(
+        names, count_subcategories=False, expected_output_measures=OVERTURE_MAPS_MEASURES
+    )
+    assert not embedder._unmatched_measure_keys(names)
+
+    for group, group_names in layers.items():
+        for name in cast("list[str]", group_names):
+            measures = layers_embedder._measures_of(feature_name(group, name), ())
+            assert measures, (group, name)
+            assert measures == embedder._path_measures(_feature_path(name)), (group, name)
+
+
+@pytest.mark.parametrize(  # type: ignore
+    "feature,measures",
+    [
+        ("education=places|place|education|place_of_learning|school", ("count",)),
+        ("education=base|land_use|education|school", ("area",)),
+        ("traffic=base|infrastructure|barrier|fence", ("length",)),
+        ("traffic=base|infrastructure|barrier|gate", ("count",)),
+        ("waterways=base|water|river", ("length", "area")),
+        ("major_roads=transportation|segment|road|primary", ("length",)),
+        ("building=buildings|building", ("area",)),
+    ],
+)
+def test_overture_maps_layers_measures(feature: str, measures: tuple[str, ...]) -> None:
+    """Test measures of Overture Maps names with the same and different types in a group."""
+    embedder = MeasureEmbedder(expected_output_measures=OVERTURE_MAPS_LAYERS_MEASURES)
+    assert embedder._measures_of(feature, ()) == measures
 
 
 _FILTER_WITH_TRAFFIC: "GroupedOsmTagsFilter" = {
@@ -851,7 +902,7 @@ def test_measure_names_matching_no_expected_features_warn(
     unmatched: list[str],
 ) -> None:
     """Test that names matching none of the expected output features warn, and only them."""
-    measures: GroupedOsmTagsMeasures = {
+    measures: FeatureMeasures = {
         "traffic": {"barrier": {"fence": "length", "wall": "length"}},
         "traffic|fence": "count",  # the OSM key is missing
         "amenity=parking": "count",  # a key of the group, not a value

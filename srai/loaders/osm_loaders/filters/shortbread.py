@@ -31,7 +31,7 @@ from srai.loaders.osm_loaders.filters import GroupedOsmTagsFilter
 from srai.loaders.osm_loaders.filters._buildings import POPULAR_BUILDING_VALUES
 
 if TYPE_CHECKING:  # pragma: no cover
-    from srai.embedders.measure_embedder import GroupedOsmTagsMeasures
+    from srai.embedders.measure_embedder import FeatureMeasures
 
 SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
     "water": {
@@ -314,7 +314,7 @@ SHORTBREAD_LAYERS: GroupedOsmTagsFilter = {
     },
 }
 
-SHORTBREAD_LAYERS_MEASURES: "GroupedOsmTagsMeasures" = {
+SHORTBREAD_LAYERS_MEASURES: "FeatureMeasures" = {
     # water_polygons, with waterways of water_lines
     "water": {
         "*": "area",
