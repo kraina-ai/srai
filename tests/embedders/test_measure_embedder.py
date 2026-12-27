@@ -456,6 +456,22 @@ def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:
     assert not features.geometry.iloc[0].is_valid  # input is not modified
 
 
+@pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
+def test_polygon_without_area(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
+    """Test that a polygon repaired to a line gives zero area, not a length."""
+    features = gpd.GeoDataFrame(
+        {"x": ["flat"]},
+        geometry=[Polygon([(17.002, 51.102), (17.008, 51.108), (17.002, 51.102)])],
+        index=pd.Index(["flat"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    joint = IntersectionJoiner().transform(regions_gdf, features, return_geom=return_geom)
+
+    result = MeasureEmbedder().transform(regions_gdf, features, joint)
+
+    assert result.to_dict("list") == {"x=flat|area": [0, 0]}
+
+
 @pytest.mark.parametrize(  # type: ignore
     "measures,expected_columns",
     [

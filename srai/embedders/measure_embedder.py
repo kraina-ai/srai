@@ -214,6 +214,9 @@ class MeasureEmbedder(CountEmbedder):
         # Parts of collections are split before the intersection, which drops lines and points
         # lying inside polygons of the same collection.
         geometries, owners = _split_collections(features.to_numpy())
+        # The measure follows the type of a feature (or a part of a collection), not of its pieces
+        # inside a region or after repairing, so a polygon touching a region adds no length.
+        dimensions = shapely.get_dimensions(geometries)
         rows = pd.DataFrame(
             {"pair": np.arange(len(joint_gdf)), "owner": features.index.get_indexer(feature_ids)}
         ).merge(pd.DataFrame({"owner": owners, "part": np.arange(len(owners))}), on="owner")
@@ -228,9 +231,6 @@ class MeasureEmbedder(CountEmbedder):
                 geometries[rows["part"]], regions.reindex(region_ids[pairs]).to_numpy()
             )
 
-        # The measure follows the type of a feature (or a part of a collection), not of its pieces
-        # inside a region, so a polygon touching a region adds no length.
-        dimensions = shapely.get_dimensions(geometries)
         row_dimensions = dimensions[rows["part"]]
         measures = np.zeros(len(rows))
         for dimension, measure_parts in enumerate((_point_counts, _geodesic_lengths, _equal_areas)):
