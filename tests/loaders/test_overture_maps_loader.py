@@ -1,31 +1,73 @@
 """Tests for OvertureMapsLoader."""
 
-from typing import Any, Optional
+from typing import Any, Optional, Union, cast
 
 import geopandas as gpd
+import pandas as pd
 import pytest
-from shapely import box
+from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
+from shapely import Point, box
 
-from srai.constants import WGS84_CRS
+from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
+from srai.embedders import CountEmbedder
+from srai.joiners import IntersectionJoiner
 from srai.loaders import OvertureMapsLoader
+from srai.loaders.overturemaps_filters import OVERTURE_MAPS_LAYERS
+
+MULTIPLE_TYPES_FUNCTION = "convert_geometry_to_wide_form_geodataframe_for_multiple_types"
+ALL_TYPES_FUNCTION = "convert_geometry_to_wide_form_geodataframe_for_all_types"
+PYARROW_FILTER = [("class", "!=", "bicycle_rental")]
+HIERARCHY_FILTER = {"base": {"infrastructure": {"transit": "bicycle_rental"}}}
 
 
 @pytest.mark.parametrize(  # type: ignore
-    "theme_type_pairs,function_name",
+    "loader_kwargs,function_name,expected_kwargs",
     [
+        ({}, ALL_TYPES_FUNCTION, {"hierarchy_depth": 1, "pyarrow_filters": None}),
         (
-            [("base", "infrastructure"), ("base", "water")],
-            "convert_geometry_to_wide_form_geodataframe_for_multiple_types",
+            {"pyarrow_filters": [PYARROW_FILTER, None]},
+            ALL_TYPES_FUNCTION,
+            {"pyarrow_filters": [PYARROW_FILTER, None]},
         ),
-        (None, "convert_geometry_to_wide_form_geodataframe_for_all_types"),
+        (
+            {
+                "theme_type_pairs": [("base", "infrastructure"), ("base", "water")],
+                "pyarrow_filters": [PYARROW_FILTER, None],
+            },
+            MULTIPLE_TYPES_FUNCTION,
+            {"hierarchy_depth": 1, "pyarrow_filters": [PYARROW_FILTER, None]},
+        ),
+        (
+            {
+                "theme_type_pairs": [("base", "water"), ("base", "infrastructure")],
+                "pyarrow_filters": {("base", "infrastructure"): PYARROW_FILTER},
+            },
+            MULTIPLE_TYPES_FUNCTION,
+            {"pyarrow_filters": [None, PYARROW_FILTER]},
+        ),
+        (
+            {"hierarchy_filter": HIERARCHY_FILTER},
+            MULTIPLE_TYPES_FUNCTION,
+            {
+                "theme_type_pairs": None,
+                "hierarchy_filter": HIERARCHY_FILTER,
+                "hierarchy_depth": "auto",
+            },
+        ),
+        (
+            {"hierarchy_filter": HIERARCHY_FILTER, "hierarchy_depth": 1},
+            MULTIPLE_TYPES_FUNCTION,
+            {"hierarchy_filter": HIERARCHY_FILTER, "hierarchy_depth": 1},
+        ),
     ],
 )
-def test_pyarrow_filters_are_passed(
-    theme_type_pairs: Optional[list[tuple[str, str]]],
+def test_filters_are_passed(
+    loader_kwargs: dict[str, Any],
     function_name: str,
+    expected_kwargs: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test if PyArrow filters are passed to the OvertureMaestro functions."""
+    """Test if filters and depth are passed to the right OvertureMaestro function."""
     passed_kwargs: dict[str, Any] = {}
 
     def mock_convert(**kwargs: Any) -> gpd.GeoDataFrame:
@@ -34,12 +76,135 @@ def test_pyarrow_filters_are_passed(
 
     monkeypatch.setattr(f"overturemaestro.advanced_functions.{function_name}", mock_convert)
 
-    pyarrow_filters = [[("class", "!=", "bicycle_rental")], None]
-    OvertureMapsLoader(theme_type_pairs=theme_type_pairs, pyarrow_filters=pyarrow_filters).load(
-        box(0, 0, 1, 1)
+    OvertureMapsLoader(**loader_kwargs).load(box(0, 0, 1, 1))
+
+    assert {key: passed_kwargs[key] for key in expected_kwargs} == expected_kwargs
+
+
+@pytest.mark.parametrize("theme_type_pairs", [None, [("base", "water")]])  # type: ignore
+def test_pyarrow_filters_for_missing_pairs(
+    theme_type_pairs: Optional[list[tuple[str, str]]],
+) -> None:
+    """Test if a filter for a pair that isn't downloaded raises an error."""
+    with pytest.raises(ValueError, match="missing in theme_type_pairs"):
+        OvertureMapsLoader(
+            theme_type_pairs=theme_type_pairs,
+            pyarrow_filters={("base", "infrastructure"): PYARROW_FILTER},
+        )
+
+
+@pytest.mark.parametrize("depth", [0, 1, 2, None])  # type: ignore
+def test_expected_features_without_filter(depth: Optional[int]) -> None:
+    """Test if expected features are all columns of the wide form with a given depth."""
+    loader = OvertureMapsLoader(hierarchy_depth=depth)
+
+    assert loader.get_expected_output_features() == sorted(
+        set(get_all_possible_column_names(hierarchy_depth=depth))
     )
 
-    assert passed_kwargs["pyarrow_filters"] == pyarrow_filters
+
+@pytest.mark.parametrize(  # type: ignore
+    "loader_kwargs,expected_features",
+    [
+        (
+            {"hierarchy_filter": {"base": {"water": ["river", "lake"]}, "buildings": True}},
+            ["base|water|lake", "base|water|river", "buildings|building"],
+        ),
+        (
+            {"hierarchy_filter": {"places": {"place": ["restaurant", "pub"]}}},
+            [
+                "places|place|food_and_drink|alcoholic_beverage_venue|bar|pub",
+                "places|place|food_and_drink|restaurant",
+            ],
+        ),
+        (
+            {
+                "hierarchy_filter": {"places": {"place": ["restaurant", "museum"]}},
+                "hierarchy_depth": 1,
+            },
+            ["places|place|arts_and_entertainment", "places|place|food_and_drink"],
+        ),
+        (
+            {
+                "theme_type_pairs": [("base", "water"), ("transportation", "segment")],
+                "hierarchy_filter": {"base": {"water": "river"}},
+                "hierarchy_depth": ["auto", 1],
+            },
+            [
+                "base|water|river",
+                "transportation|segment|rail",
+                "transportation|segment|road",
+                "transportation|segment|water",
+            ],
+        ),
+        (
+            {
+                "hierarchy_filter": {
+                    "food": {"places": {"place": ["restaurant"]}},
+                    "homes": {"buildings": {"building": "residential"}, "base": "land_cover"},
+                }
+            },
+            {
+                "food": ["places|place|food_and_drink|restaurant"],
+                "homes": ["buildings|building|residential", "base|land_cover"],
+            },
+        ),
+    ],
+)
+def test_expected_features(
+    loader_kwargs: dict[str, Any], expected_features: Union[list[str], dict[str, list[str]]]
+) -> None:
+    """Test if expected features follow the filter and the depth."""
+    assert OvertureMapsLoader(**loader_kwargs).get_expected_output_features() == expected_features
+
+
+@pytest.mark.parametrize("count_subcategories", [True, False])  # type: ignore
+def test_expected_features_in_count_embedder(count_subcategories: bool) -> None:
+    """Test if the embedder keeps features of the loader and adds missing ones."""
+    loader = OvertureMapsLoader(
+        hierarchy_filter={
+            "food": {"places": {"place": ["restaurant", "bar"]}},
+            "nature": {"base": {"water": "river"}},
+        }
+    )
+    features_gdf = gpd.GeoDataFrame(
+        {"food": ["places|place|food_and_drink|restaurant"]},
+        geometry=[Point(0.5, 0.5)],
+        index=pd.Index(["feature"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+    regions_gdf = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 1, 1)], index=pd.Index(["region"], name=REGIONS_INDEX), crs=WGS84_CRS
+    )
+    joint_gdf = IntersectionJoiner().transform(regions_gdf, features_gdf)
+
+    result = CountEmbedder(
+        expected_output_features=loader.get_expected_output_features(),
+        count_subcategories=count_subcategories,
+    ).transform(regions_gdf, features_gdf, joint_gdf)
+    existing_result = CountEmbedder(count_subcategories=count_subcategories).transform(
+        regions_gdf, features_gdf, joint_gdf
+    )
+
+    assert result.shape[1] == (3 if count_subcategories else 2)
+    assert result.loc["region"].sum() == 1
+    pd.testing.assert_frame_equal(result[existing_result.columns], existing_result)
+
+
+def test_overture_maps_layers() -> None:
+    """Test if the filter is valid in the newest release and names are in a single group."""
+    features = OvertureMapsLoader(
+        hierarchy_filter=OVERTURE_MAPS_LAYERS
+    ).get_expected_output_features()
+
+    assert isinstance(features, dict)
+    assert features.keys() == OVERTURE_MAPS_LAYERS.keys()
+
+    names = [name for group_names in features.values() for name in cast("list[str]", group_names)]
+    assert len(names) == len(set(names))
+    # only buildings with a known type are in two groups
+    parents = {parent for parent in names for name in names if name.startswith(f"{parent}|")}
+    assert parents == {"buildings|building"}
 
 
 # TODO: decide what to do with OvertureMaps test after 60 day retention rule
