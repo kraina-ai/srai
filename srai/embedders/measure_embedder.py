@@ -499,10 +499,12 @@ class MeasureEmbedder(CountEmbedder):
         }
 
 
-def _feature_path(name: str) -> FeaturePath:
-    """Split a feature name into its levels: `traffic|barrier=fence` gives the group, key, value."""
-    *levels, last = name.split(FEATURE_LEVEL_SEPARATOR)
-    return (*levels, *last.split(TAG_SEPARATOR, 1))
+def _feature_path(*names: str) -> FeaturePath:
+    """Split feature names into levels: `traffic|barrier=fence` gives the group, key and value."""
+    name = FEATURE_LEVEL_SEPARATOR.join(names)
+    return tuple(
+        name.replace(TAG_SEPARATOR, FEATURE_LEVEL_SEPARATOR).split(FEATURE_LEVEL_SEPARATOR)
+    )
 
 
 def _output_name(feature: str, measure: str) -> str:
@@ -531,9 +533,9 @@ def _filter_paths(
     for group, tags in groups.items():
         for key, values in tags.items():
             if values is True:
-                open_paths.append((*group, key))
-            paths.extend((*group, key, value) for value in _filter_values(values))
-            paths.append((*group, key))
+                open_paths.append(_feature_path(*group, key))
+            paths.extend(_feature_path(*group, key, value) for value in _filter_values(values))
+            paths.append(_feature_path(*group, key))
     return paths, open_paths
 
 

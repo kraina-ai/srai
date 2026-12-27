@@ -722,6 +722,33 @@ def test_measures_of_column_levels(regions_gdf: gpd.GeoDataFrame) -> None:
     assert_frame_equal(fallback, result)
 
 
+@pytest.mark.parametrize("expected_features", [None, {"x": ["a|b", "a|c", "d"]}])  # type: ignore
+def test_measures_of_values_with_levels(
+    regions_gdf: gpd.GeoDataFrame, expected_features: Optional["OsmTagsFilter"]
+) -> None:
+    """Test that values with levels, like joined Overture Maps categories, inherit measures."""
+    features = gpd.GeoDataFrame(
+        {"x": ["a|b", "a|c", "d"]},
+        geometry=[PARKING] * 3,
+        index=pd.Index(["b", "c", "d"], name=FEATURES_INDEX),
+        crs=WGS84_CRS,
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # all measures match the expected features
+        embedder = MeasureEmbedder(
+            expected_features,
+            expected_output_measures={"x": "count", "x=a": "length", "x=a|b": ["count", "area"]},
+        )
+
+    assert sorted(_embed(embedder, regions_gdf, features).columns) == [
+        "x=a|b|area",
+        "x=a|b|count",
+        "x=a|c|length",
+        "x=d|count",
+    ]
+
+
 def test_top_level_default_measures(
     regions_gdf: gpd.GeoDataFrame, features_gdf: gpd.GeoDataFrame
 ) -> None:
