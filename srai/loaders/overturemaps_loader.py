@@ -98,10 +98,11 @@ class OvertureMapsLoader(Loader):
                 dataset. Defaults to 0.75.
             pyarrow_filters (Optional[Union[list, dict]], optional): PyArrow filters used to select
                 features: a dictionary with filters of chosen theme type pairs, or a list with
-                a filter (or None) for each pair, in the same order. A dictionary requires
-                `theme_type_pairs` with all its keys. A single filter is an expression or a list
-                of conditions, e.g. `[("class", "!=", "bicycle_rental")]`. If a condition uses
-                a nested field, the filter has to be a list of lists of conditions, e.g.
+                a filter (or None) for each pair, in the same order. Filters of pairs that aren't
+                downloaded are skipped. OvertureMaestro 0.9.0 requires `theme_type_pairs` with
+                a dictionary. A single filter is an expression or a list of conditions, e.g.
+                `[("class", "!=", "bicycle_rental")]`. If a condition uses a nested field, the
+                filter has to be a list of lists of conditions, e.g.
                 `[[(("taxonomy", "primary"), "=", "museum")]]`. Features with a null value in the
                 filtered field are removed, also by the `!=` operator. Defaults to None.
             hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
@@ -118,14 +119,9 @@ class OvertureMapsLoader(Loader):
                 one. Defaults to None.
         """
         import_optional_dependencies(dependency_group="overturemaps", modules=["overturemaestro"])
-        if isinstance(pyarrow_filters, dict):
-            missing_pairs = set(pyarrow_filters).difference(theme_type_pairs or [])
-            if missing_pairs:
-                raise ValueError(
-                    "PyArrow filters are given for pairs missing in theme_type_pairs:"
-                    f" {sorted(missing_pairs)}."
-                )
-            pyarrow_filters = [pyarrow_filters.get(pair) for pair in theme_type_pairs or []] or None
+        if isinstance(pyarrow_filters, dict) and theme_type_pairs:
+            # OvertureMaestro 0.9.0 takes only a list, newer versions also a dictionary
+            pyarrow_filters = [pyarrow_filters.get(pair) for pair in theme_type_pairs]
 
         self.theme_type_pairs = theme_type_pairs
         self.release = release
