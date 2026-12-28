@@ -5,7 +5,7 @@
 groups = ["default", "all", "datasets", "dev", "docs", "gtfs", "license", "lint", "osm", "overturemaps", "plotting", "test", "torch", "visualization", "voronoi"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:2725255f7924303016ee77ad920b59331569bb9291d933dd2f2cdc0004e8a993"
+content_hash = "sha256:635aa5a2ca104da501ec3a7e46ad776a539c761e8484897e10848697118ab3b3"
 
 [[metadata.targets]]
 requires_python = ">=3.11"
@@ -3232,7 +3232,7 @@ files = [
 
 [[package]]
 name = "overturemaestro"
-version = "0.9.0"
+version = "0.9.1"
 requires_python = ">=3.11"
 summary = "An open-source tool for downloading Overture Maps data with quality of life features"
 groups = ["all", "overturemaps"]
@@ -3253,8 +3253,8 @@ dependencies = [
     "tenacity>=6.1.0",
 ]
 files = [
-    {file = "overturemaestro-0.9.0-py3-none-any.whl", hash = "sha256:4d1ed218d57e1a8c5d1d3300f9f034592d4846375eadd08b8116175b6222d09e"},
-    {file = "overturemaestro-0.9.0.tar.gz", hash = "sha256:541b1aad82eb32a4e2896c8339db8bbc127e414ed55a18980995ad8bd9061463"},
+    {file = "overturemaestro-0.9.1-py3-none-any.whl", hash = "sha256:64748dd17ef29124907c8d26a6b7828b0384daa991e89a9fc806f9b8df6c5f27"},
+    {file = "overturemaestro-0.9.1.tar.gz", hash = "sha256:f2bd23f9acf43a5bb3a99c2c5eb39b522644c6c1f808579cd9b8ffb0f154cd2a"},
 ]
 
 [[package]]
