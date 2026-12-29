@@ -446,7 +446,7 @@ OVERTURE_MAPS_MEASURES: "FeatureMeasures" = {
                 "fence": "length",
                 "guard_rail": "length",
                 "handrail": "length",
-                "hedge": ["length", "area"],
+                "hedge": "length",
                 "jersey_barrier": ["count", "length"],
                 "kerb": ["count", "length"],
                 "retaining_wall": "length",
@@ -487,10 +487,19 @@ only counted, so the result doesn't depend on the way of mapping, and parkings a
 """
 
 
+def _all_measures(measures: Any) -> set[str]:
+    """Get measures of all names in a branch."""
+    if isinstance(measures, dict):
+        return {measure for value in measures.values() for measure in _all_measures(value)}
+    return {measures} if isinstance(measures, str) else set(measures)
+
+
 def _select_measures(hierarchy_filter: Any, measures: Any) -> Any:
     """Get measures of names from the filter, shaped like the filter."""
-    if hierarchy_filter is True or not isinstance(measures, dict):
+    if not isinstance(measures, dict):
         return measures
+    if hierarchy_filter is True:
+        return sorted(_all_measures(measures))
     if isinstance(hierarchy_filter, str):
         hierarchy_filter = [hierarchy_filter]
     if isinstance(hierarchy_filter, list):
@@ -508,5 +517,7 @@ OVERTURE_MAPS_LAYERS_MEASURES: "FeatureMeasures" = {
 """
 Measures of `OVERTURE_MAPS_LAYERS` groups for the `MeasureEmbedder`, from `OVERTURE_MAPS_MEASURES`.
 
-E.g. in the `education` group places are counted and their grounds measured by area.
+E.g. in the `education` group places are counted and their grounds measured by area. Whole
+branches have the measures of all names below them, e.g. `barrier` has the count of all barriers and
+the length of the ones mapped as lines, like fences.
 """

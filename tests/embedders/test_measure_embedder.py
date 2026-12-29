@@ -20,7 +20,6 @@ from srai.embedders import (
     MeasureEmbedder,
 )
 from srai.embedders.count_embedder import feature_name
-from srai.embedders.measure_embedder import _feature_path
 from srai.joiners import IntersectionJoiner
 from srai.loaders import OvertureMapsLoader
 from srai.loaders.osm_loaders.filters import (
@@ -874,16 +873,16 @@ def test_overture_maps_measures() -> None:
         for name in cast("list[str]", group_names):
             measures = layers_embedder._measures_of(feature_name(group, name), ())
             assert measures, (group, name)
-            assert measures == embedder._path_measures(_feature_path(name)), (group, name)
+            assert measures == embedder._measures_of(name, ()), (group, name)
 
 
 @pytest.mark.parametrize(  # type: ignore
     "feature,measures",
     [
-        ("education=places|place|education|place_of_learning|school", ("count",)),
-        ("education=base|land_use|education|school", ("area",)),
-        ("traffic=base|infrastructure|barrier|fence", ("length",)),
-        ("traffic=base|infrastructure|barrier|gate", ("count",)),
+        ("education=places|place|education|place_of_learning", ("count",)),
+        ("education=base|land_use|education", ("area",)),
+        ("traffic=base|infrastructure|barrier", ("count", "length")),
+        ("traffic=base|infrastructure|transportation|stop", ("count",)),
         ("waterways=base|water|river", ("length", "area")),
         ("major_roads=transportation|segment|road|primary", ("length",)),
         ("building=buildings|building", ("area",)),
