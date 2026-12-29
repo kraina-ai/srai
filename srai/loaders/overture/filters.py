@@ -12,10 +12,17 @@ from one source of points:
       hospitals) from `base/land_use`, like the `sites` layer of Shortbread [4],
     - street furniture, stops and parkings from `base/infrastructure`.
 
+Names are the highest levels of the hierarchy that fit in a single group (e.g. `gaming_venue`
+instead of `casino`, or `barrier` instead of `fence`). They cover also features without a more
+detailed category, common in `places`. Lower levels are used only to separate groups (e.g. classes
+of roads, or pharmacies in `health` and other specialty stores in `shopping`), and to skip parts of
+objects or places that are taken from `base` (e.g. cemeteries).
+
 Note: groups have more places than Geofabrik layers (e.g. more kinds of health care and sport), and
 there is an additional `services` group with companies, similar to the `offices` and `craft` layers
 of Sourdough [5].
-Note: parks, cemeteries and nature reserves are only in the `landuse` group.
+Note: cemeteries and nature reserves are only in the `landuse` group, together with areas of parks.
+Note: power and other utilities, bridges and `land_cover` are omitted.
 Note: `highway_links` are missing, since links are below their road class in the hierarchy (e.g.
 `road/primary/link`), so they are a part of the `major_roads` group.
 Note: most buildings don't have a type, so `building` takes all of them, and `building_types` the
@@ -42,94 +49,67 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
     "public": {
         "places": {
             "place": [
-                "police_station",
-                "fire_station",
-                "post_office",
-                "library",
-                "town_hall",
-                "courthouse",
-                "jail_or_prison",
-                "embassy",
-                "government_department",
-                "community_center",
+                "public_safety_service",
+                "government_office",
+                "public_facility",
+                "public_utility",
+                "civic_organization",
+                "social_or_community_service",
                 "cultural_center",
+                "library",
+                "shipping_or_delivery_service",
                 "senior_living_facility",
                 "market",
-                "public_phone",
-                "public_plaza",
             ]
         },
-        "base": {
-            "infrastructure": {
-                "pedestrian": "post_box",
-                "waste_management": "recycling",
-            }
-        },
+        "base": {"infrastructure": {"pedestrian": "post_box"}},
     },
     "education": {
         "places": {
             "place": [
-                "school",
-                "college_university",
-                "specialty_school",
+                "place_of_learning",
+                "educational_service",
+                "educational_facility",
+                "education_office",
+                "research_institute",
                 "child_care_and_day_care",
-                "tutoring_service",
             ]
         },
-        "base": {
-            "land_use": {"education": ["school", "kindergarten", "college", "university"]},
-        },
+        "base": {"land_use": "education"},
     },
     "health": {
         "places": {
             "place": [
-                "pharmacy_and_drug_store",
                 "hospital",
                 "emergency_or_urgent_care_facility",
-                "primary_care_or_general_clinic",
-                "specialized_health_care",
-                "dental_clinic",
-                "vision_or_eye_care_clinic",
-                "behavioral_or_mental_health_clinic",
-                "physical_medicine_and_rehabilitation",
-                "diagnostics_imaging_or_lab_service",
+                "outpatient_care_facility",
+                "specialized_medical_facility",
+                "medical_service",
+                "pharmacy_and_drug_store",
                 "veterinary_care",
             ]
         },
-        "base": {"land_use": {"medical": ["hospital", "clinic", "doctors"]}},
+        "base": {"land_use": "medical"},
     },
     "leisure": {
         "places": {
             "place": [
-                "theatre_venue",
-                "music_venue",
+                "performing_arts_venue",
                 "movie_theater",
-                "dance_club",
-                "casino",
-                "arcade",
-                "escape_room",
-                "bowling_alley",
-                "playground",
-                "dog_park",
-                "water_park",
-                "sports_complex",
-                "gym",
-                "fitness_studio",
-                "sport_field",
-                "sport_court",
-                "swimming_pool",
-                "golf_course",
-                "skating_rink",
+                "nightlife_venue",
+                "gaming_venue",
+                "event_venue",
+                "festival_venue",
+                "social_club",
                 "stadium_arena",
+                "sport_or_fitness_facility",
+                "sport_or_recreation_club",
+                "recreational_equipment_rental",
+                "park",
             ]
         },
         "base": {
-            "land_use": {
-                "park": "dog_park",
-                "recreation": ["pitch", "playground", "stadium", "track"],
-                "entertainment": "water_park",
-                "golf": "golf_course",
-            },
+            "land_use": {"recreation": True, "golf": "golf_course", "winter_sports": True},
             "water": {"human_made": "swimming_pool"},
         },
     },
@@ -137,168 +117,150 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
         "places": {
             "place": [
                 "restaurant",
-                "fast_food_restaurant",
-                "cafe",
-                "coffee_shop",
-                "bar",
-                "beer_garden",
-                "food_court",
-                "food_truck_stand",
-                "bistro",
-                "diner",
-                "sandwich_shop",
-                "dessert_shop",
+                "casual_eatery",
+                "alcoholic_beverage_venue",
+                "non_alcoholic_beverage_venue",
             ]
-        },
+        }
     },
     "accommodation": {
         "places": {
             "place": [
                 "hotel",
-                "bed_and_breakfast",
                 "hostel",
+                "bed_and_breakfast",
+                "inn",
+                "lodge",
+                "resort",
+                "holiday_park",
                 "private_lodging",
                 "service_apartment",
-                "inn",
-                "resort",
+                "self_catering_accommodation",
                 "cabin",
+                "cottage",
+                "country_house",
+                "houseboat",
                 "mountain_hut",
                 "campground",
                 "rv_park",
             ]
         },
-        "base": {"land_use": {"campground": "camp_site"}},
+        "base": {"land_use": "campground"},
     },
     "shopping": {
         "places": {
             "place": [
                 "superstore",
-                "grocery_store",
                 "convenience_store",
-                "discount_store",
                 "department_store",
+                "discount_store",
+                "warehouse_club_store",
                 "shopping_mall",
                 "kiosk",
-                "bakery",
-                "butcher_shop",
-                "produce_store",
-                "beer_wine_spirits_store",
-                "liquor_store",
-                "tobacco_shop",
-                "clothing_store",
-                "shoe_store",
-                "jewelry_store",
-                "eyewear_store",
-                "florist",
-                "gift_shop",
-                "bookstore",
-                "newspaper_and_magazines_store",
-                "cards_and_stationery_store",
-                "toys_and_games_store",
-                "sporting_goods_store",
-                "mobile_phone_store",
-                "computer_store",
-                "furniture_store",
-                "home_improvement_store",
-                "hardware_store",
-                "nursery_and_gardening_store",
-                "animal_and_pet_store",
+                "food_and_beverage_store",
+                "fashion_and_apparel_store",
                 "second_hand_store",
+                "animal_and_pet_store",
+                "arts_crafts_and_hobby_store",
+                "books_music_and_video_store",
+                "cards_and_stationery_store",
+                "electronics_store",
+                "flowers_and_gifts_store",
+                "hardware_home_and_garden_store",
+                "office_supply_store",
                 "personal_care_and_beauty_store",
-                "beauty_salon",
-                "nail_salon",
-                "hair_salon",
-                "barber",
+                "sporting_goods_store",
+                "toys_and_games_store",
+                "vehicle_parts_store",
+                "personal_or_beauty_service",
+                "wellness_service",
                 "laundry_service",
-                "travel_agent",
-                "auto_dealer",
-                "automotive_repair",
-                "car_wash",
-                "vehicle_rental_service",
-                "car_sharing",
+                "rental_service",
+                "vehicle_dealer",
+                "vehicle_service",
             ]
         },
-        "base": {
-            "infrastructure": {
-                "transit": "bicycle_rental",
-                "pedestrian": "vending_machine",
-            }
-        },
+        "base": {"infrastructure": {"transit": "bicycle_rental", "pedestrian": "vending_machine"}},
     },
     "money": {
-        "places": {"place": ["bank_or_credit_union", "currency_exchange"]},
+        "places": {"place": "financial_service"},
         "base": {"infrastructure": {"pedestrian": "atm"}},
     },
     "tourism": {
         "places": {
             "place": [
                 "museum",
-                "art_gallery",
+                "arts_and_crafts_space",
+                "historic_site",
                 "monument",
-                "castle",
-                "fort",
-                "palace",
-                "ruin",
-                "lighthouse",
-                "zoo",
-                "aquarium",
-                "amusement_park",
-                "visitor_center",
+                "memorial_park",
+                "amusement_attraction",
+                "animal_attraction",
+                "rural_attraction",
+                "science_attraction",
+                "travel_service",
             ]
         },
         "base": {
             "infrastructure": {
-                "pedestrian": ["information", "artwork", "viewpoint", "picnic_table"],
+                "pedestrian": ["information", "artwork", "viewpoint", "picnic_table"]
             },
-            "land_use": {"entertainment": ["zoo", "theme_park"]},
+            "land_use": "entertainment",
         },
     },
     "services": {
         "places": {
             "place": [
-                "accountant",
-                "insurance_agency",
-                "legal_service",
-                "real_estate_service",
-                "professional_service",
-                "corporate_or_business_office",
+                "agricultural_service",
                 "b2b_service",
                 "building_or_construction_service",
-                "home_service",
-                "technical_service",
+                "corporate_or_business_office",
                 "design_service",
+                "environmental_or_ecological_service",
+                "event_or_party_service",
+                "home_service",
+                "industrial_facility_or_service",
+                "legal_service",
                 "media_service",
                 "printing_service",
+                "professional_service",
+                "real_estate_service",
+                "security_service",
                 "storage_facility",
+                "technical_service",
+                "telecommunications_service",
             ]
-        },
+        }
     },
     "miscpoi": {
         "base": {
             "infrastructure": {
                 "pedestrian": ["toilets", "bench"],
                 "water": ["drinking_water", "fountain"],
-                "waste_management": ["waste_basket", "waste_disposal"],
-                "emergency": "fire_hydrant",
+                "waste_management": True,
+                "emergency": True,
                 "tower": True,
                 "communication": ["communication_tower", "mobile_phone_tower"],
                 "utility": "water_tower",
             }
-        },
+        }
     },
     "pofw": {
-        "places": {"place": "place_of_worship"},
+        "places": {
+            "place": [
+                "place_of_worship",
+                "religious_landmark",
+                "religious_organization",
+                "religious_retreat_or_center",
+            ]
+        },
         "base": {"land_use": "religious"},
     },
     "natural": {
         "base": {
-            "land": {
-                "physical": ["peak", "volcano", "cliff", "cave_entrance"],
-                "tree": ["tree", "tree_row"],
-                "sand": "beach",
-            },
+            "land": ["physical", "rock", "sand", "desert", "crater", "reef", "tree"],
             "water": "spring",
-        },
+        }
     },
     "traffic": {
         "base": {
@@ -312,40 +274,9 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
                     "street_lamp",
                 ],
                 "pedestrian": "pedestrian_crossing",
-                "barrier": [
-                    "block",
-                    "bollard",
-                    "border_control",
-                    "bump_gate",
-                    "cable_barrier",
-                    "cattle_grid",
-                    "chain",
-                    "city_wall",
-                    "cycle_barrier",
-                    "ditch",
-                    "entrance",
-                    "fence",
-                    "full-height_turnstile",
-                    "gate",
-                    "guard_rail",
-                    "hampshire_gate",
-                    "handrail",
-                    "hedge",
-                    "height_restrictor",
-                    "jersey_barrier",
-                    "kerb",
-                    "kissing_gate",
-                    "lift_gate",
-                    "planter",
-                    "retaining_wall",
-                    "sally_port",
-                    "stile",
-                    "swing_gate",
-                    "toll_booth",
-                    "wall",
-                ],
+                "barrier": True,
             }
-        },
+        }
     },
     "fuel_parking": {
         "places": {"place": ["gas_station", "rest_stop"]},
@@ -358,17 +289,12 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
     },
     "water_traffic": {
         "base": {
-            "infrastructure": {
-                "pier": True,
-                "quay": True,
-                "water": ["dam", "weir", "breakwater"],
-            },
-            "land_use": {"recreation": "marina"},
+            "infrastructure": {"pier": True, "quay": True, "water": ["dam", "weir", "breakwater"]},
             "water": {"physical": "waterfall"},
-        },
+        }
     },
     "transport": {
-        "places": {"place": "taxi_service"},
+        "places": {"place": "taxi_or_ride_share_service"},
         "base": {
             "infrastructure": {
                 "transit": [
@@ -379,51 +305,28 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
                     "bus_stop",
                     "stop_position",
                     "ferry_terminal",
-                ],
-                "aerialway": "aerialway_station",
-            }
-        },
-    },
-    "air_traffic": {
-        "base": {
-            "infrastructure": {
-                "airport": [
-                    "international_airport",
-                    "regional_airport",
-                    "municipal_airport",
-                    "private_airport",
-                    "military_airport",
-                    "seaplane_airport",
-                    "airport",
-                    "airstrip",
-                    "heliport",
-                    "helipad",
-                    "apron",
                 ]
             }
         },
     },
+    "air_traffic": {"base": {"infrastructure": "airport"}},
     "major_roads": {
         "transportation": {
             "segment": {"road": ["motorway", "trunk", "primary", "secondary", "tertiary"]}
-        },
+        }
     },
     "minor_roads": {
         "transportation": {
             "segment": {"road": ["unclassified", "residential", "living_street", "pedestrian"]}
-        },
+        }
     },
-    "very_small_roads": {
-        "transportation": {"segment": {"road": ["service", "track"]}},
-    },
+    "very_small_roads": {"transportation": {"segment": {"road": ["service", "track"]}}},
     "paths_unsuitable_for_cars": {
         "transportation": {
             "segment": {"road": ["bridleway", "path", "cycleway", "footway", "steps"]}
-        },
+        }
     },
-    "unknown_roads": {
-        "transportation": {"segment": {"road": "unknown"}},
-    },
+    "unknown_roads": {"transportation": {"segment": {"road": "unknown"}}},
     "railways": {
         "transportation": {
             "segment": {
@@ -439,37 +342,10 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
                 ]
             }
         },
-        "base": {
-            "infrastructure": {
-                "aerialway": [
-                    "drag_lift",
-                    "chair_lift",
-                    "cable_car",
-                    "gondola",
-                    "mixed_lift",
-                    "goods",
-                    "platter",
-                    "t-bar",
-                    "j-bar",
-                    "magic_carpet",
-                    "zip_line",
-                    "rope_tow",
-                ]
-            }
-        },
+        "base": {"infrastructure": "aerialway"},
     },
-    "waterways": {
-        "base": {
-            "water": {
-                "river": True,
-                "stream": True,
-                "canal": ["canal", "drain", "ditch"],
-            }
-        },
-    },
-    "building": {
-        "buildings": {"building": True},
-    },
+    "waterways": {"base": {"water": ["river", "stream", "canal"]}},
+    "building": {"buildings": {"building": True}},
     "building_types": {
         "buildings": {
             "building": [
@@ -487,44 +363,35 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
                 "service",
                 "transportation",
             ]
-        },
+        }
     },
     "landuse": {
         "base": {
-            "land_use": {
-                "residential": "residential",
-                "developed": ["industrial", "commercial", "retail", "institutional", "brownfield"],
-                "construction": ["construction", "greenfield"],
-                "agriculture": ["farmland", "farmyard", "meadow"],
-                "horticulture": [
-                    "allotments",
-                    "garden",
-                    "orchard",
-                    "vineyard",
-                    "plant_nursery",
-                ],
-                "park": ["park", "village_green"],
-                "recreation": "recreation_ground",
-                "managed": "grass",
-                "cemetery": True,
-                "protected": ["nature_reserve", "national_park"],
-                "military": True,
-                "resource_extraction": "quarry",
-                "landfill": True,
-                "transportation": "railway",
-            },
-            "land": {
-                "forest": True,
-                "grass": ["grass", "grassland", "meadow"],
-                "shrub": ["scrub", "heath"],
-            },
-        },
+            "land_use": [
+                "residential",
+                "developed",
+                "construction",
+                "agriculture",
+                "aquaculture",
+                "horticulture",
+                "park",
+                "managed",
+                "cemetery",
+                "protected",
+                "military",
+                "resource_extraction",
+                "landfill",
+                "transportation",
+                "pedestrian",
+            ],
+            "land": ["forest", "grass", "shrub"],
+        }
     },
     "water": {
         "base": {
-            "water": ["lake", "pond", "reservoir", "water"],
+            "water": ["lake", "pond", "reservoir", "water", "wastewater"],
             "land": ["wetland", "glacier"],
-        },
+        }
     },
 }
 
