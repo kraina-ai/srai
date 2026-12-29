@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced `contextily` with `basemaplibre` in the example notebooks
 - Replaced the `OSMOnlineLoader` with the `OvertureMapsLoader` in the example notebooks of embedders and of the use case with Overture Maps data
 - Default `hierarchy_depth` of the `OvertureMapsLoader` from `1` to `"auto"`: a single column per name from the `hierarchy_filter`, or still a depth of 1 without the filter
+- `OvertureMapsLoader` without a given `release` keeps the newest one from its first use for later calls
 - Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
