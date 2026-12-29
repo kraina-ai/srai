@@ -200,6 +200,7 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
                 "furniture_store",
                 "home_improvement_store",
                 "hardware_store",
+                "nursery_and_gardening_store",
                 "animal_and_pet_store",
                 "second_hand_store",
                 "personal_care_and_beauty_store",
