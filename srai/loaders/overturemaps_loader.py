@@ -291,6 +291,8 @@ class OvertureMapsLoader(Loader):
     def _get_hierarchy_depth(
         self,
     ) -> Optional[Union[int, Literal["auto"], list[Optional[Union[int, Literal["auto"]]]]]]:
-        if self.hierarchy_depth == "auto" and self.hierarchy_filter is None:
-            return 1
-        return self.hierarchy_depth
+        if self.hierarchy_filter is not None:
+            return self.hierarchy_depth
+        if isinstance(self.hierarchy_depth, list):
+            return [1 if depth == "auto" else depth for depth in self.hierarchy_depth]
+        return 1 if self.hierarchy_depth == "auto" else self.hierarchy_depth
