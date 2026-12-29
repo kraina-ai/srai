@@ -138,6 +138,8 @@ parks_gdf.explore(m=folium_map, color="forestgreen")
   <img src="https://raw.githubusercontent.com/kraina-ai/srai/main/docs/assets/images/downloading_osm_data.jpg"  style="max-width:600px;width:100%"/>
 </p>
 
+There are also predefined filters in `srai.loaders.osm_loaders.filters`, such as `GEOFABRIK_LAYERS` with groups based on the [Geofabrik](https://www.geofabrik.de/) layers.
+
 ### Downloading Overture Maps data
 
 To download [Overture Maps](https://overturemaps.org/) data for a given area use the `OvertureMapsLoader` with a `hierarchy_filter`. It selects features by names from the Overture Maps hierarchy: theme, type, subtype and class, or a category of places:
@@ -159,7 +161,7 @@ folium_map = plot_regions(
 parks_gdf.explore(m=folium_map, color="forestgreen")
 ```
 
-There is also a predefined `OVERTURE_MAPS_LAYERS` filter with groups similar to the Geofabrik layers.
+There is also a predefined `OVERTURE_MAPS_LAYERS` filter in `srai.loaders.overturemaps_filters`, with groups similar to `GEOFABRIK_LAYERS`.
 
 ### Downloading road network
 
