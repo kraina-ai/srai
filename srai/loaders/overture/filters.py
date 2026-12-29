@@ -105,6 +105,7 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
                 "dance_club",
                 "casino",
                 "arcade",
+                "escape_room",
                 "bowling_alley",
                 "playground",
                 "dog_park",
