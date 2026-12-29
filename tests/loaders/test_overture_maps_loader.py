@@ -6,6 +6,7 @@ import geopandas as gpd
 import pandas as pd
 import pytest
 from overturemaestro.advanced_functions.wide_form import get_all_possible_column_names
+from overturemaestro.release_index import get_newest_release_version
 from shapely import Point, box
 
 from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
@@ -82,6 +83,31 @@ def test_filters_are_passed(
     OvertureMapsLoader(**loader_kwargs).load(box(0, 0, 1, 1))
 
     assert {key: passed_kwargs[key] for key in expected_kwargs} == expected_kwargs
+
+
+def test_newest_release_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test if expected and loaded features come from one release, even if a new one appears."""
+    release = get_newest_release_version()
+    newest_releases = iter([release, "newer release"])
+    monkeypatch.setattr(
+        "overturemaestro.release_index.get_newest_release_version", lambda: next(newest_releases)
+    )
+    loaded_releases = []
+
+    def mock_convert(**kwargs: Any) -> gpd.GeoDataFrame:
+        loaded_releases.append(kwargs["release"])
+        return gpd.GeoDataFrame({"feature": [True]}, geometry=[box(0, 0, 1, 1)], crs=WGS84_CRS)
+
+    monkeypatch.setattr(
+        f"overturemaestro.advanced_functions.{MULTIPLE_TYPES_FUNCTION}", mock_convert
+    )
+
+    loader = OvertureMapsLoader(hierarchy_filter=HIERARCHY_FILTER)
+    loader.get_expected_output_features()
+    loader.load(box(0, 0, 1, 1))
+
+    assert loaded_releases == [release]
+    assert loader.release == release
 
 
 @pytest.mark.parametrize("depth", [0, 1, 2, None])  # type: ignore

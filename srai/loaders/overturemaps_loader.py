@@ -72,7 +72,8 @@ class OvertureMapsLoader(Loader):
                 to download. Not needed with a `hierarchy_filter`, which can only narrow down given
                 pairs. If both are None, will download all available datasets. Defaults to None.
             release (Optional[str], optional): Release version. If not provided, will automatically
-                load newest available release version. Defaults to None.
+                load newest available release version and keep it for later calls, so that loaded
+                and expected features come from the same release. Defaults to None.
             include_all_possible_columns (bool, optional): Whether to have always the same list of
                 columns in the resulting file. This ensures that always the same set of columns is
                 returned for a given release for different regions. This also means, that some
@@ -175,7 +176,7 @@ class OvertureMapsLoader(Loader):
             features_gdf = convert_geometry_to_wide_form_geodataframe_for_multiple_types(
                 theme_type_pairs=self.theme_type_pairs or None,
                 geometry_filter=area_wgs84.union_all(),
-                release=self.release,
+                release=self._get_release(),
                 include_all_possible_columns=self.include_all_possible_columns,
                 hierarchy_depth=self._get_hierarchy_depth(),
                 ignore_cache=ignore_cache,
@@ -190,7 +191,7 @@ class OvertureMapsLoader(Loader):
         else:
             features_gdf = convert_geometry_to_wide_form_geodataframe_for_all_types(
                 geometry_filter=area_wgs84.union_all(),
-                release=self.release,
+                release=self._get_release(),
                 include_all_possible_columns=self.include_all_possible_columns,
                 hierarchy_depth=self._get_hierarchy_depth(),
                 ignore_cache=ignore_cache,
@@ -238,9 +239,8 @@ class OvertureMapsLoader(Loader):
             is_grouped_hierarchy_filter,
             resolve_hierarchy_filter,
         )
-        from overturemaestro.release_index import get_newest_release_version
 
-        release = self.release or get_newest_release_version()
+        release = self._get_release()
         wide_form_pairs = list(get_theme_type_classification(release))
 
         def _get_names(hierarchy_filter: "HierarchyFilter") -> dict[tuple[str, str], list[str]]:
@@ -280,6 +280,13 @@ class OvertureMapsLoader(Loader):
                 or any(f"{column}|".startswith(f"{name}|") for name in names[pair])
             )
         return sorted(columns)
+
+    def _get_release(self) -> str:
+        """Get the given release or the newest one, kept for later calls."""
+        from overturemaestro.release_index import get_newest_release_version
+
+        self.release = self.release or get_newest_release_version()
+        return cast("str", self.release)
 
     def _get_hierarchy_depth(
         self,
