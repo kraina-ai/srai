@@ -46,6 +46,7 @@ class OvertureMapsLoader(Loader):
     def __init__(
         self,
         theme_type_pairs: Optional[list[tuple[str, str]]] = None,
+        hierarchy_filter: Optional[Union["HierarchyFilter", "GroupedHierarchyFilter"]] = None,
         release: Optional[str] = None,
         include_all_possible_columns: bool = True,
         hierarchy_depth: Optional[
@@ -59,7 +60,6 @@ class OvertureMapsLoader(Loader):
         pyarrow_filters: Optional[
             Union[list[Optional["PYARROW_FILTER"]], dict[tuple[str, str], "PYARROW_FILTER"]]
         ] = None,
-        hierarchy_filter: Optional[Union["HierarchyFilter", "GroupedHierarchyFilter"]] = None,
     ) -> None:
         """
         Initialize Overture Maps loader.
@@ -71,6 +71,18 @@ class OvertureMapsLoader(Loader):
             theme_type_pairs (Optional[list[tuple[str, str]]], optional): List of theme type pairs
                 to download. Not needed with a `hierarchy_filter`, which can only narrow down given
                 pairs. If both are None, will download all available datasets. Defaults to None.
+            hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
+                Names from the hierarchy (theme, type, subtype, class, subclass) used to select
+                features, e.g. `{"base": {"water": True}, "transportation": {"segment": {"road":
+                ["primary", "secondary"]}}, "places": {"place": ["restaurant", "museum"]}}`. Levels
+                can't be skipped, except for places categories: a flat list of names from any level
+                of the taxonomy, matching also all categories below them. Names are validated
+                against the release. With named groups, e.g. `{"food": {"places": {"place":
+                "restaurant"}}, "water": {"base": "water"}}`, the result has a single text column
+                per group with the first matching name (e.g.
+                `places|place|food_and_drink|restaurant`), like with the grouped OSM tags filters.
+                See `OVERTURE_MAPS_LAYERS` from `srai.loaders.overturemaps_filters` for a predefined
+                one. Defaults to None.
             release (Optional[str], optional): Release version. If not provided, will automatically
                 load newest available release version and keep it for later calls, so that loaded
                 and expected features come from the same release. Defaults to None.
@@ -105,22 +117,11 @@ class OvertureMapsLoader(Loader):
                 filter has to be a list of lists of conditions, e.g.
                 `[[(("taxonomy", "primary"), "=", "museum")]]`. Features with a null value in the
                 filtered field are removed, also by the `!=` operator. Defaults to None.
-            hierarchy_filter (Optional[Union[HierarchyFilter, GroupedHierarchyFilter]], optional):
-                Names from the hierarchy (theme, type, subtype, class, subclass) used to select
-                features, e.g. `{"base": {"water": True}, "transportation": {"segment": {"road":
-                ["primary", "secondary"]}}, "places": {"place": ["restaurant", "museum"]}}`. Levels
-                can't be skipped, except for places categories: a flat list of names from any level
-                of the taxonomy, matching also all categories below them. Names are validated
-                against the release. With named groups, e.g. `{"food": {"places": {"place":
-                "restaurant"}}, "water": {"base": "water"}}`, the result has a single text column
-                per group with the first matching name (e.g.
-                `places|place|food_and_drink|restaurant`), like with the grouped OSM tags filters.
-                See `OVERTURE_MAPS_LAYERS` from `srai.loaders.overturemaps_filters` for a predefined
-                one. Defaults to None.
         """
         import_optional_dependencies(dependency_group="overturemaps", modules=["overturemaestro"])
 
         self.theme_type_pairs = theme_type_pairs
+        self.hierarchy_filter = hierarchy_filter
         self.release = release
         self.include_all_possible_columns = include_all_possible_columns
         self.hierarchy_depth = hierarchy_depth
@@ -130,7 +131,6 @@ class OvertureMapsLoader(Loader):
         self.places_minimal_confidence = places_minimal_confidence
         self.places_use_primary_category_only = places_use_primary_category_only
         self.pyarrow_filters = pyarrow_filters
-        self.hierarchy_filter = hierarchy_filter
 
     def load(
         self,
