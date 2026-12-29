@@ -81,10 +81,10 @@ class OvertureMapsLoader(Loader):
             hierarchy_depth (Optional[Union[int, Literal["auto"], list]], optional): Depth used to
                 calculate how many hierarchy columns should be used to generate the wide form of
                 the data. Can be a single value or a list of values, one per theme type pair. If
-                "auto", will use a single column per name from the `hierarchy_filter`, or a depth of
-                1 without the filter. If None, will use all available columns. Must be a
-                non-negative integer. Can't be changed with named groups in the `hierarchy_filter`.
-                Defaults to "auto".
+                "auto", will use a single column per name from the `hierarchy_filter`, or all
+                available columns without the filter. If None, will use all available columns. Must
+                be a non-negative integer. Can't be changed with named groups in the
+                `hierarchy_filter`. Defaults to "auto".
             download_directory (Union[str, Path], optional): Directory where to save the downloaded
                 GeoParquet files. Defaults to "files".
             verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
@@ -178,7 +178,7 @@ class OvertureMapsLoader(Loader):
                 geometry_filter=area_wgs84.union_all(),
                 release=self._get_release(),
                 include_all_possible_columns=self.include_all_possible_columns,
-                hierarchy_depth=self._get_hierarchy_depth(),
+                hierarchy_depth=self.hierarchy_depth,
                 ignore_cache=ignore_cache,
                 working_directory=self.download_directory,
                 verbosity_mode=self.verbosity_mode,
@@ -193,7 +193,7 @@ class OvertureMapsLoader(Loader):
                 geometry_filter=area_wgs84.union_all(),
                 release=self._get_release(),
                 include_all_possible_columns=self.include_all_possible_columns,
-                hierarchy_depth=self._get_hierarchy_depth(),
+                hierarchy_depth=self.hierarchy_depth,
                 ignore_cache=ignore_cache,
                 working_directory=self.download_directory,
                 verbosity_mode=self.verbosity_mode,
@@ -263,9 +263,10 @@ class OvertureMapsLoader(Loader):
             names = _get_names(self.hierarchy_filter)
 
         pairs = self.theme_type_pairs or list(names) or wide_form_pairs
-        hierarchy_depth = self._get_hierarchy_depth()
         depths = (
-            hierarchy_depth if isinstance(hierarchy_depth, list) else [hierarchy_depth] * len(pairs)
+            self.hierarchy_depth
+            if isinstance(self.hierarchy_depth, list)
+            else [self.hierarchy_depth] * len(pairs)
         )
         columns: set[str] = set()
         for pair, depth in zip(pairs, depths, strict=True):
@@ -287,12 +288,3 @@ class OvertureMapsLoader(Loader):
 
         self.release = self.release or get_newest_release_version()
         return cast("str", self.release)
-
-    def _get_hierarchy_depth(
-        self,
-    ) -> Optional[Union[int, Literal["auto"], list[Optional[Union[int, Literal["auto"]]]]]]:
-        if self.hierarchy_filter is not None:
-            return self.hierarchy_depth
-        if isinstance(self.hierarchy_depth, list):
-            return [1 if depth == "auto" else depth for depth in self.hierarchy_depth]
-        return 1 if self.hierarchy_depth == "auto" else self.hierarchy_depth
