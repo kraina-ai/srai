@@ -226,10 +226,13 @@ class OvertureMapsLoader(Loader):
 
         Only the index with names from the release is read, without downloading any features.
 
+        The type of the result depends on the first level of the `hierarchy_filter`: named groups
+        give a dictionary, while themes, or no filter at all, give a list.
+
         Returns:
-            Union[list[str], OsmTagsFilter]: Names of boolean columns (embedders have to use
-                `count_subcategories=False`), or a dictionary with possible values of the text
-                column of each named group from the `hierarchy_filter`.
+            Union[list[str], OsmTagsFilter]: With named groups, a dictionary with possible values of
+                the text column of each group. Otherwise, a list of names of boolean columns, to use
+                in embedders with `count_subcategories=False`.
         """
         from overturemaestro.advanced_functions.wide_form import (
             get_all_possible_column_names,
