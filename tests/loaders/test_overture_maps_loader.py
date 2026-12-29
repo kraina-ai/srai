@@ -40,6 +40,18 @@ HIERARCHY_FILTER = {"base": {"infrastructure": {"transit": "bicycle_rental"}}}
         ),
         (
             {
+                "theme_type_pairs": [
+                    ("base", "infrastructure"),
+                    ("base", "water"),
+                    ("base", "land"),
+                ],
+                "hierarchy_depth": ["auto", 2, None],
+            },
+            MULTIPLE_TYPES_FUNCTION,
+            {"hierarchy_depth": [1, 2, None]},
+        ),
+        (
+            {
                 "hierarchy_filter": HIERARCHY_FILTER,
                 "pyarrow_filters": {("base", "infrastructure"): PYARROW_FILTER},
             },
