@@ -1,6 +1,6 @@
 """Tests for OvertureMapsLoader."""
 
-from typing import Any, Optional, Union, cast
+from typing import Any, Literal, Optional, Union, cast
 
 import geopandas as gpd
 import pandas as pd
@@ -24,7 +24,7 @@ HIERARCHY_FILTER = {"base": {"infrastructure": {"transit": "bicycle_rental"}}}
 @pytest.mark.parametrize(  # type: ignore
     "loader_kwargs,function_name,expected_kwargs",
     [
-        ({}, ALL_TYPES_FUNCTION, {"hierarchy_depth": 1, "pyarrow_filters": None}),
+        ({}, ALL_TYPES_FUNCTION, {"hierarchy_depth": "auto", "pyarrow_filters": None}),
         (
             {"pyarrow_filters": [PYARROW_FILTER, None]},
             ALL_TYPES_FUNCTION,
@@ -36,19 +36,7 @@ HIERARCHY_FILTER = {"base": {"infrastructure": {"transit": "bicycle_rental"}}}
                 "pyarrow_filters": [PYARROW_FILTER, None],
             },
             MULTIPLE_TYPES_FUNCTION,
-            {"hierarchy_depth": 1, "pyarrow_filters": [PYARROW_FILTER, None]},
-        ),
-        (
-            {
-                "theme_type_pairs": [
-                    ("base", "infrastructure"),
-                    ("base", "water"),
-                    ("base", "land"),
-                ],
-                "hierarchy_depth": ["auto", 2, None],
-            },
-            MULTIPLE_TYPES_FUNCTION,
-            {"hierarchy_depth": [1, 2, None]},
+            {"hierarchy_depth": "auto", "pyarrow_filters": [PYARROW_FILTER, None]},
         ),
         (
             {
@@ -122,13 +110,13 @@ def test_newest_release_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     assert loader.release == release
 
 
-@pytest.mark.parametrize("depth", [0, 1, 2, None])  # type: ignore
-def test_expected_features_without_filter(depth: Optional[int]) -> None:
+@pytest.mark.parametrize("depth", ["auto", 0, 1, 2, None])  # type: ignore
+def test_expected_features_without_filter(depth: Optional[Union[int, Literal["auto"]]]) -> None:
     """Test if expected features are all columns of the wide form with a given depth."""
     loader = OvertureMapsLoader(hierarchy_depth=depth)
 
     assert loader.get_expected_output_features() == sorted(
-        set(get_all_possible_column_names(hierarchy_depth=depth))
+        set(get_all_possible_column_names(hierarchy_depth=None if depth == "auto" else depth))
     )
 
 
