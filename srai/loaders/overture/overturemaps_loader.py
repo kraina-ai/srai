@@ -81,7 +81,7 @@ class OvertureMapsLoader(Loader):
                 "restaurant"}}, "water": {"base": "water"}}`, the result has a single text column
                 per group with the first matching name (e.g.
                 `places|place|food_and_drink|restaurant`), like with the grouped OSM tags filters.
-                See `OVERTURE_MAPS_LAYERS` from `srai.loaders.overturemaps_filters` for a predefined
+                See `OVERTURE_MAPS_LAYERS` from `srai.loaders.overture.filters` for a predefined
                 one. Defaults to None.
             release (Optional[str], optional): Release version. If not provided, will automatically
                 load newest available release version and keep it for later calls, so that loaded
