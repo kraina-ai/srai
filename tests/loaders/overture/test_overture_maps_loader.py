@@ -13,7 +13,7 @@ from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
 from srai.embedders import CountEmbedder
 from srai.joiners import IntersectionJoiner
 from srai.loaders import OvertureMapsLoader
-from srai.loaders.overturemaps_filters import OVERTURE_MAPS_LAYERS
+from srai.loaders.overture.filters import OVERTURE_MAPS_LAYERS
 
 MULTIPLE_TYPES_FUNCTION = "convert_geometry_to_wide_form_geodataframe_for_multiple_types"
 ALL_TYPES_FUNCTION = "convert_geometry_to_wide_form_geodataframe_for_all_types"
@@ -234,7 +234,7 @@ def test_overture_maps_layers() -> None:
 # from shapely.geometry import Polygon
 # from shapely.geometry.base import BaseGeometry
 
-# from srai.loaders.overturemaps_loader import OvertureMapsLoader
+# from srai.loaders.overture import OvertureMapsLoader
 
 # ut = TestCase()
 # TEST_OVERTUREMAPS_RELEASE_VERSION = "2024-08-20.0"

@@ -31,7 +31,7 @@ from srai.loaders.osm_loaders.filters import (
     SOURDOUGH_LAYERS,
     SOURDOUGH_LAYERS_MEASURES,
 )
-from srai.loaders.overturemaps_filters import (
+from srai.loaders.overture.filters import (
     OVERTURE_MAPS_LAYERS,
     OVERTURE_MAPS_LAYERS_MEASURES,
     OVERTURE_MAPS_MEASURES,
