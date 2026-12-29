@@ -107,6 +107,37 @@ You can also see the recordings of the tutorials on YouTube:
 
 ## Usage
 
+### Downloading OSM data
+
+To download OSM data for a given area, using a set of tags use one of `OSMLoader` classes:
+
+* `OSMOnlineLoader` - downloads data from OpenStreetMap API using [osmnx](https://github.com/gboeing/osmnx) - this is faster for smaller areas or tags counts
+* `OSMPbfLoader` - loads data from automatically downloaded PBF files using [QuackOSM](https://github.com/kraina-ai/quackosm) - this is faster for larger areas or tags counts
+
+Example with `OSMPbfLoader`:
+
+```python
+from srai.loaders import OSMPbfLoader
+from srai.plotting import plot_regions
+from srai.regionalizers import geocode_to_region_gdf
+
+query = {"leisure": "park"}
+area = geocode_to_region_gdf("Wrocław, Poland")
+loader = OSMPbfLoader()
+
+parks_gdf = loader.load(area, query)
+folium_map = plot_regions(
+    area,
+    colormap=["rgba(0,0,0,0)"],
+    tiles_style="https://tiles.openfreemap.org/styles/positron",
+)
+parks_gdf.explore(m=folium_map, color="forestgreen")
+```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/kraina-ai/srai/main/docs/assets/images/downloading_osm_data.jpg"  style="max-width:600px;width:100%"/>
+</p>
+
 ### Downloading Overture Maps data
 
 To download [Overture Maps](https://overturemaps.org/) data for a given area use the `OvertureMapsLoader` with a `hierarchy_filter`. It selects features by names from the Overture Maps hierarchy: theme, type, subtype and class, or a category of places:
@@ -128,28 +159,7 @@ folium_map = plot_regions(
 parks_gdf.explore(m=folium_map, color="forestgreen")
 ```
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/kraina-ai/srai/main/docs/assets/images/downloading_osm_data.jpg"  style="max-width:600px;width:100%"/>
-</p>
-
 There is also a predefined `OVERTURE_MAPS_LAYERS` filter with groups similar to the Geofabrik layers.
-
-### Downloading OSM data
-
-To download OSM data for a given area, using a set of tags use one of `OSMLoader` classes:
-
-* `OSMOnlineLoader` - downloads data from OpenStreetMap API using [osmnx](https://github.com/gboeing/osmnx) - this is faster for smaller areas or tags counts
-* `OSMPbfLoader` - loads data from automatically downloaded PBF file from [protomaps](https://protomaps.com/) - this is faster for larger areas or tags counts
-
-Both take a dictionary with OSM tags:
-
-```python
-from srai.loaders import OSMOnlineLoader
-from srai.regionalizers import geocode_to_region_gdf
-
-area = geocode_to_region_gdf("Wrocław, Poland")
-parks_gdf = OSMOnlineLoader().load(area, {"leisure": "park"})
-```
 
 ### Downloading road network
 
