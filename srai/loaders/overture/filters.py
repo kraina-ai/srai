@@ -13,10 +13,11 @@ from one source of points:
     - street furniture, stops and parkings from `base/infrastructure`.
 
 Names are the highest levels of the hierarchy that fit in a single group (e.g. `gaming_venue`
-instead of `casino`, or `barrier` instead of `fence`). They cover also features without a more
-detailed category, common in `places`. Lower levels are used only to separate groups (e.g. classes
-of roads, or pharmacies in `health` and other specialty stores in `shopping`), and to skip parts of
-objects or places that are taken from `base` (e.g. cemeteries).
+instead of `casino`, or `barrier` instead of `fence`), so they cover also features without a more
+detailed category. Names of `places` start from the second level of the taxonomy, since the first
+one is too general (e.g. `food_and_drink`). Lower levels are used only to separate groups (e.g.
+classes of roads, or pharmacies in `health` and other specialty stores in `shopping`), and to skip
+parts of objects or places that are taken from `base` (e.g. cemeteries).
 
 Note: groups have more places than Geofabrik layers (e.g. more kinds of health care and sport), and
 there is an additional `services` group with companies, similar to the `offices` and `craft` layers
