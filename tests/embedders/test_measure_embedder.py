@@ -465,6 +465,32 @@ def test_invalid_polygon(regions_gdf: gpd.GeoDataFrame) -> None:
 
 
 @pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
+@pytest.mark.parametrize(
+    "polygon",
+    [
+        Polygon([(0.3, 0.3), (0.5, 0.1), (0.4, 0.2), (0.5, 0.5)]),  # valid
+        Polygon([(0.1, 0.4), (0, 0.3), (0.4, 0.1), (0, 0.5), (0.3, 0.2)]),  # repaired
+        box(0, 0, 0.5, 0.5) - box(0.1, 0.1, 0.2, 0.2) - box(0.3, 0.3, 0.4, 0.4),  # with holes
+    ],
+)  # type: ignore
+def test_polygon_area(polygon: Polygon, return_geom: bool) -> None:
+    """Test areas of polygons with holes and with long edges touching each other."""
+    regions = gpd.GeoDataFrame(
+        geometry=[box(-1, -1, 1, 1)], index=pd.Index(["r"], name=REGIONS_INDEX), crs=WGS84_CRS
+    )
+    features = gpd.GeoDataFrame(
+        {"x": ["y"]}, geometry=[polygon], index=pd.Index(["f"], name=FEATURES_INDEX), crs=WGS84_CRS
+    )
+    joint = IntersectionJoiner().transform(regions, features, return_geom=return_geom)
+
+    result = MeasureEmbedder().transform(regions, features, joint)
+
+    # holes have to be oriented the other way than shells to be subtracted
+    parts = shapely.get_parts(shapely.normalize(shapely.make_valid(polygon)))
+    assert result.loc["r", "x=y|area"] == pytest.approx(sum(map(_geodesic_area, parts)), rel=1e-4)
+
+
+@pytest.mark.parametrize("return_geom", [False, True])  # type: ignore
 def test_polygon_without_area(regions_gdf: gpd.GeoDataFrame, return_geom: bool) -> None:
     """Test that a polygon repaired to a line gives zero area, not a length."""
     features = gpd.GeoDataFrame(

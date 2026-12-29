@@ -622,7 +622,15 @@ def _geodesic_lengths(geometries: np.ndarray) -> np.ndarray:
 
 def _equal_areas(geometries: np.ndarray) -> np.ndarray:
     """Sum areas of polygonal parts of WGS84 geometries in square metres, in an equal-area CRS."""
-    densified = shapely.segmentize(geometries, _MAX_SEGMENT_DEGREES)
-    polygons, polygon_owners = _typed_parts(densified, (3,))  # Polygon
-    areas = gpd.GeoSeries(polygons, crs=WGS84_CRS).to_crs(_EQUAL_AREA_CRS).area.to_numpy()
-    return np.bincount(polygon_owners, weights=areas, minlength=len(geometries))
+    polygons, polygon_owners = _typed_parts(geometries, (3,))  # Polygon
+    # rings are densified, as GEOS repairs densified polygons and can drop their parts when a
+    # polygon touches itself
+    rings, ring_owners = shapely.get_rings(polygons, return_index=True)
+    densified = gpd.GeoSeries(shapely.segmentize(rings, _MAX_SEGMENT_DEGREES), crs=WGS84_CRS)
+    areas = shapely.area(shapely.polygons(densified.to_crs(_EQUAL_AREA_CRS).to_numpy()))
+    is_hole = np.diff(ring_owners, prepend=-1) == 0  # the first ring of a polygon is its shell
+    return np.bincount(
+        polygon_owners[ring_owners],
+        weights=np.where(is_hole, -areas, areas),
+        minlength=len(geometries),
+    )
