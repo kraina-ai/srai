@@ -42,6 +42,7 @@ References:
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
+    from overturemaestro.advanced_functions.wide_form import HierarchyDepthMapping
     from overturemaestro.hierarchy_filter import GroupedHierarchyFilter
 
     from srai.embedders.measure_embedder import FeatureMeasures
@@ -396,6 +397,33 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
     },
 }
 
+_DETAILED_DEPTH = {
+    ("base", "infrastructure"): 2,
+    ("base", "land"): 2,
+    ("base", "land_use"): 2,
+    ("base", "water"): 2,
+    ("buildings", "building"): 2,
+    ("places", "place"): 3,
+    ("transportation", "segment"): 3,
+}
+
+OVERTURE_MAPS_LAYERS_DETAILED_DEPTH: "HierarchyDepthMapping" = {
+    group: _DETAILED_DEPTH
+    for group in OVERTURE_MAPS_LAYERS
+    if group not in ("building", "fuel_parking")
+}
+"""
+More detailed names in the groups of `OVERTURE_MAPS_LAYERS`, for the `hierarchy_depth` parameter.
+
+Features and their groups stay the same, e.g. `restaurant` is split into kinds of cuisine, `barrier`
+into fences and gates, `residential` buildings into apartments and garages, and `footway` into
+sidewalks and crosswalks. Features without a more detailed category keep the name from the filter.
+
+All levels are used, except for `places`: the fourth and further ones have mostly rare categories,
+which change the most between releases. The `building` group stays a single name, because its more
+detailed names are in `building_types`, and all names in `fuel_parking` are already detailed.
+"""
+
 OVERTURE_MAPS_MEASURES: "FeatureMeasures" = {
     "places": "count",
     "transportation": "length",
@@ -495,18 +523,18 @@ def _all_measures(measures: Any) -> set[str]:
     return {measures} if isinstance(measures, str) else set(measures)
 
 
-def _select_measures(hierarchy_filter: Any, measures: Any) -> Any:
-    """Get measures of names from the filter, shaped like the filter."""
+def _select_measures(hierarchy_filter: Any, measures: Any, detailed: bool = False) -> Any:
+    """Get measures of names from the filter (or also below them), shaped like the filter."""
     if not isinstance(measures, dict):
         return measures
     if hierarchy_filter is True:
-        return sorted(_all_measures(measures))
+        return measures if detailed else sorted(_all_measures(measures))
     if isinstance(hierarchy_filter, str):
         hierarchy_filter = [hierarchy_filter]
     if isinstance(hierarchy_filter, list):
         hierarchy_filter = dict.fromkeys(hierarchy_filter, True)
     return {
-        name: _select_measures(value, measures.get(name, measures.get("*")))
+        name: _select_measures(value, measures.get(name, measures.get("*")), detailed)
         for name, value in hierarchy_filter.items()
     }
 
@@ -521,4 +549,15 @@ Measures of `OVERTURE_MAPS_LAYERS` groups for the `MeasureEmbedder`, from `OVERT
 E.g. in the `education` group places are counted and their grounds measured by area. Whole
 branches have the measures of all names below them, e.g. `barrier` has the count of all barriers and
 the length of the ones mapped as lines, like fences.
+"""
+
+OVERTURE_MAPS_LAYERS_DETAILED_MEASURES: "FeatureMeasures" = {
+    group: _select_measures(hierarchy_filter, OVERTURE_MAPS_MEASURES, detailed=True)
+    for group, hierarchy_filter in OVERTURE_MAPS_LAYERS.items()
+}
+"""
+Measures of `OVERTURE_MAPS_LAYERS` groups with names from `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH`.
+
+Each name below a whole branch has its own measures, e.g. in `barrier` gates are counted and fences
+measured by length.
 """

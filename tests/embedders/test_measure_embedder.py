@@ -32,6 +32,8 @@ from srai.loaders.osm_loaders.filters import (
 )
 from srai.loaders.overture.filters import (
     OVERTURE_MAPS_LAYERS,
+    OVERTURE_MAPS_LAYERS_DETAILED_DEPTH,
+    OVERTURE_MAPS_LAYERS_DETAILED_MEASURES,
     OVERTURE_MAPS_LAYERS_MEASURES,
     OVERTURE_MAPS_MEASURES,
 )
@@ -851,16 +853,21 @@ def test_shortbread_layers_measures() -> None:
     assert embedder._measures_of("streets|highway=primary", ()) == ("length",)
 
 
-def test_overture_maps_measures() -> None:
-    """Test that measures of Overture Maps use only existing names, the same in both dicts."""
+@pytest.mark.parametrize(  # type: ignore
+    "depth,layers_measures",
+    [
+        ("auto", OVERTURE_MAPS_LAYERS_MEASURES),
+        (OVERTURE_MAPS_LAYERS_DETAILED_DEPTH, OVERTURE_MAPS_LAYERS_DETAILED_MEASURES),
+    ],
+)
+def test_overture_maps_measures(depth: Any, layers_measures: Any) -> None:
+    """Test that measures of Overture Maps use only existing names, the same in all dicts."""
     layers = OvertureMapsLoader(
-        hierarchy_filter=OVERTURE_MAPS_LAYERS
+        hierarchy_filter=OVERTURE_MAPS_LAYERS, hierarchy_depth=depth
     ).get_expected_output_features()
     assert isinstance(layers, dict)
-    layers_embedder = MeasureEmbedder(
-        layers, expected_output_measures=OVERTURE_MAPS_LAYERS_MEASURES
-    )
-    assert OVERTURE_MAPS_LAYERS_MEASURES.keys() == layers.keys()
+    layers_embedder = MeasureEmbedder(layers, expected_output_measures=layers_measures)
+    assert layers_measures.keys() == layers.keys()
     assert not layers_embedder._unmatched_measure_keys(layers)
 
     names = OvertureMapsLoader(hierarchy_depth=None).get_expected_output_features()

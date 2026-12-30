@@ -18,12 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 - `MeasureEmbedder` measuring the parts of features inside each region: counts of points, geodesic lengths of lines in metres and areas of polygons in square metres, optionally normalized to counts per square kilometre and shares of the region boundary length and area, in `|count`, `|length` and `|area` columns (e.g. `amenity=parking|area`), and an `expected_output_measures` parameter choosing the measures of given features, flat or nested like a grouped OSM tags filter [#548](https://github.com/kraina-ai/srai/issues/548)
 - `GEOFABRIK_LAYERS_MEASURES`, `SHORTBREAD_LAYERS_MEASURES` and `SOURDOUGH_LAYERS_MEASURES` with the measures of the filter groups and tags for the `MeasureEmbedder`, after the geometry types of the schema layers and OSM tags
-- `OVERTURE_MAPS_LAYERS_MEASURES` with the measures of the `OVERTURE_MAPS_LAYERS` groups, and `OVERTURE_MAPS_MEASURES` with the measures of all Overture Maps features, after the geometry types of the Overture Maps schema
+- `OVERTURE_MAPS_LAYERS_MEASURES` with the measures of the `OVERTURE_MAPS_LAYERS` groups, `OVERTURE_MAPS_LAYERS_DETAILED_MEASURES` for their names from `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH`, and `OVERTURE_MAPS_MEASURES` with the measures of all Overture Maps features, after the geometry types of the Overture Maps schema
 - `ContextualMeasureEmbedder` and `ContextualEmbedderMixin`, which adds the neighbourhood context of the `ContextualCountEmbedder` to other embedders
 - `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, as a list with one per theme type pair or a dictionary with chosen pairs
 - `hierarchy_filter` parameter in the `OvertureMapsLoader` for selecting features by names from the Overture Maps hierarchy, optionally in named groups, without passing theme type pairs
 - `get_expected_output_features` method in the `OvertureMapsLoader`, returning all features that the loader can return, for `expected_output_features` of the `CountEmbedder` and its descendants
 - `OVERTURE_MAPS_LAYERS` grouped hierarchy filter for the `OvertureMapsLoader`, similar to `GEOFABRIK_LAYERS`
+- Dictionary in the `hierarchy_depth` parameter of the `OvertureMapsLoader`, with a depth per theme type pair or per named group of the `hierarchy_filter`, and `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH` with more detailed names for `OVERTURE_MAPS_LAYERS`
 
 ### Changed
 
@@ -35,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
-- Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.9.2`, required `osmfinder` in version `1.3.0` or newer
+- Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.9.3`, required `osmfinder` in version `1.3.0` or newer
 - Replaced Overpass and Nominatim with the geoBoundaries OpenStreetMap Standardized (gbOSM) GeoParquet files, extracted from Layercake, as a source of boundaries in the `AdministrativeBoundaryRegionalizer`
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers

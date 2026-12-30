@@ -6,7 +6,6 @@ on the s3 bucket.
 """
 
 from collections.abc import Iterable
-from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Optional, Union, cast
 
@@ -18,6 +17,7 @@ from srai.constants import FEATURES_INDEX, GEOMETRY_COLUMN, WGS84_CRS
 from srai.loaders._base import Loader
 
 if TYPE_CHECKING:  # pragma: no cover
+    from overturemaestro.advanced_functions.wide_form import HierarchyDepths
     from overturemaestro.data_downloader import PYARROW_FILTER
     from overturemaestro.hierarchy_filter import GroupedHierarchyFilter, HierarchyFilter
 
@@ -49,9 +49,7 @@ class OvertureMapsLoader(Loader):
         hierarchy_filter: Optional[Union["HierarchyFilter", "GroupedHierarchyFilter"]] = None,
         release: Optional[str] = None,
         include_all_possible_columns: bool = True,
-        hierarchy_depth: Optional[
-            Union[int, Literal["auto"], list[Optional[Union[int, Literal["auto"]]]]]
-        ] = "auto",
+        hierarchy_depth: "HierarchyDepths" = "auto",
         download_directory: Union[str, Path] = "files",
         verbosity_mode: Literal["silent", "transient", "verbose"] = "transient",
         max_workers: Optional[int] = None,
@@ -90,13 +88,18 @@ class OvertureMapsLoader(Loader):
                 columns in the resulting file. This ensures that always the same set of columns is
                 returned for a given release for different regions. This also means, that some
                 columns might be all filled with a False value. Defaults to True.
-            hierarchy_depth (Optional[Union[int, Literal["auto"], list]], optional): Depth used to
-                calculate how many hierarchy columns should be used to generate the wide form of
-                the data. Can be a single value or a list of values, one per theme type pair. If
-                "auto", will use a single column per name from the `hierarchy_filter`, or all
-                available columns without the filter. If None, will use all available columns. Must
-                be a non-negative integer. Can't be changed with named groups in the
-                `hierarchy_filter`. Defaults to "auto".
+            hierarchy_depth (HierarchyDepths, optional): Depth used to calculate how many hierarchy
+                columns should be used to generate the wide form of the data. If "auto", will use
+                a single column per name from the `hierarchy_filter`, or all available columns
+                without the filter. If None, will use all available columns. Otherwise, must be a
+                non-negative integer. Can be a single value, a list of values, one per theme type
+                pair, or a dictionary with theme type pairs as keys, e.g. `{("places", "place"):
+                3}`. With named groups in the `hierarchy_filter`, it changes only how detailed the
+                names in the text columns are, and the dictionary can also have names of groups as
+                keys, e.g. `{"food": 3, "roads": {("transportation", "segment"): 2}}`. Pairs and
+                groups missing from the dictionary use "auto". See
+                `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH` from `srai.loaders.overture.filters` for
+                a predefined one. Defaults to "auto".
             download_directory (Union[str, Path], optional): Directory where to save the downloaded
                 GeoParquet files. Defaults to "files".
             verbosity_mode (Literal["silent", "transient", "verbose"], optional): Set progress
@@ -234,56 +237,17 @@ class OvertureMapsLoader(Loader):
                 the text column of each group. Otherwise, a list of names of boolean columns, to use
                 in embedders with `count_subcategories=False`.
         """
-        from overturemaestro.advanced_functions.wide_form import (
-            get_all_possible_column_names,
-            get_theme_type_classification,
+        from overturemaestro.advanced_functions.wide_form import get_wide_form_column_names
+
+        return cast(
+            "Union[list[str], OsmTagsFilter]",
+            get_wide_form_column_names(
+                hierarchy_filter=self.hierarchy_filter,
+                release=self._get_release(),
+                theme_type_pairs=self.theme_type_pairs or None,
+                hierarchy_depth=self.hierarchy_depth,
+            ),
         )
-        from overturemaestro.hierarchy_filter import (
-            is_grouped_hierarchy_filter,
-            resolve_hierarchy_filter,
-        )
-
-        release = self._get_release()
-        wide_form_pairs = list(get_theme_type_classification(release))
-
-        def _get_names(hierarchy_filter: "HierarchyFilter") -> dict[tuple[str, str], list[str]]:
-            selected_paths = resolve_hierarchy_filter(hierarchy_filter, release, wide_form_pairs)
-            return {
-                pair: ["|".join((*pair, *path)) for path in paths or [()]]
-                for pair, paths in selected_paths.items()
-            }
-
-        if self.hierarchy_filter is None:
-            names = {}
-        elif is_grouped_hierarchy_filter(self.hierarchy_filter, release):
-            return {
-                group: list(chain.from_iterable(_get_names(group_filter).values()))
-                for group, group_filter in cast(
-                    "GroupedHierarchyFilter", self.hierarchy_filter
-                ).items()
-            }
-        else:
-            names = _get_names(self.hierarchy_filter)
-
-        pairs = self.theme_type_pairs or list(names) or wide_form_pairs
-        depths = (
-            self.hierarchy_depth
-            if isinstance(self.hierarchy_depth, list)
-            else [self.hierarchy_depth] * len(pairs)
-        )
-        columns: set[str] = set()
-        for pair, depth in zip(pairs, depths, strict=True):
-            if depth == "auto" and pair in names:
-                columns.update(names[pair])
-                continue
-            levels = None if depth in ("auto", None) else len(pair) + cast("int", depth)
-            columns.update(
-                "|".join(column.split("|")[:levels])
-                for column in get_all_possible_column_names(release, *pair)
-                if pair not in names
-                or any(f"{column}|".startswith(f"{name}|") for name in names[pair])
-            )
-        return sorted(columns)
 
     def _get_release(self) -> str:
         """Get the given release or the newest one, kept for later calls."""
