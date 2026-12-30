@@ -161,7 +161,7 @@ folium_map = plot_regions(
 parks_gdf.explore(m=folium_map, color="forestgreen")
 ```
 
-There is also a predefined `OVERTURE_MAPS_LAYERS` filter in `srai.loaders.overture.filters`, with groups similar to `GEOFABRIK_LAYERS`.
+There is also a predefined `OVERTURE_MAPS_LAYERS` filter in `srai.loaders.overture.filters`, with groups similar to `GEOFABRIK_LAYERS`. Pass `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH` as the `hierarchy_depth` to get more detailed names in the same groups.
 
 ### Downloading road network
 

@@ -1,5 +1,6 @@
 """Tests for OvertureMapsLoader."""
 
+from itertools import chain
 from typing import Any, Literal, Optional, Union, cast
 
 import geopandas as gpd
@@ -13,7 +14,10 @@ from srai.constants import FEATURES_INDEX, REGIONS_INDEX, WGS84_CRS
 from srai.embedders import CountEmbedder
 from srai.joiners import IntersectionJoiner
 from srai.loaders import OvertureMapsLoader
-from srai.loaders.overture.filters import OVERTURE_MAPS_LAYERS
+from srai.loaders.overture.filters import (
+    OVERTURE_MAPS_LAYERS,
+    OVERTURE_MAPS_LAYERS_DETAILED_DEPTH,
+)
 
 MULTIPLE_TYPES_FUNCTION = "convert_geometry_to_wide_form_geodataframe_for_multiple_types"
 ALL_TYPES_FUNCTION = "convert_geometry_to_wide_form_geodataframe_for_all_types"
@@ -163,7 +167,20 @@ def test_expected_features_without_filter(depth: Optional[Union[int, Literal["au
             },
             {
                 "food": ["places|place|food_and_drink|restaurant"],
-                "homes": ["buildings|building|residential", "base|land_cover"],
+                "homes": ["base|land_cover", "buildings|building|residential"],
+            },
+        ),
+        (
+            {
+                "hierarchy_filter": {
+                    "traffic": {"base": {"infrastructure": {"pedestrian": True, "pier": True}}},
+                    "water": {"base": {"infrastructure": "pier", "water": "river"}},
+                },
+                "hierarchy_depth": {"water": {("base", "infrastructure"): 2}},
+            },
+            {
+                "traffic": ["base|infrastructure|pedestrian", "base|infrastructure|pier"],
+                "water": ["base|infrastructure|pier|pier", "base|water|river"],
             },
         ),
     ],
@@ -222,6 +239,31 @@ def test_overture_maps_layers() -> None:
     # only buildings with a known type are in two groups
     parents = {parent for parent in names for name in names if name.startswith(f"{parent}|")}
     assert parents == {"buildings|building"}
+
+
+def test_overture_maps_layers_detailed_depth() -> None:
+    """Test if detailed names are valid, below names of the same group and only in one group."""
+    names, detailed_names = (
+        cast(
+            "dict[str, list[str]]",
+            OvertureMapsLoader(
+                hierarchy_filter=OVERTURE_MAPS_LAYERS, hierarchy_depth=depth
+            ).get_expected_output_features(),
+        )
+        for depth in ("auto", OVERTURE_MAPS_LAYERS_DETAILED_DEPTH)
+    )
+
+    assert detailed_names.keys() == names.keys()
+    for group, group_names in detailed_names.items():
+        assert all(
+            any(f"{detailed_name}|".startswith(f"{name}|") for name in names[group])
+            for detailed_name in group_names
+        )
+        assert len(group_names) >= len(names[group])
+
+    all_names = list(chain.from_iterable(detailed_names.values()))
+    assert len(all_names) == len(set(all_names))
+    assert detailed_names["building"] == ["buildings|building"]
 
 
 # TODO: decide what to do with OvertureMaps test after 60 day retention rule

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hierarchy_filter` parameter in the `OvertureMapsLoader` for selecting features by names from the Overture Maps hierarchy, optionally in named groups, without passing theme type pairs
 - `get_expected_output_features` method in the `OvertureMapsLoader`, returning all features that the loader can return, for `expected_output_features` of the `CountEmbedder` and its descendants
 - `OVERTURE_MAPS_LAYERS` grouped hierarchy filter for the `OvertureMapsLoader`, similar to `GEOFABRIK_LAYERS`
+- Dictionary in the `hierarchy_depth` parameter of the `OvertureMapsLoader`, with a depth per theme type pair or per named group of the `hierarchy_filter`, and `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH` with more detailed names for `OVERTURE_MAPS_LAYERS`
 
 ### Changed
 

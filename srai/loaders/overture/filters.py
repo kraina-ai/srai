@@ -42,6 +42,7 @@ References:
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
+    from overturemaestro.advanced_functions.wide_form import HierarchyDepthMapping
     from overturemaestro.hierarchy_filter import GroupedHierarchyFilter
 
 OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
@@ -393,3 +394,30 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
         }
     },
 }
+
+_DETAILED_DEPTH = {
+    ("base", "infrastructure"): 2,
+    ("base", "land"): 2,
+    ("base", "land_use"): 2,
+    ("base", "water"): 2,
+    ("buildings", "building"): 2,
+    ("places", "place"): 3,
+    ("transportation", "segment"): 3,
+}
+
+OVERTURE_MAPS_LAYERS_DETAILED_DEPTH: "HierarchyDepthMapping" = {
+    group: _DETAILED_DEPTH
+    for group in OVERTURE_MAPS_LAYERS
+    if group not in ("building", "fuel_parking")
+}
+"""
+More detailed names in the groups of `OVERTURE_MAPS_LAYERS`, for the `hierarchy_depth` parameter.
+
+Features and their groups stay the same, e.g. `restaurant` is split into kinds of cuisine, `barrier`
+into fences and gates, `residential` buildings into apartments and garages, and `footway` into
+sidewalks and crosswalks. Features without a more detailed category keep the name from the filter.
+
+All levels are used, except for `places`: the fourth and further ones have mostly rare categories,
+which change the most between releases. The `building` group stays a single name, because its more
+detailed names are in `building_types`, and all names in `fuel_parking` are already detailed.
+"""
