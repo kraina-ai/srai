@@ -16,21 +16,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
-- `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, one per theme type pair
+- `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, as a list with one per theme type pair or a dictionary with chosen pairs
+- `hierarchy_filter` parameter in the `OvertureMapsLoader` for selecting features by names from the Overture Maps hierarchy, optionally in named groups, without passing theme type pairs
+- `get_expected_output_features` method in the `OvertureMapsLoader`, returning all features that the loader can return, for `expected_output_features` of the `CountEmbedder` and its descendants
+- `OVERTURE_MAPS_LAYERS` grouped hierarchy filter for the `OvertureMapsLoader`, similar to `GEOFABRIK_LAYERS`
+- Dictionary in the `hierarchy_depth` parameter of the `OvertureMapsLoader`, with a depth per theme type pair or per named group of the `hierarchy_filter`, and `OVERTURE_MAPS_LAYERS_DETAILED_DEPTH` with more detailed names for `OVERTURE_MAPS_LAYERS`
 
 ### Changed
 
+- **Breaking:** feature names of the `CountEmbedder` and its descendants have levels separated by `|`, with `=` before a tag value: `amenity=pub` instead of `amenity_pub`, `group|amenity=pub` instead of `group_amenity=pub` for grouped filters, and the neighbour distance `amenity=pub|1` instead of `amenity=pub_1` in the concatenated `ContextualCountEmbedder`. Saved `Hex2VecEmbedder`, `GeoVexEmbedder` and `S2VecEmbedder` models from older versions keep their old feature names when loaded
+- `CountEmbedder` and its descendants with `count_subcategories=True` count whole columns with a warning, instead of raising an error, if all feature columns are boolean (e.g. OvertureMaestro wide data)
 - `H3Regionalizer`, `S2Regionalizer` and `A5Regionalizer` merge input polygons before regionalization, which speeds up inputs made of many small polygons (e.g. 22 000 H3 cells: H3 0.23 s -> 0.14 s, S2 14 s -> 4 s)
 - `S2Regionalizer` output no longer carries the columns of the input GeoDataFrame
 - Renamed the `unkown_roads` group of `GEOFABRIK_LAYERS` to `unknown_roads`
 - Default basemap of the `plot_numeric_data` function from CARTO to OpenFreeMap
 - Bumped minimal `folium` version to `0.15.0`
 - Bumped minimal `polars` version to `1.17.0` for `maintain_order` in joins
-- Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.8.0`, required `osmfinder` in version `1.3.0` or newer
+- Bumped minimal `quackosm` version to `0.20.0` and `overturemaestro` version to `0.9.3`, required `osmfinder` in version `1.3.0` or newer
 - Replaced Overpass and Nominatim with the geoBoundaries OpenStreetMap Standardized (gbOSM) GeoParquet files, extracted from Layercake, as a source of boundaries in the `AdministrativeBoundaryRegionalizer`
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- Replaced the `OSMOnlineLoader` with the `OvertureMapsLoader` in the example notebooks of embedders and of the use case with Overture Maps data
+- Default `hierarchy_depth` of the `OvertureMapsLoader` from `1` to `"auto"`, like in OvertureMaestro: a single column per name from the `hierarchy_filter`, or all available levels without the filter
+- `OvertureMapsLoader` without a given `release` keeps the newest one from its first use for later calls
+- Position of `release` and later parameters of the `OvertureMapsLoader`: `hierarchy_filter` is now right after `theme_type_pairs`
+- Moved the `OvertureMapsLoader` from `srai.loaders.overturemaps_loader` to the `srai.loaders.overture` module, it can still be imported from `srai.loaders`
 - Rewrote the spherical Voronoi post-processing in the `VoronoiRegionalizer` with vectorized `numpy` operations: 10 000 seeds take under 1 s in a single process instead of 22 s on 11 CPU cores
 - Regions of the `VoronoiRegionalizer` are no longer split into sphere quadrants: a region crossing the antimeridian is a MultiPolygon split at -180 and 180 degrees, a region containing a pole spans all longitudes, and other regions are a single Polygon in nearly all cases (rare, tiny folds can add a sliver part)
 - Coordinates of `VoronoiRegionalizer` regions are no longer rounded to 8 decimal places
@@ -42,13 +53,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Support for Python 3.9
+- Support for Python 3.9 and 3.10
 - `overpass` dependency
 - `pymap3d`, `haversine` and `spherical-geometry` dependencies of the `voronoi` group
 - GeoDataFrame seeds and multiprocessing parameters of the internal `generate_voronoi_regions` function, which takes a list of points (a GeoDataFrame raises a `TypeError`, the `VoronoiRegionalizer` still takes one)
 
 ### Fixed
 
+- `Hex2VecEmbedder` and `GeoVexEmbedder` save the `count_subcategories` value, which was always `True` in a loaded model
 - `plot_all_neighbourhood` painting all neighbours with the colour of other regions, because `GeoDataFrame.explore` casts the distances to strings before matching them with the categories
 - `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell
 - `H3Regionalizer` crashing on geometries with Z coordinates

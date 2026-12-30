@@ -340,6 +340,7 @@ class S2VecEmbedder(CountEmbedder):
         config = {
             "model_config": model_config,
             "embedder_config": embedder_config,
+            "feature_names_format": self._feature_names_format,
             "normalisation_config": normalisation_config,
         }
 
@@ -371,6 +372,8 @@ class S2VecEmbedder(CountEmbedder):
             config["embedder_config"]["target_features"]
         )
         embedder = cls(**config["embedder_config"])
+        # models saved before the feature names format name subcategories `column_value`
+        embedder._feature_names_format = config.get("feature_names_format")
         model_path = path / "model.pt"
         model = model_module.load(model_path, **config["model_config"])
         embedder._model = model
