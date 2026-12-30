@@ -23,6 +23,7 @@ Note: groups have more places than Geofabrik layers (e.g. more kinds of health c
 there is an additional `services` group with companies, similar to the `offices` and `craft` layers
 of Sourdough [5].
 Note: cemeteries and nature reserves are only in the `landuse` group, together with areas of parks.
+Note: waterfalls are in the `natural` group and marinas in `leisure`, not in `water_traffic`.
 Note: power and other utilities, bridges and `land_cover` are omitted.
 Note: `highway_links` are missing, since links are below their road class in the hierarchy (e.g.
 `road/primary/link`), so they are a part of the `major_roads` group.
@@ -261,7 +262,7 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
     "natural": {
         "base": {
             "land": ["physical", "rock", "sand", "desert", "crater", "reef", "tree"],
-            "water": "spring",
+            "water": ["physical", "spring"],
         }
     },
     "traffic": {
@@ -292,7 +293,6 @@ OVERTURE_MAPS_LAYERS: "GroupedHierarchyFilter" = {
     "water_traffic": {
         "base": {
             "infrastructure": {"pier": True, "quay": True, "water": ["dam", "weir", "breakwater"]},
-            "water": {"physical": "waterfall"},
         }
     },
     "transport": {
