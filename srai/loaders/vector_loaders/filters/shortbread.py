@@ -3,7 +3,7 @@ Shortbread vector tiles filters.
 
 Layers of the Shortbread schema 1.1 [1] of vector tiles and values of features in each, as made
 by `VectorTilesLoader` (`kind`, or the OpenStreetMap tag of points of interest, "yes" if none),
-without layers of labels and the ocean. VersaTiles' planet of OpenStreetMap [2] has this schema.
+without layers of labels. VersaTiles' planet of OpenStreetMap [2] has this schema.
 
 References:
     1. https://shortbread-tiles.org/schema/1.1/
@@ -78,6 +78,7 @@ SHORTBREAD_TILES: OsmTagsFilter = {
         "wet_meadow",
     ],
     "mountain_peaks": ["peak", "saddle", "volcano"],
+    "ocean": ["yes"],
     "pier_lines": ["breakwater", "groyne", "pier"],
     "pier_polygons": ["breakwater", "groyne", "pier"],
     "pois": [
@@ -290,6 +291,7 @@ SHORTBREAD_TILES_MEASURES: dict[str, Any] = {
     "ferries": "length",
     "land": "area",
     "mountain_peaks": "count",
+    "ocean": "area",
     "pier_lines": "length",
     "pier_polygons": "area",
     "pois": "count",
