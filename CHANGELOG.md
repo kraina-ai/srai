@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
 - Replaced the `OSMOnlineLoader` with the `OvertureMapsLoader` in the example notebooks of embedders and of the use case with Overture Maps data
+- Regions further from the stations, with the distance capped at 10 H3 cells, in the example notebook predicting the distance to the nearest bicycle-sharing station
 - Default `hierarchy_depth` of the `OvertureMapsLoader` from `1` to `"auto"`, like in OvertureMaestro: a single column per name from the `hierarchy_filter`, or all available levels without the filter
 - `OvertureMapsLoader` without a given `release` keeps the newest one from its first use for later calls
 - Position of `release` and later parameters of the `OvertureMapsLoader`: `hierarchy_filter` is now right after `theme_type_pairs`
