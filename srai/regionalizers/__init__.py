@@ -3,13 +3,14 @@ This module contains regionalizers, which are used to divide space before analys
 
 Embedding methods available in `srai` operate on a regions, which can be defined in many ways. In
 this module, we aggregate different regionalization methods under a common `Regionalizer` interface.
-We include both pre-defined spatial indexes (e.g. H3 or S2), data-based ones (e.g. Voronoi) and OSM-
-based ones (e.g. administrative boundaries).
+We include both pre-defined spatial indexes (e.g. H3, S2 or A5), data-based ones (e.g. Voronoi) and
+OSM-based ones (e.g. administrative boundaries).
 """
 
 from srai.geometry import convert_to_regions_gdf
 
 from ._base import Regionalizer
+from .a5_regionalizer import A5Regionalizer
 from .administrative_boundary_regionalizer import AdministrativeBoundaryRegionalizer
 from .geocode import geocode_to_region_gdf
 from .h3_regionalizer import H3Regionalizer
@@ -21,6 +22,7 @@ __all__ = [
     "Regionalizer",
     "AdministrativeBoundaryRegionalizer",
     "H3Regionalizer",
+    "A5Regionalizer",
     "S2Regionalizer",
     "VoronoiRegionalizer",
     "SlippyMapRegionalizer",

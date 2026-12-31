@@ -1,12 +1,14 @@
 """Utility geometry operations functions."""
 
 import hashlib
+import warnings
 from collections.abc import Iterable
 from typing import Optional, Union
 
 import geopandas as gpd
 import pandas as pd
 import pyproj
+import shapely
 import shapely.wkt as wktlib
 from functional import seq
 from shapely.geometry import MultiPolygon, Polygon
@@ -25,6 +27,7 @@ from srai.constants import (
 __all__ = [
     "flatten_geometry_series",
     "flatten_geometry",
+    "union_and_explode",
     "remove_interiors",
     "buffer_geometry",
     "merge_disjointed_polygons",
@@ -44,6 +47,50 @@ def flatten_geometry(geometry: BaseGeometry) -> list[BaseGeometry]:
         geometries: list[BaseGeometry] = seq(geometry.geoms).flat_map(flatten_geometry).to_list()
         return geometries
     return [geometry]
+
+
+def union_and_explode(geometries: Iterable[Optional[BaseGeometry]]) -> list[BaseGeometry]:
+    """
+    Union polygons and split all geometries into single parts.
+
+    Polygons are merged with the fast coverage union first, falling back to a full union when
+    they aren't a valid coverage (overlapping geometries or mismatched shared edges). Coverage
+    union doesn't always raise on such input, so its result is also checked for validity.
+    Points and lines are kept without merging. Collections and multipart geometries are split
+    into single parts, empty geometries are dropped and Z coordinates are removed.
+
+    Args:
+        geometries (Iterable[Optional[BaseGeometry]]): Geometries to be merged.
+
+    Returns:
+        list[BaseGeometry]: Single polygons of the union, followed by points and lines.
+    """
+    parts = [
+        part
+        for geometry in geometries
+        if geometry is not None
+        for part in flatten_geometry(shapely.force_2d(geometry))
+        if not part.is_empty
+    ]
+    polygons = [part for part in parts if isinstance(part, Polygon)]
+    others = [part for part in parts if not isinstance(part, Polygon)]
+    if not polygons:
+        return others
+
+    try:
+        with warnings.catch_warnings():
+            # invalid coverage is handled below with a full union
+            warnings.simplefilter("ignore", RuntimeWarning)
+            union = shapely.coverage_union_all(polygons)
+    except shapely.errors.GEOSException:
+        union = None
+    if union is None or not union.is_valid:
+        union = shapely.union_all(polygons)
+
+    merged_polygons: list[BaseGeometry] = [
+        part for part in flatten_geometry(union) if isinstance(part, Polygon) and not part.is_empty
+    ]
+    return merged_polygons + others
 
 
 # https://stackoverflow.com/a/70387141/7766101

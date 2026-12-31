@@ -9,6 +9,8 @@ from .base_osm_groups import BASE_OSM_GROUPS_FILTER
 from .geofabrik import GEOFABRIK_LAYERS
 from .hex2vec import HEX2VEC_FILTER
 from .popular import get_popular_tags
+from .shortbread import SHORTBREAD_LAYERS
+from .sourdough import SOURDOUGH_LAYERS
 
 __all__ = [
     "GroupedOsmTagsFilter",
@@ -17,5 +19,7 @@ __all__ = [
     "BASE_OSM_GROUPS_FILTER",
     "GEOFABRIK_LAYERS",
     "HEX2VEC_FILTER",
+    "SHORTBREAD_LAYERS",
+    "SOURDOUGH_LAYERS",
     "get_popular_tags",
 ]

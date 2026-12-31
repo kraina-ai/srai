@@ -15,7 +15,8 @@ References:
 
 import geopandas as gpd
 
-from srai.constants import GEOMETRY_COLUMN, REGIONS_INDEX, WGS84_CRS
+from srai.constants import REGIONS_INDEX, WGS84_CRS
+from srai.geometry import union_and_explode
 from srai.h3 import h3_to_geoseries, shapely_geometry_to_h3
 from srai.regionalizers import Regionalizer
 
@@ -67,12 +68,12 @@ class H3Regionalizer(Regionalizer):
         """
         gdf_wgs84 = gdf.to_crs(crs=WGS84_CRS)
 
-        gdf_exploded = self._explode_multipolygons(gdf_wgs84)
+        geometries = union_and_explode(gdf_wgs84.geometry)
 
         h3_indexes = list(
             set(
                 shapely_geometry_to_h3(
-                    gdf_exploded[GEOMETRY_COLUMN],
+                    geometries,
                     h3_resolution=self.resolution,
                     buffer=self.buffer,
                 )
