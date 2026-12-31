@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `A5Neighbourhood` for regions from the `A5Regionalizer`, using the `grid_disk` function of `pya5`, with optional neighbours sharing only a vertex
 - Basemaps of MapLibre styles in the plotting functions: `tiles_style` accepts an URL of a style or a Folium layer (`MapLibreLayer` from `rq_geo_toolkit`)
 - Install cells for Google Colab in the example notebooks, replaced by the "Open in Colab" badge in the documentation
+- `log1p_counts` parameter of `Hex2VecEmbedder` (on by default) and `negative_sample_areas` in `Hex2VecEmbedder.fit` to sample negatives within given areas (e.g. cities)
 - `download_directory` parameter in the `AdministrativeBoundaryRegionalizer` for the saved list of gbOSM files
 - `SHORTBREAD_LAYERS` and `SOURDOUGH_LAYERS` OSM tags filters based on the Shortbread and Sourdough vector tile schemas [#547](https://github.com/kraina-ai/srai/issues/547)
 - `pyarrow_filters` parameter in the `OvertureMapsLoader` for selecting features with PyArrow filters, as a list with one per theme type pair or a dictionary with chosen pairs
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Named closed ways are also used as boundaries in the `AdministrativeBoundaryRegionalizer`
 - Repeated names of regions in the `AdministrativeBoundaryRegionalizer` have an OpenStreetMap type and id added, instead of replacing all names with numbers
 - Replaced `contextily` with `basemaplibre` in the example notebooks
+- Default `Hex2VecEmbedder` encoder sizes `[256, 128, 64]`, batch size 512, AdamW with weight decay 0.1 and an adaptive learning rate: 15% of the regions held out in spatial blocks, the rate halved when the validation loss stops improving, training stopped at 1% of it with the weights of the best validation epoch, `max_epochs` 100 as an upper bound (too few regions for a validation set: a constant rate for `max_epochs`, default 3, with a warning). The paper's training: `encoder_sizes=[150, 75, 50]`, `log1p_counts=False` and `Hex2VecModel(weight_decay=0)` trained directly; the example notebook shows training the model directly with another schedule
 - Replaced the `OSMOnlineLoader` with the `OvertureMapsLoader` in the example notebooks of embedders and of the use case with Overture Maps data
 - Default `hierarchy_depth` of the `OvertureMapsLoader` from `1` to `"auto"`, like in OvertureMaestro: a single column per name from the `hierarchy_filter`, or all available levels without the filter
 - `OvertureMapsLoader` without a given `release` keeps the newest one from its first use for later calls
@@ -60,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hex2Vec: anchor sampled as its own negative, training on empty regions, endless negative sampling without candidates
+- Hex2Vec training on the GPU of a Mac (MPS) no longer runs out of memory: the logged F1 grew the GPU memory by about 1 MB a step (torchmetrics `f1_score`) and is now computed from sums
 - `Hex2VecEmbedder` and `GeoVexEmbedder` save the `count_subcategories` value, which was always `True` in a loaded model
 - `plot_all_neighbourhood` painting all neighbours with the colour of other regions, because `GeoDataFrame.explore` casts the distances to strings before matching them with the categories
 - `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell

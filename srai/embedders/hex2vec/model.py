@@ -7,7 +7,7 @@ References:
     [1] https://dl.acm.org/doi/10.1145/3486635.3491076
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from srai._optional import import_optional_dependencies
 from srai.embedders import Model
@@ -16,16 +16,33 @@ if TYPE_CHECKING:  # pragma: no cover
     import torch
 
 
+def _binary_f1(scores: "torch.Tensor", y: "torch.Tensor") -> "torch.Tensor":
+    """
+    F1 of the pairs predicted as neighbours (probability above 0.5), 0 without positives.
+
+    Sums only: torchmetrics' f1_score made the memory of the GPU of a Mac (MPS) grow with
+    every training step, by about 1 MB, until training stopped out of memory.
+    """
+    predicted = (scores > 0).to(y.dtype)
+    true_positives = (predicted * y).sum()
+    return 2 * true_positives / (predicted.sum() + y.sum()).clamp(min=1)
+
+
 class Hex2VecModel(Model):
     """
     Hex2Vec embedding model.
 
     This class implements the embedding model from Hex2Vec paper. It is based on a skip-gram model
-    with negative sampling and triplet-loss. The model takes vectors of numbers as input (raw counts
-    of features) per region and outputs dense embeddings.
+    with negative sampling and binary cross-entropy loss on anchor-context pairs. The model takes
+    vectors of numbers as input (raw counts of features) per region and outputs dense embeddings.
     """
 
-    def __init__(self, layer_sizes: list[int], learning_rate: float = 0.001):
+    def __init__(
+        self,
+        layer_sizes: list[int],
+        learning_rate: float = 0.001,
+        weight_decay: float = 0.1,
+    ):
         """
         Initialize Hex2VecModel.
 
@@ -34,7 +51,8 @@ class Hex2VecModel(Model):
                 The first element is the input size (number of features),
                 the last element is the output (embedding) size.
             learning_rate (float, optional): Learning rate. Defaults to 0.001.
-
+            weight_decay (float, optional): Decoupled weight decay (AdamW). Not in the paper,
+                which uses Adam: 0 reproduces it. Defaults to 0.1, see `Hex2VecEmbedder.fit`.
 
         Raises:
             ValueError: If layer_sizes contains less than 2 elements.
@@ -47,6 +65,7 @@ class Hex2VecModel(Model):
         super().__init__()
         self.layer_sizes = layer_sizes
         self.learning_rate = learning_rate
+        self.weight_decay = weight_decay
 
         if len(layer_sizes) < 2:
             raise ValueError("layer_sizes must contain at least 2 elements")
@@ -54,8 +73,7 @@ class Hex2VecModel(Model):
         def create_layers(sizes: list[tuple[int, int]]) -> nn.Sequential:
             layers = []
             for i, (input_size, output_size) in enumerate(sizes):
-                linear = nn.Linear(input_size, output_size)
-                nn.init.xavier_uniform_(linear.weight)
+                # default PyTorch init, as in the original hex2vec implementation
                 layers.append(nn.Linear(input_size, output_size))
                 if i != len(sizes) - 1:
                     layers.append(nn.ReLU())
@@ -130,7 +148,6 @@ class Hex2VecModel(Model):
         """
         import torch
         import torch.nn.functional as F
-        from torchmetrics.functional import f1_score as f1
 
         X_anchor, X_positive, X_negative = batch
         scores_pos = self.predict_scores(X_anchor, X_positive)
@@ -142,7 +159,7 @@ class Hex2VecModel(Model):
         y = torch.cat([y_pos, y_neg]).to(X_anchor)
 
         loss = F.binary_cross_entropy_with_logits(scores, y)
-        f_score = f1(F.sigmoid(scores), y.int(), task="binary")
+        f_score = _binary_f1(scores, y)
         self.log("train_loss", loss, on_step=True, on_epoch=True)
         self.log("train_f1", f_score, on_step=True, on_epoch=True)
         return loss
@@ -157,7 +174,6 @@ class Hex2VecModel(Model):
         """
         import torch
         import torch.nn.functional as F
-        from torchmetrics.functional import f1_score as f1
 
         X_anchor, X_positive, X_negative = batch
         scores_pos = self.predict_scores(X_anchor, X_positive)
@@ -169,13 +185,15 @@ class Hex2VecModel(Model):
         y = torch.cat([y_pos, y_neg]).to(X_anchor)
 
         loss = F.binary_cross_entropy_with_logits(scores, y)
-        f_score = f1(F.sigmoid(scores), y.int(), task="binary")
-        self.log("val_loss", loss, on_step=True, on_epoch=True)
-        self.log("val_f1", f_score, on_step=True, on_epoch=True)
+        f_score = _binary_f1(scores, y)
+        self.log("val_loss", loss, on_step=True, on_epoch=True, sync_dist=True)
+        self.log("val_f1", f_score, on_step=True, on_epoch=True, sync_dist=True)
         return loss
 
-    def configure_optimizers(self) -> "torch.optim.Optimizer":
-        """Configure optimizer."""
+    def configure_optimizers(self) -> Any:
+        """Configure the optimizer: AdamW, with weight_decay=0 the paper's Adam."""
         import torch
 
-        return torch.optim.Adam(self.parameters(), lr=self.learning_rate)
+        return torch.optim.AdamW(
+            self.parameters(), lr=self.learning_rate, weight_decay=self.weight_decay
+        )
