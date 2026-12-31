@@ -5,7 +5,7 @@ Here you can find usage examples for all of the functionality provided by `srai`
 [Use cases](./use_cases) - Real world examples of how to use the library
 
 * [Simple Machine Learning with Overture Maps data](./use_cases/simple_machine_learning_with_overture_maps_data.ipynb)
-* [Spatial dataset splitting](./use_cases/spatial_splitting.ipynb)
+* [Spatial dataset splitting](./use_cases/spatial_split)
 
 ---
 

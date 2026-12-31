@@ -10,12 +10,11 @@ import shapely
 from scipy.spatial import ConvexHull
 from shapely.geometry import Point, Polygon
 
-from srai.constants import GEOMETRY_COLUMN, WGS84_CRS
+from srai.constants import EARTH_RADIUS_METERS, GEOMETRY_COLUMN, WGS84_CRS
 from srai.geometry import merge_disjointed_gdf_geometries
 from srai.neighbourhoods import AdjacencyNeighbourhood
 from srai.regionalizers import VoronoiRegionalizer
 from srai.regionalizers._spherical_voronoi import (
-    EARTH_RADIUS_METERS,
     _antimeridian_crossing_latitude,
     _lonlat_to_xyz,
     _merge_duplicated_vertices,

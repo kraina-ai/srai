@@ -24,12 +24,11 @@ from scipy.spatial import KDTree, SphericalVoronoi
 from shapely.geometry import MultiPolygon, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
-from srai.constants import WGS84_CRS
+from srai.constants import EARTH_RADIUS_METERS, WGS84_CRS
 
 FloatArray: TypeAlias = npt.NDArray[np.float64]
 IntArray: TypeAlias = npt.NDArray[np.int64]
 
-EARTH_RADIUS_METERS = 6_371_008.8
 # Seeds closer than that on a unit sphere (~6 cm on Earth) are duplicates.
 DUPLICATED_SEEDS_THRESHOLD = 1e-8
 # Tolerance of the scipy degeneracy (matrix rank) check, low enough for tight clusters of seeds.
