@@ -3,8 +3,9 @@ Shortbread vector tiles filters.
 
 Layers of the Shortbread schema 1.1 [1] of vector tiles and values of features in each, as made
 by `VectorTilesLoader` (`kind`, or the OpenStreetMap tag of points of interest, "yes" if none),
-without layers of labels, `boundaries` and `addresses`, which aren't meaningful features for
-region embeddings. VersaTiles' planet of OpenStreetMap [2] has this schema.
+without layers of labels, `boundaries`, `addresses` and `ferries` (lines of ferry routes; ferry
+terminals are in `public_transport`), which aren't meaningful features for region embeddings.
+VersaTiles' planet of OpenStreetMap [2] has this schema.
 
 References:
     1. https://shortbread-tiles.org/schema/1.1/
@@ -31,7 +32,6 @@ SHORTBREAD_TILES: OsmTagsFilter = {
     "buildings": ["yes"],
     "dam_lines": ["dam"],
     "dam_polygons": ["dam"],
-    "ferries": ["yes"],
     "land": [
         "allotments",
         "bare_rock",
@@ -285,7 +285,6 @@ SHORTBREAD_TILES_MEASURES: dict[str, Any] = {
     "buildings": "area",
     "dam_lines": "length",
     "dam_polygons": "area",
-    "ferries": "length",
     "land": "area",
     "mountain_peaks": "count",
     "ocean": "area",
