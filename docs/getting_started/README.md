@@ -31,6 +31,11 @@ For a full tutorial on `srai` and geospatial data in general visit the [srai-tut
 
 Please see the [examples](../examples) directory for examples of how to use `srai`.
 
+## Spatial embeddings
+
+Learn [what spatial embeddings represent and how to create one](spatial_embeddings.md),
+with a small example that runs without downloading geospatial data.
+
 ## Use cases
 
 Please see the [Use Cases](use_cases) for detailed description of `srai` use-cases.
