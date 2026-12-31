@@ -16,6 +16,18 @@ if TYPE_CHECKING:  # pragma: no cover
     import torch
 
 
+def _binary_f1(scores: "torch.Tensor", y: "torch.Tensor") -> "torch.Tensor":
+    """
+    F1 of the pairs predicted as neighbours (probability above 0.5), 0 without positives.
+
+    Sums only: torchmetrics' f1_score made the memory of the GPU of a Mac (MPS) grow with
+    every training step, by about 1 MB, until training stopped out of memory.
+    """
+    predicted = (scores > 0).to(y.dtype)
+    true_positives = (predicted * y).sum()
+    return 2 * true_positives / (predicted.sum() + y.sum()).clamp(min=1)
+
+
 class Hex2VecModel(Model):
     """
     Hex2Vec embedding model.
@@ -136,7 +148,6 @@ class Hex2VecModel(Model):
         """
         import torch
         import torch.nn.functional as F
-        from torchmetrics.functional import f1_score as f1
 
         X_anchor, X_positive, X_negative = batch
         scores_pos = self.predict_scores(X_anchor, X_positive)
@@ -148,7 +159,7 @@ class Hex2VecModel(Model):
         y = torch.cat([y_pos, y_neg]).to(X_anchor)
 
         loss = F.binary_cross_entropy_with_logits(scores, y)
-        f_score = f1(F.sigmoid(scores), y.int(), task="binary")
+        f_score = _binary_f1(scores, y)
         self.log("train_loss", loss, on_step=True, on_epoch=True)
         self.log("train_f1", f_score, on_step=True, on_epoch=True)
         return loss
@@ -163,7 +174,6 @@ class Hex2VecModel(Model):
         """
         import torch
         import torch.nn.functional as F
-        from torchmetrics.functional import f1_score as f1
 
         X_anchor, X_positive, X_negative = batch
         scores_pos = self.predict_scores(X_anchor, X_positive)
@@ -175,7 +185,7 @@ class Hex2VecModel(Model):
         y = torch.cat([y_pos, y_neg]).to(X_anchor)
 
         loss = F.binary_cross_entropy_with_logits(scores, y)
-        f_score = f1(F.sigmoid(scores), y.int(), task="binary")
+        f_score = _binary_f1(scores, y)
         self.log("val_loss", loss, on_step=True, on_epoch=True, sync_dist=True)
         self.log("val_f1", f_score, on_step=True, on_epoch=True, sync_dist=True)
         return loss

@@ -63,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Hex2Vec: anchor sampled as its own negative, training on empty regions, endless negative sampling without candidates
+- Hex2Vec training on the GPU of a Mac (MPS) no longer runs out of memory: the logged F1 grew the GPU memory by about 1 MB a step (torchmetrics `f1_score`) and is now computed from sums
 - `Hex2VecEmbedder` and `GeoVexEmbedder` save the `count_subcategories` value, which was always `True` in a loaded model
 - `plot_all_neighbourhood` painting all neighbours with the colour of other regions, because `GeoDataFrame.explore` casts the distances to strings before matching them with the categories
 - `S2Regionalizer` with `buffer=False` returned no cells for an area split into polygons smaller than a cell
