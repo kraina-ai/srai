@@ -42,8 +42,6 @@ async def render_styles(
     are drawn empty. A renderer of ml2drender belongs to the thread that first renders with it, so
     renderers are made in each call.
 
-    Requires Python 3.11 or newer.
-
     Args:
         styles (Union[dict[str, Any], Iterable[dict[str, Any]]]): a MapLibre style, or several
             drawn for each view.

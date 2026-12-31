@@ -89,8 +89,6 @@ class OSMTileLoader:
     Styles of other servers (tile.openstreetmap.org, vector.openstreetmap.org and CARTO's forbid
     bulk downloads) are rendered without these limits, under their own terms.
 
-    Requires Python 3.11 or newer.
-
     References:
         1. https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames
         2. https://maplibre.org/maplibre-style-spec/

@@ -132,8 +132,7 @@ def _test_osm() -> None:
     OSMWayLoader("drive")
     VectorTiles()
     VectorTiles("planet.pmtiles")
-    if sys.version_info >= (3, 11):  # ml2drender requires Python 3.11
-        OSMTileLoader(9)
+    OSMTileLoader(9)
 
 
 def _test_overturemaps() -> None:
