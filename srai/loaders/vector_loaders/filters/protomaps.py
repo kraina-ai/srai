@@ -3,8 +3,9 @@ Protomaps vector tiles filters.
 
 Layers of the Protomaps basemap schema 4 [1] of vector tiles and values of features in each, as
 made by `VectorTilesLoader`: `kind`, and the OpenStreetMap value of `highway`, `railway` or
-`aeroway` (`kind_detail`) of roads, without layers of labels. Builds of the planet [2] have this
-schema.
+`aeroway` (`kind_detail`) of roads, without layers of labels and without `ferry` of roads (lines
+of ferry routes; ferry terminals are in `pois`), which isn't a meaningful feature for region
+embeddings. Builds of the planet [2] have this schema.
 
 References:
     1. https://docs.protomaps.com/basemaps/layers
@@ -525,7 +526,6 @@ PROTOMAPS_TILES: OsmTagsFilter = {
         "drive-through",
         "driveway",
         "emergency_access",
-        "ferry",
         "footway",
         "funicular",
         "highway",
