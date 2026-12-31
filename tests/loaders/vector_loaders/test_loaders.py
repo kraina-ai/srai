@@ -130,7 +130,7 @@ def test_decode() -> None:
 @pytest.mark.parametrize(  # type: ignore
     "path,tags,features",
     [
-        (SHORTBREAD_FILE, SHORTBREAD_TILES, 954),
+        (SHORTBREAD_FILE, SHORTBREAD_TILES, 757),
         (SHORTBREAD_FILE, None, 972),
         (PROTOMAPS_FILE, PROTOMAPS_TILES, 1251),
     ],

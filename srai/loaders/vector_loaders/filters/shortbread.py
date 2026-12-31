@@ -3,7 +3,8 @@ Shortbread vector tiles filters.
 
 Layers of the Shortbread schema 1.1 [1] of vector tiles and values of features in each, as made
 by `VectorTilesLoader` (`kind`, or the OpenStreetMap tag of points of interest, "yes" if none),
-without layers of labels. VersaTiles' planet of OpenStreetMap [2] has this schema.
+without layers of labels, `boundaries` and `addresses`, which aren't meaningful features for
+region embeddings. VersaTiles' planet of OpenStreetMap [2] has this schema.
 
 References:
     1. https://shortbread-tiles.org/schema/1.1/
@@ -15,7 +16,6 @@ from typing import Any
 from srai.loaders.osm_loaders.filters import OsmTagsFilter
 
 SHORTBREAD_TILES: OsmTagsFilter = {
-    "addresses": ["yes"],
     "aerialways": [
         "cable_car",
         "chair_lift",
@@ -27,7 +27,6 @@ SHORTBREAD_TILES: OsmTagsFilter = {
         "rope-tow",
         "t-bar",
     ],
-    "boundaries": ["yes"],
     "bridges": ["bridge"],
     "buildings": ["yes"],
     "dam_lines": ["dam"],
@@ -281,9 +280,7 @@ of `CountEmbedder` (with `count_subcategories=True`), so that every area has the
 """
 
 SHORTBREAD_TILES_MEASURES: dict[str, Any] = {
-    "addresses": "count",
     "aerialways": "length",
-    "boundaries": "length",
     "bridges": "area",
     "buildings": "area",
     "dam_lines": "length",
